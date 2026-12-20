@@ -12,7 +12,10 @@ const QRCode = require('qrcode');
 
 // ========== NOTIFICATION CONFIG ==========
 
-const NOTIF_CONFIG_PATH = path.join(__dirname, 'notif-config.json');
+// XPLOBOX_DATA_DIR keeps settings outside the app folder (Docker volume, service installs).
+// Router passwords are never stored; this file only holds notification settings.
+const DATA_DIR = process.env.XPLOBOX_DATA_DIR || __dirname;
+const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 let notifConfigCache = null;
 
 function loadNotifConfig() {
@@ -33,7 +36,10 @@ function loadNotifConfig() {
 
 function saveNotifConfig(cfg) {
   notifConfigCache = cfg;
-  try { fs.writeFileSync(NOTIF_CONFIG_PATH, JSON.stringify(cfg, null, 2)); } catch {}
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(NOTIF_CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 }); // holds a bot token
+  } catch (e) { console.warn(`Could not save ${NOTIF_CONFIG_PATH}: ${e.message}`); }
 }
 
 function httpPost(url, body) {

@@ -1,634 +1,170 @@
-#!/bin/bash
-
-################################################################################
-# XploBox - Automated Installation & Startup Script
+#!/usr/bin/env bash
+# XploBox — Easy MikroTik Manager: installer for Linux and macOS.
 #
-# Supports: Alpine Linux, Ubuntu, Debian, CentOS, macOS
-# Error Handling: Graceful fallbacks - continues even if some steps fail
-################################################################################
+#   ./install.sh                 install and start XploBox in the background
+#   ./install.sh --service       also start it automatically at boot (systemd, Linux)
+#   ./install.sh --local-only    only this computer can open it (no phones/tablets)
+#   ./install.sh --lan           phones/tablets on your network can open it (default)
+#   ./install.sh --port 8080     use another port (default 4444)
+#   ./install.sh --no-start      install only
+#
+# XploBox never asks for or stores your router password: you log in on the web page.
+set -euo pipefail
 
-# Don't exit on first error - handle them gracefully
-trap 'print_error "Script interrupted"' INT TERM
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_DIR="${XPLOBOX_HOME:-$HOME/.xplobox}"
+ENV_FILE="$CONFIG_DIR/xplobox.env"
+NODE_MIN=20
+NODE_WANT=24
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m'
-
-# Configuration
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_PORT=4444
-LOG_FILE="${SCRIPT_DIR}/xplobox.log"
-CONFIG_DIR="$HOME/.xplobox"
-
-# Detect LAN IP so remote users know the right URL to open
-SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
-if [ -z "$SERVER_IP" ]; then
-    SERVER_IP=$(ip route get 1 2>/dev/null | awk '/src/{print $7}' | head -1)
+PORT=4444; HOST=0.0.0.0; SERVICE=0; START=1; YES=0
+# Re-running keeps the port/access you chose last time unless you pass new options
+if [ -f "$ENV_FILE" ]; then
+  OLD_PORT="$(sed -n 's/^PORT=//p' "$ENV_FILE")"; OLD_HOST="$(sed -n 's/^HOST=//p' "$ENV_FILE")"
+  PORT="${OLD_PORT:-$PORT}"; HOST="${OLD_HOST:-$HOST}"
 fi
-SERVER_IP="${SERVER_IP:-localhost}"
-CONFIG_FILE="$CONFIG_DIR/config"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --service)    SERVICE=1 ;;
+    --local-only) HOST=127.0.0.1 ;;
+    --lan)        HOST=0.0.0.0 ;;
+    --port)       PORT="${2:?--port needs a number}"; shift ;;
+    --no-start)   START=0 ;;
+    -y|--yes)     YES=1 ;;
+    -h|--help)    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $1 (try --help)"; exit 2 ;;
+  esac
+  shift
+done
+case "$PORT" in ''|*[!0-9]*) echo "Port must be a number"; exit 2 ;; esac
 
-# Renamed from NetForge: carry an existing ~/.netforge config over to ~/.xplobox
-if [ -d "$HOME/.netforge" ] && [ ! -e "$CONFIG_DIR" ]; then
-    mv "$HOME/.netforge" "$CONFIG_DIR" 2>/dev/null || cp -r "$HOME/.netforge" "$CONFIG_DIR" 2>/dev/null || true
+if [ -t 1 ]; then G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; B=$'\033[1m'; N=$'\033[0m'; else G= Y= R= B= N=; fi
+step() { echo; echo "${B}==> $*${N}"; }
+ok()   { echo "${G}✓${N} $*"; }
+warn() { echo "${Y}!${N} $*"; }
+die()  { echo "${R}✗ $*${N}" >&2; exit 1; }
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then command -v sudo >/dev/null 2>&1 && SUDO="sudo"; fi
+
+node_major() { node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'; }
+
+install_node() {
+  local os; os="$(uname -s)"
+  if [ "$os" = "Darwin" ]; then
+    command -v brew >/dev/null || die "Install Homebrew (https://brew.sh) or Node.js $NODE_WANT from https://nodejs.org, then run this again."
+    brew install node
+  elif command -v apt-get >/dev/null; then
+    $SUDO apt-get update -y && $SUDO apt-get install -y ca-certificates curl
+    curl -fsSL "https://deb.nodesource.com/setup_${NODE_WANT}.x" | $SUDO bash -
+    $SUDO apt-get install -y nodejs
+  elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+    curl -fsSL "https://rpm.nodesource.com/setup_${NODE_WANT}.x" | $SUDO bash -
+    if command -v dnf >/dev/null; then $SUDO dnf install -y nodejs; else $SUDO yum install -y nodejs; fi
+  elif command -v apk >/dev/null; then
+    $SUDO apk add --no-cache nodejs npm
+  elif command -v pacman >/dev/null; then
+    $SUDO pacman -Sy --noconfirm nodejs npm
+  elif command -v zypper >/dev/null; then
+    $SUDO zypper --non-interactive install nodejs npm
+  else
+    die "Couldn't install Node.js automatically. Install Node.js $NODE_WANT LTS from https://nodejs.org and run this again."
+  fi
+}
+
+echo "${B}XploBox — Easy MikroTik Manager${N}"
+echo "Installing in $APP_DIR"
+
+# ---------------------------------------------------------------- Node.js
+step "Checking Node.js"
+if command -v node >/dev/null && [ "$(node_major)" -ge "$NODE_MIN" ]; then
+  ok "Node.js $(node -v)"
+else
+  if command -v node >/dev/null; then warn "Node.js $(node -v) is too old (need $NODE_MIN or newer)."; else warn "Node.js is not installed."; fi
+  if [ "$YES" -ne 1 ] && [ -t 0 ]; then
+    read -r -p "Install Node.js $NODE_WANT LTS now? [Y/n] " a
+    case "$a" in [nN]*) die "XploBox needs Node.js $NODE_MIN or newer." ;; esac
+  fi
+  install_node
+  hash -r
+  [ "$(node_major)" -ge "$NODE_MIN" ] || die "Node.js is still older than $NODE_MIN. Install it from https://nodejs.org."
+  ok "Node.js $(node -v)"
 fi
 
-################################################################################
-# Utility Functions
-################################################################################
+# ---------------------------------------------------------------- app
+step "Installing XploBox"
+cd "$APP_DIR"
+if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; else npm install --omit=dev --no-audit --no-fund; fi
+npm run build --silent
+ok "Installed"
 
-print_header() {
-    echo -e "\n${BLUE}========================================${NC}"
-    echo -e "${BLUE}$1${NC}"
-    echo -e "${BLUE}========================================${NC}\n"
-}
-
-print_success() {
-    echo -e "${GREEN}✓ $1${NC}"
-}
-
-print_error() {
-    echo -e "${RED}✗ $1${NC}"
-}
-
-print_warning() {
-    echo -e "${YELLOW}⚠ $1${NC}"
-}
-
-print_info() {
-    echo -e "${YELLOW}ℹ $1${NC}"
-}
-
-print_step() {
-    echo -e "\n${BLUE}→ $1${NC}"
-}
-
-################################################################################
-# System Detection
-################################################################################
-
-detect_os() {
-    print_step "Detecting operating system..."
-
-    # Check for Debian/Ubuntu
-    if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        OS_NAME="$ID"
-        OS_VERSION="$VERSION_ID"
-    fi
-
-    # Detect based on OSTYPE and /etc/os-release
-    if [[ "$OSTYPE" == "linux-musl" ]] || [[ "$OSTYPE" == "linux-alpine" ]]; then
-        OS="alpine"
-        DISTRO="alpine"
-        print_success "Detected: Alpine Linux"
-    elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-        OS="linux"
-        if [[ "$OS_NAME" == "debian" ]] || [[ "$OS_NAME" == "ubuntu" ]]; then
-            DISTRO="debian"
-            print_success "Detected: Debian/Ubuntu ($OS_NAME $OS_VERSION)"
-        elif [[ "$OS_NAME" == "centos" ]] || [[ "$OS_NAME" == "rhel" ]] || [[ "$OS_NAME" == "fedora" ]]; then
-            DISTRO="redhat"
-            print_success "Detected: CentOS/RHEL ($OS_NAME $OS_VERSION)"
-        else
-            DISTRO="unknown"
-            print_warning "Detected: Linux ($OS_NAME) - some features may not work"
-        fi
-    elif [[ "$OSTYPE" == "darwin"* ]]; then
-        OS="macos"
-        DISTRO="macos"
-        print_success "Detected: macOS"
-    else
-        print_warning "Unknown OS: $OSTYPE - attempting generic Linux installation"
-        OS="linux"
-        DISTRO="unknown"
-    fi
-}
-
-################################################################################
-# System Checks
-################################################################################
-
-check_node() {
-    if command -v node &> /dev/null; then
-        NODE_VERSION=$(node -v)
-        print_success "Node.js found: $NODE_VERSION"
-        return 0
-    else
-        print_warning "Node.js not found"
-        return 1
-    fi
-}
-
-check_npm() {
-    if command -v npm &> /dev/null; then
-        NPM_VERSION=$(npm -v)
-        print_success "npm found: $NPM_VERSION"
-        return 0
-    else
-        print_warning "npm not found"
-        return 1
-    fi
-}
-
-check_git() {
-    if command -v git &> /dev/null; then
-        print_success "git found"
-        return 0
-    else
-        print_warning "git not found (optional)"
-        return 1
-    fi
-}
-
-################################################################################
-# Node.js Installation
-################################################################################
-
-install_nodejs_alpine() {
-    print_step "Installing Node.js on Alpine Linux..."
-
-    if ! command -v sudo &> /dev/null; then
-        apk update || print_warning "Failed to update apk"
-        apk add --no-cache nodejs npm curl || {
-            print_error "Failed to install Node.js via apk"
-            return 1
-        }
-    else
-        sudo apk update || print_warning "Failed to update apk"
-        sudo apk add --no-cache nodejs npm curl || {
-            print_error "Failed to install Node.js via apk"
-            return 1
-        }
-    fi
-
-    print_success "Node.js installed: $(node -v)"
-    return 0
-}
-
-install_nodejs_debian() {
-    print_step "Installing Node.js on Debian/Ubuntu..."
-
-    # Try using NodeSource repository first (recommended)
-    if command -v curl &> /dev/null; then
-        print_info "Using NodeSource repository..."
-        curl -fsSL https://deb.nodesource.com/setup_18.x 2>/dev/null | sudo -E bash - || {
-            print_warning "NodeSource setup failed, falling back to apt"
-        }
-    fi
-
-    sudo apt-get update || print_warning "Failed to update apt"
-
-    # Try to install nodejs, fallback to node if needed
-    sudo apt-get install -y nodejs npm 2>/dev/null || {
-        print_info "Installing node and npm separately..."
-        sudo apt-get install -y node npm 2>/dev/null || {
-            print_error "Failed to install Node.js"
-            return 1
-        }
-    }
-
-    print_success "Node.js installed: $(node -v)"
-    return 0
-}
-
-install_nodejs_redhat() {
-    print_step "Installing Node.js on CentOS/RHEL..."
-
-    sudo yum update -y || print_warning "Failed to update yum"
-    sudo yum install -y nodejs npm || {
-        print_error "Failed to install Node.js"
-        return 1
-    }
-
-    print_success "Node.js installed: $(node -v)"
-    return 0
-}
-
-install_nodejs_macos() {
-    print_step "Installing Node.js on macOS..."
-
-    if ! command -v brew &> /dev/null; then
-        print_error "Homebrew not installed"
-        print_info "Install from: https://brew.sh"
-        return 1
-    fi
-
-    brew install node || {
-        print_error "Failed to install Node.js"
-        return 1
-    }
-
-    print_success "Node.js installed: $(node -v)"
-    return 0
-}
-
-install_nodejs() {
-    print_step "Checking Node.js installation..."
-
-    if check_node && check_npm; then
-        print_success "Node.js already installed"
-        return 0
-    fi
-
-    print_warning "Node.js/npm not found - attempting installation"
-
-    case "$DISTRO" in
-        alpine)
-            install_nodejs_alpine || return 1
-            ;;
-        debian)
-            install_nodejs_debian || return 1
-            ;;
-        redhat)
-            install_nodejs_redhat || return 1
-            ;;
-        macos)
-            install_nodejs_macos || return 1
-            ;;
-        *)
-            print_error "Automatic installation not supported for $DISTRO"
-            print_info "Please install Node.js manually from https://nodejs.org/"
-            return 1
-            ;;
-    esac
-
-    # Verify installation
-    if ! check_node || ! check_npm; then
-        print_error "Node.js/npm installation verification failed"
-        return 1
-    fi
-
-    return 0
-}
-
-################################################################################
-# Dependencies Installation
-################################################################################
-
-install_dependencies() {
-    print_step "Installing npm dependencies..."
-
-    cd "$SCRIPT_DIR" || {
-        print_error "Cannot change to script directory"
-        return 1
-    }
-
-    if [ -d "node_modules" ]; then
-        print_info "Dependencies already installed"
-        return 0
-    fi
-
-    npm install || {
-        print_error "npm install failed"
-        print_info "Attempting to retry..."
-        npm install --no-audit --no-fund || {
-            print_error "Failed to install dependencies after retry"
-            return 1
-        }
-    }
-
-    print_success "Dependencies installed"
-    return 0
-}
-
-################################################################################
-# Configuration
-################################################################################
-
-load_or_create_config() {
-    print_header "MikroTik Router Configuration"
-
-    mkdir -p "$CONFIG_DIR" 2>/dev/null || {
-        print_warning "Could not create config directory: $CONFIG_DIR"
-    }
-
-    if [ -f "$CONFIG_FILE" ]; then
-        . "$CONFIG_FILE"
-        echo "Found saved configuration:"
-        echo "  Router: ${ROUTER_NAME:-Unknown}"
-        echo "  Host: ${ROUTER_HOST:-N/A}"
-        echo "  User: ${ROUTER_USER:-N/A}"
-        echo ""
-        read -r -p "Use this configuration? (y/n): " USE_SAVED
-        if [[ $USE_SAVED == "y" || $USE_SAVED == "Y" ]]; then
-            print_success "Using saved configuration"
-            return 0
-        fi
-    fi
-
-    prompt_for_config
-}
-
-prompt_for_config() {
-    echo "Enter your MikroTik router connection details:"
-    echo "(You can change these later by removing ~/.xplobox/config)"
-    echo ""
-
-    read -r -p "Router IP Address (default: 192.168.88.1): " ROUTER_HOST
-    ROUTER_HOST=${ROUTER_HOST:-192.168.88.1}
-
-    read -r -p "SSH Port (default: 22): " ROUTER_PORT
-    ROUTER_PORT=${ROUTER_PORT:-22}
-
-    read -r -p "Username (default: admin): " ROUTER_USER
-    ROUTER_USER=${ROUTER_USER:-admin}
-
-    read -r -sp "Password: " ROUTER_PASS
-    echo ""
-
-    if [ -z "$ROUTER_PASS" ]; then
-        print_error "Password cannot be empty"
-        prompt_for_config
-        return $?
-    fi
-
-    read -r -p "Router name (default: Main Router): " ROUTER_NAME
-    ROUTER_NAME=${ROUTER_NAME:-"Main Router"}
-
-    # Save configuration
-    mkdir -p "$CONFIG_DIR" 2>/dev/null || {
-        print_warning "Could not create config directory"
-        return 1
-    }
-
-    cat > "$CONFIG_FILE" << EOF
-# XploBox Configuration - $(date)
-ROUTER_HOST="$ROUTER_HOST"
-ROUTER_PORT="$ROUTER_PORT"
-ROUTER_USER="$ROUTER_USER"
-ROUTER_PASS="$ROUTER_PASS"
-ROUTER_NAME="$ROUTER_NAME"
+# ---------------------------------------------------------------- settings
+mkdir -p "$CONFIG_DIR"; chmod 700 "$CONFIG_DIR"
+# Renamed from NetForge: carry ~/.netforge over
+if [ -d "$HOME/.netforge" ]; then cp -rn "$HOME/.netforge/." "$CONFIG_DIR/" 2>/dev/null || true; fi
+# Older installers saved the router password in plain text here. XploBox never used it: remove it.
+for f in "$CONFIG_DIR/config" "$HOME/.netforge/config"; do
+  if [ -f "$f" ] && grep -q "ROUTER_PASS" "$f" 2>/dev/null; then rm -f "$f"; warn "Removed $f (an old installer stored your router password there)."; fi
+done
+cat > "$ENV_FILE" <<EOF
+# XploBox settings. Change and run ./stop.sh && ./start.sh (or restart the service).
+PORT=$PORT
+HOST=$HOST
+XPLOBOX_DATA_DIR=$CONFIG_DIR
 EOF
+# keep notification settings from an older install
+[ -f "$APP_DIR/notif-config.json" ] && [ ! -f "$CONFIG_DIR/notif-config.json" ] && cp "$APP_DIR/notif-config.json" "$CONFIG_DIR/" && chmod 600 "$CONFIG_DIR/notif-config.json"
+chmod +x "$APP_DIR"/start.sh "$APP_DIR"/stop.sh "$APP_DIR"/uninstall.sh 2>/dev/null || true
+ok "Settings in $ENV_FILE"
 
-    chmod 600 "$CONFIG_FILE" 2>/dev/null || {
-        print_warning "Could not restrict config file permissions"
-    }
+# ---------------------------------------------------------------- service / start
+if [ "$SERVICE" -eq 1 ]; then
+  step "Setting up automatic start"
+  command -v systemctl >/dev/null || die "--service needs systemd. Use ./start.sh instead."
+  "$APP_DIR/stop.sh" >/dev/null 2>&1 || true
+  $SUDO tee /etc/systemd/system/xplobox.service >/dev/null <<EOF
+[Unit]
+Description=XploBox — Easy MikroTik Manager
+After=network-online.target
+Wants=network-online.target
 
-    print_success "Configuration saved to $CONFIG_FILE"
-}
+[Service]
+Type=simple
+User=$(id -un)
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$ENV_FILE
+Environment=NODE_ENV=production
+ExecStart=$(command -v node) $APP_DIR/server-enhanced.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
 
-################################################################################
-# Server Management
-################################################################################
+[Install]
+WantedBy=multi-user.target
+EOF
+  $SUDO systemctl daemon-reload
+  $SUDO systemctl enable --now xplobox.service
+  sleep 2
+  systemctl is-active --quiet xplobox.service && ok "Running as a service (starts at boot)" || die "The service didn't start. See: journalctl -u xplobox -n 50"
+elif [ "$START" -eq 1 ]; then
+  step "Starting XploBox"
+  "$APP_DIR/stop.sh" >/dev/null 2>&1 || true
+  "$APP_DIR/start.sh"
+fi
 
-start_server() {
-    print_header "Starting XploBox Server"
-
-    cd "$SCRIPT_DIR" || {
-        print_error "Cannot change to script directory"
-        return 1
-    }
-
-    # Check if port is available
-    if command -v lsof &> /dev/null; then
-        if lsof -Pi :$APP_PORT -sTCP:LISTEN -t &>/dev/null 2>&1; then
-            print_error "Port $APP_PORT is already in use"
-            read -r -p "Use different port? (example: 5555): " NEW_PORT
-            if [ -n "$NEW_PORT" ]; then
-                APP_PORT="$NEW_PORT"
-                export PORT="$NEW_PORT"
-            else
-                print_error "Cannot start server - port unavailable"
-                return 1
-            fi
-        fi
-    elif command -v netstat &> /dev/null; then
-        if netstat -tuln 2>/dev/null | grep -q ":$APP_PORT "; then
-            print_error "Port $APP_PORT appears to be in use"
-            read -r -p "Use different port? (example: 5555): " NEW_PORT
-            if [ -n "$NEW_PORT" ]; then
-                APP_PORT="$NEW_PORT"
-                export PORT="$NEW_PORT"
-            fi
-        fi
-    fi
-
-    print_step "Starting server on port $APP_PORT..."
-
-    # Clear old log
-    > "$LOG_FILE"
-
-    # Start server in background
-    npm start > "$LOG_FILE" 2>&1 &
-    SERVER_PID=$!
-    echo "$SERVER_PID" > "${SCRIPT_DIR}/.server.pid" 2>/dev/null || true
-
-    # Wait and verify
-    sleep 3
-
-    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-        print_error "Server failed to start"
-        print_info "Check logs: tail -f $LOG_FILE"
-        return 1
-    fi
-
-    print_success "Server started (PID: $SERVER_PID)"
-    print_success "Logs: $LOG_FILE"
-    return 0
-}
-
-test_server() {
-    print_step "Testing server..."
-
-    for i in {1..15}; do
-        if curl -s "http://localhost:$APP_PORT" > /dev/null 2>&1; then
-            print_success "Server is responding"
-            return 0
-        fi
-        if [ $i -lt 15 ]; then
-            sleep 1
-        fi
-    done
-
-    print_warning "Server is not responding yet"
-    print_info "Check logs: tail -f $LOG_FILE"
-    return 1
-}
-
-test_endpoints() {
-    print_step "Testing endpoints..."
-
-    if [ ! -f "test-endpoints.js" ]; then
-        print_info "Test file not found, skipping"
-        return 0
-    fi
-
-    if node test-endpoints.js 2>/dev/null; then
-        print_success "All endpoint tests passed"
-        return 0
-    else
-        print_warning "Some endpoint tests failed (server may still work)"
-        return 0
-    fi
-}
-
-################################################################################
-# Browser & Info
-################################################################################
-
-open_browser() {
-    print_step "Opening browser..."
-
-    case "$OS" in
-        linux)
-            if command -v xdg-open &> /dev/null; then
-                xdg-open "http://localhost:$APP_PORT" &>/dev/null || true
-                print_success "Browser opened"
-            else
-                print_info "Open browser to: http://localhost:$APP_PORT"
-            fi
-            ;;
-        macos)
-            open "http://localhost:$APP_PORT" &>/dev/null || true
-            print_success "Browser opened"
-            ;;
-        *)
-            print_info "Open browser to: http://localhost:$APP_PORT"
-            ;;
-    esac
-}
-
-print_startup_info() {
-    print_header "🚀 XploBox is Running!"
-
-    echo ""
-    echo "  Web Interface:  http://$SERVER_IP:$APP_PORT"
-    if [ "$SERVER_IP" != "localhost" ]; then
-        echo "  (local only)    http://localhost:$APP_PORT"
-    fi
-    echo "  WebSocket:      ws://$SERVER_IP:$APP_PORT/ws"
-    echo ""
-    echo "  Router:         ${ROUTER_NAME:-Unknown}"
-    echo "  Host:           $ROUTER_HOST:$ROUTER_PORT"
-    echo "  Username:       $ROUTER_USER"
-    echo ""
-    echo "  Server PID:     $SERVER_PID"
-    echo "  Log File:       $LOG_FILE"
-    echo ""
-}
-
-print_next_steps() {
-    print_header "Next Steps"
-
-    echo "1. Open your browser from ANY device on the network:"
-    echo "   ${BLUE}http://$SERVER_IP:$APP_PORT${NC}"
-    echo ""
-    echo "2. You should see the XploBox login screen"
-    echo ""
-    echo "3. Enter your MikroTik credentials:"
-    echo "   Host:     $ROUTER_HOST"
-    echo "   Port:     $ROUTER_PORT"
-    echo "   Username: $ROUTER_USER"
-    echo ""
-    echo "4. Click 'Connect' to start monitoring"
-    echo ""
-    echo "Features available:"
-    echo "  ✓ Real-time system monitoring"
-    echo "  ✓ Network interface management"
-    echo "  ✓ Firewall & routing configuration"
-    echo "  ✓ DHCP client tracking"
-    echo "  ✓ System logs and backups"
-    echo "  ✓ VPN monitoring"
-    echo ""
-    echo "View logs:"
-    echo "   ${BLUE}tail -f $LOG_FILE${NC}"
-    echo ""
-    echo "Stop server:"
-    echo "   ${BLUE}kill $SERVER_PID${NC}"
-    echo ""
-}
-
-print_troubleshooting() {
-    print_header "Troubleshooting"
-
-    echo "Cannot connect to router?"
-    echo "  1. Verify SSH works:"
-    echo "     ${BLUE}ssh $ROUTER_USER@$ROUTER_HOST -p $ROUTER_PORT${NC}"
-    echo ""
-    echo "  2. Check firewall:"
-    echo "     Enable SSH on port $ROUTER_PORT in router settings"
-    echo ""
-    echo "  3. View server logs:"
-    echo "     ${BLUE}tail -f $LOG_FILE${NC}"
-    echo ""
-    echo "Need to change port?"
-    echo "  ${BLUE}export PORT=5555${NC}"
-    echo "  ${BLUE}npm start${NC}"
-    echo ""
-}
-
-################################################################################
-# Main Execution
-################################################################################
-
-main() {
-    print_header "XploBox - Automated Installation"
-
-    # Detect OS
-    detect_os
-
-    # Install Node.js if needed (continue even if fails)
-    if ! check_node || ! check_npm; then
-        print_step "Installing Node.js..."
-        if ! install_nodejs; then
-            print_error "Could not install Node.js automatically"
-            print_info "Please install Node.js manually: https://nodejs.org/"
-            exit 1
-        fi
-    fi
-
-    # Check final Node.js/npm
-    if ! check_node || ! check_npm; then
-        print_error "Node.js/npm still not available"
-        exit 1
-    fi
-
-    # Change to script directory
-    cd "$SCRIPT_DIR" || exit 1
-
-    # Install dependencies (continue even if some issues)
-    print_step "Installing dependencies..."
-    if ! install_dependencies; then
-        print_error "Failed to install dependencies"
-        exit 1
-    fi
-
-    # Get router config
-    if [ -z "$ROUTER_HOST" ]; then
-        load_or_create_config
-    fi
-
-    # Start server
-    if ! start_server; then
-        print_error "Failed to start server"
-        exit 1
-    fi
-
-    # Test server response
-    if test_server; then
-        open_browser
-    fi
-
-    # Test endpoints now that the server is running
-    test_endpoints || true
-
-    # Show information
-    print_startup_info
-    print_next_steps
-    print_troubleshooting
-
-    # Show live logs
-    print_header "Showing Live Logs (Press Ctrl+C to stop)"
-    echo ""
-    tail -f "$LOG_FILE"
-}
-
-################################################################################
-# Run
-################################################################################
-
-main
+# ---------------------------------------------------------------- done
+echo
+echo "${G}${B}XploBox is ready.${N}"
+echo "  On this computer:   http://localhost:$PORT"
+if [ "$HOST" != "127.0.0.1" ]; then
+  for ip in $( (hostname -I 2>/dev/null || ipconfig getifaddr en0 2>/dev/null || true) | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | grep -v '^127\.' | head -3); do
+    echo "  On your network:    http://$ip:$PORT   (phones, tablets)"
+  done
+fi
+echo
+echo "Log in with your MikroTik's address (usually 192.168.88.1), username and password."
+if [ "$SERVICE" -eq 1 ]; then
+  echo "Stop: sudo systemctl stop xplobox   Logs: journalctl -u xplobox -f"
+else
+  echo "Stop: ./stop.sh   Start again: ./start.sh   Logs: $CONFIG_DIR/xplobox.log"
+fi

@@ -1,22 +1,22 @@
-FROM node:18-alpine
+# XploBox — Easy MikroTik Manager
+FROM node:24-alpine
 
 WORKDIR /app
+ENV NODE_ENV=production
 
-# Copy package files
-COPY package*.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-# Install dependencies
-RUN npm ci --omit=dev
+COPY server-enhanced.js build.js xplobox-api-integrated.html ./
+RUN node build.js && mkdir -p /data && chown node:node /data
 
-# Copy application files
-COPY server-enhanced.js xplobox-api-integrated.html ./
-
-ENV PORT=4444
+# Notification settings live here (router passwords are never stored)
+ENV PORT=4444 HOST=0.0.0.0 XPLOBOX_DATA_DIR=/data
+VOLUME ["/data"]
 EXPOSE 4444
+USER node
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:4444/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "require('http').get('http://127.0.0.1:'+(process.env.PORT||4444)+'/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
 
-# Start server
 CMD ["node", "server-enhanced.js"]

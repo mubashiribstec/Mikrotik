@@ -6,7 +6,14 @@ services:
     ports:
       - "4444:4444"
     environment:
-      NODE_ENV: production
       PORT: 4444
       # Router credentials are entered on the login page; nothing to configure here.
+    volumes:
+      - xplobox-data:/data
     restart: unless-stopped
+    # "Find my MikroTik" listens for MikroTik broadcasts, which don't reach a container on the
+    # default network. On Linux, replace the "ports:" section above with:
+    #   network_mode: host
+
+volumes:
+  xplobox-data:
