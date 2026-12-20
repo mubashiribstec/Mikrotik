@@ -59,10 +59,10 @@ async function sendNotification(msg) {
   if (cfg.type === 'telegram' && cfg.telegram.token && cfg.telegram.chatId) {
     await httpPost(
       `https://api.telegram.org/bot${cfg.telegram.token}/sendMessage`,
-      JSON.stringify({ chat_id: cfg.telegram.chatId, text: `🔔 NetForge Alert\n${msg}`, parse_mode: 'HTML' })
+      JSON.stringify({ chat_id: cfg.telegram.chatId, text: `🔔 XploBox Alert\n${msg}`, parse_mode: 'HTML' })
     );
   } else if (cfg.type === 'webhook' && cfg.webhook.url) {
-    await httpPost(cfg.webhook.url, JSON.stringify({ text: msg, source: 'netforge', ts: Date.now() }));
+    await httpPost(cfg.webhook.url, JSON.stringify({ text: msg, source: 'xplobox', ts: Date.now() }));
   }
 }
 
@@ -88,7 +88,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', false);
 
-// Security headers. NetForge is same-origin only: no CORS headers are sent,
+// Security headers. XploBox is same-origin only: no CORS headers are sent,
 // so other websites open in the user's browser cannot call this API.
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -208,7 +208,9 @@ class RouterConnection {
     return this._connectPromise;
   }
 
-  async execute(command) {
+  async execute(command) { return legacyAwareExecute(this, command); }
+
+  async _executeRaw(command) {
     if (!this.isConnected) {
       await this.connect();
     }
@@ -497,7 +499,9 @@ class RouterAPIConnection {
     return this._connectPromise;
   }
 
-  async execute(cmd) {
+  async execute(cmd) { return legacyAwareExecute(this, cmd); }
+
+  async _executeRaw(cmd) {
     if (!this.isConnected) await this.connect();
     this.lastActivity = Date.now();
     try {
@@ -554,6 +558,44 @@ function getConnection(sessionId) {
   const session = sessions.get(sessionId);
   if (!session) throw new Error('Invalid or expired session');
   return connections.get(sessionId);
+}
+
+// ---------- Compatibility with routers configured before the rename ----------
+// The product was renamed NetForge → XploBox (Dec 2026). Rules, address lists, scripts
+// and schedulers that the old version created on a router are tagged "netforge-…".
+// So that existing installs keep working (status shows them, unblock removes them):
+//   • print output reports legacy tags under the new name;
+//   • set/remove/enable/disable on [find …"xplobox-…"] also applies to the legacy tag.
+// New items are always created with the xplobox- tag.
+const ROS_TAG = 'xplobox-';
+const ROS_LEGACY_TAG = 'netforge-'; // old product tag, kept only for migration
+
+function legacyRenameText(text) {
+  if (typeof text !== 'string' || !text.includes(ROS_LEGACY_TAG)) return text;
+  // Tabular prints are parsed by column position: the new tag is one character
+  // shorter, so pad after the renamed value to keep later columns aligned.
+  if (/^\s*#\s/m.test(text)) {
+    return text.split('\n').map(line => /^\s*\d/.test(line)
+      ? line.replace(new RegExp(ROS_LEGACY_TAG + '(\\S*)', 'g'), (m, rest) => ROS_TAG + rest + ' '.repeat(ROS_LEGACY_TAG.length - ROS_TAG.length))
+      : line.split(ROS_LEGACY_TAG).join(ROS_TAG)).join('\n');
+  }
+  return text.split(ROS_LEGACY_TAG).join(ROS_TAG);
+}
+
+function legacyRenameRow(row) {
+  for (const k of Object.keys(row)) row[k] = legacyRenameText(row[k]);
+  return row;
+}
+
+async function legacyAwareExecute(conn, cmd) {
+  const out = await conn._executeRaw(cmd);
+  const c = String(cmd);
+  if (/\sprint(\s|$)/.test(c)) return legacyRenameText(out);
+  if (c.includes(ROS_TAG) && /\s(set|remove|enable|disable|unset)\s+\[find\b/.test(c)) {
+    const legacyCmd = c.replace(/\[find[^\]]*\]/, m => m.split(ROS_TAG).join(ROS_LEGACY_TAG));
+    if (legacyCmd !== c) { try { await conn._executeRaw(legacyCmd); } catch {} }
+  }
+  return out;
 }
 
 // ---------- Structured printing (robust alternative to column parsing) ----------
@@ -631,7 +673,7 @@ async function rosPrint(conn, menu, { where = null, stats = false } = {}) {
     if (stats) words.push('=stats=');
     if (where) for (const [k, v] of Object.entries(where)) words.push(`?${k}=${v}`);
     const rows = await conn.client.sendCommand(words);
-    return rows.map(_apiRowToObject);
+    return rows.map(_apiRowToObject).map(legacyRenameRow);
   }
   let cmd = `${pathStr} print${stats ? ' stats' : ''} terse`;
   if (where) {
@@ -2401,28 +2443,28 @@ const L7_TORRENT_REGEXP = `^(\\\\x13bittorrent protocol|azver\\\\x01\\$|get /scr
 const L7_SNAPCHAT_REGEXP = `^.+(snapchat\\.com|sc-static\\.net|snapfiles\\.com|snap\\.com).*$`;
 
 async function blockTorrentsL7(conn) {
-  const comment = 'netforge-svc-torrents';
+  const comment = 'xplobox-svc-torrents';
 
   // 1. Layer-7 protocol pattern
-  const l7AddOut = await conn.execute(`/ip firewall layer7-protocol add name="netforge-layer7-torrent" comment="${comment}" regexp="${L7_TORRENT_REGEXP}"`);
+  const l7AddOut = await conn.execute(`/ip firewall layer7-protocol add name="xplobox-layer7-torrent" comment="${comment}" regexp="${L7_TORRENT_REGEXP}"`);
   if (rosError(l7AddOut)) {
-    await conn.execute(`/ip firewall layer7-protocol set [find name="netforge-layer7-torrent"] regexp="${L7_TORRENT_REGEXP}" comment="${comment}"`);
+    await conn.execute(`/ip firewall layer7-protocol set [find name="xplobox-layer7-torrent"] regexp="${L7_TORRENT_REGEXP}" comment="${comment}"`);
   }
 
   // 2. Mark L7-detected torrent sources into address list (skip if duplicate)
-  const f1Out = await conn.execute(`/ip firewall filter add action=add-src-to-address-list address-list=netforge-torrent-conn address-list-timeout=2m chain=forward layer7-protocol=netforge-layer7-torrent comment="${comment}"`);
+  const f1Out = await conn.execute(`/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward layer7-protocol=xplobox-layer7-torrent comment="${comment}"`);
   if (rosError(f1Out)) { /* already exists, skip */ }
 
   // 3. Mark P2P-detected sources into address list
-  const f2Out = await conn.execute(`/ip firewall filter add action=add-src-to-address-list address-list=netforge-torrent-conn address-list-timeout=2m chain=forward p2p=all-p2p comment="${comment}"`);
+  const f2Out = await conn.execute(`/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward p2p=all-p2p comment="${comment}"`);
   if (rosError(f2Out)) { /* already exists, skip */ }
 
   // 4. Drop TCP to non-standard ports for marked sources
-  const f3Out = await conn.execute(`/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=tcp src-address-list=netforge-torrent-conn comment="${comment}"`);
+  const f3Out = await conn.execute(`/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=tcp src-address-list=xplobox-torrent-conn comment="${comment}"`);
   if (rosError(f3Out)) { /* already exists, skip */ }
 
   // 5. Drop UDP to non-standard ports for marked sources
-  const f4Out = await conn.execute(`/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=udp src-address-list=netforge-torrent-conn comment="${comment}"`);
+  const f4Out = await conn.execute(`/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=udp src-address-list=xplobox-torrent-conn comment="${comment}"`);
   if (rosError(f4Out)) { /* already exists, skip */ }
 
   // 6. Also DNS-block known torrent site domains
@@ -2435,10 +2477,10 @@ async function blockTorrentsL7(conn) {
 }
 
 async function unblockTorrentsL7(conn) {
-  try { await conn.execute('/ip firewall filter remove [find comment="netforge-svc-torrents"]'); } catch {}
-  try { await conn.execute('/ip firewall layer7-protocol remove [find comment="netforge-svc-torrents"]'); } catch {}
-  try { await conn.execute('/ip firewall address-list remove [find list="netforge-torrent-conn"]'); } catch {}
-  try { await conn.execute('/ip dns static remove [find comment="netforge-svc-torrents"]'); } catch {}
+  try { await conn.execute('/ip firewall filter remove [find comment="xplobox-svc-torrents"]'); } catch {}
+  try { await conn.execute('/ip firewall layer7-protocol remove [find comment="xplobox-svc-torrents"]'); } catch {}
+  try { await conn.execute('/ip firewall address-list remove [find list="xplobox-torrent-conn"]'); } catch {}
+  try { await conn.execute('/ip dns static remove [find comment="xplobox-svc-torrents"]'); } catch {}
 }
 
 // Returns which service IDs are currently blocked
@@ -2469,7 +2511,7 @@ app.get('/api/firewall/service-status', async (req, res) => {
 
     const blocked = [];
     for (const [svcId, domains] of Object.entries(BLOCK_SERVICE_DOMAINS)) {
-      const comment = `netforge-svc-${svcId}`;
+      const comment = `xplobox-svc-${svcId}`;
 
       // Check DNS
       if (domains.some(d => blockedDomains.has(d.toLowerCase()))) {
@@ -2507,7 +2549,7 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
     }
 
     const conn = getConnection(sessionId);
-    const comment = `netforge-svc-${serviceId}`;
+    const comment = `xplobox-svc-${serviceId}`;
 
     // Always remove existing entries for this service first so toggling between
     // methods or re-applying never silently fails on duplicates. The raw chain
@@ -2544,11 +2586,11 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
       // 2. DNS redirect — intercepts clients using 8.8.8.8 directly.
       //    Try with in-interface-list=LAN first; fall back without it.
       const natOut = await conn.execute('/ip firewall nat print');
-      if (!natOut.includes('netforge-dns-redirect')) {
-        let n1 = await conn.execute('/ip firewall nat add chain=dstnat protocol=udp dst-port=53 action=redirect to-ports=53 in-interface-list=LAN comment="netforge-dns-redirect"');
-        if (rosError(n1)) n1 = await conn.execute('/ip firewall nat add chain=dstnat protocol=udp dst-port=53 action=redirect to-ports=53 comment="netforge-dns-redirect"');
-        let n2 = await conn.execute('/ip firewall nat add chain=dstnat protocol=tcp dst-port=53 action=redirect to-ports=53 in-interface-list=LAN comment="netforge-dns-redirect"');
-        if (rosError(n2)) n2 = await conn.execute('/ip firewall nat add chain=dstnat protocol=tcp dst-port=53 action=redirect to-ports=53 comment="netforge-dns-redirect"');
+      if (!natOut.includes('xplobox-dns-redirect')) {
+        let n1 = await conn.execute('/ip firewall nat add chain=dstnat protocol=udp dst-port=53 action=redirect to-ports=53 in-interface-list=LAN comment="xplobox-dns-redirect"');
+        if (rosError(n1)) n1 = await conn.execute('/ip firewall nat add chain=dstnat protocol=udp dst-port=53 action=redirect to-ports=53 comment="xplobox-dns-redirect"');
+        let n2 = await conn.execute('/ip firewall nat add chain=dstnat protocol=tcp dst-port=53 action=redirect to-ports=53 in-interface-list=LAN comment="xplobox-dns-redirect"');
+        if (rosError(n2)) n2 = await conn.execute('/ip firewall nat add chain=dstnat protocol=tcp dst-port=53 action=redirect to-ports=53 comment="xplobox-dns-redirect"');
         report.steps.push({ ok: !rosError(n1), name: 'DNS NAT redirect (port 53 intercept)' });
       } else {
         report.steps.push({ ok: true, name: 'DNS NAT redirect already in place' });
@@ -2625,7 +2667,7 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
       // 'dns' method: only the shared foundation above — no extra steps.
 
     } else {
-      // UNBLOCK — remove all netforge rules for this service
+      // UNBLOCK — remove all xplobox rules for this service
       try { await conn.execute(`/ip dns static remove [find comment="${comment}"]`); } catch {}
       try { await conn.execute(`/ip firewall filter remove [find comment="${comment}"]`); } catch {}
       try { await conn.execute(`/ip firewall raw remove [find comment="${comment}"]`); } catch {}
@@ -2670,17 +2712,17 @@ app.post('/api/firewall/block-domain', async (req, res) => {
     if (method === 'L7') {
       const re = d.replace(/\./g, '\\\\.');
       check(await conn.execute(`/ip firewall layer7-protocol add name="block-${d}" regexp="${re}"`));
-      check(await conn.execute(`/ip firewall filter add chain=forward layer7-protocol="block-${d}" action=drop comment="netforge-block-${d}"`));
+      check(await conn.execute(`/ip firewall filter add chain=forward layer7-protocol="block-${d}" action=drop comment="xplobox-block-${d}"`));
     } else if (method === 'IP-list') {
-      check(await conn.execute(`/ip firewall address-list add list="blocklist" address="${d}" comment="netforge-block"`));
+      check(await conn.execute(`/ip firewall address-list add list="blocklist" address="${d}" comment="xplobox-block"`));
       const filters = await rosPrintSafe(conn, '/ip firewall filter');
-      if (!filters.some(f => f.comment === 'netforge-blocklist')) {
-        check(await conn.execute(`/ip firewall filter add chain=forward dst-address-list="blocklist" action=drop comment="netforge-blocklist"`));
+      if (!filters.some(f => f.comment === 'xplobox-blocklist')) {
+        check(await conn.execute(`/ip firewall filter add chain=forward dst-address-list="blocklist" action=drop comment="xplobox-blocklist"`));
       }
     } else {
       // Default: DNS-based block (also catches subdomains on RouterOS 7.6+)
-      let out = await conn.execute(`/ip dns static add name="${d}" match-subdomain=yes address=0.0.0.0 type=A comment="netforge-block-${d}"`);
-      if (rosError(out)) out = await conn.execute(`/ip dns static add name="${d}" address=0.0.0.0 comment="netforge-block-${d}"`);
+      let out = await conn.execute(`/ip dns static add name="${d}" match-subdomain=yes address=0.0.0.0 type=A comment="xplobox-block-${d}"`);
+      if (rosError(out)) out = await conn.execute(`/ip dns static add name="${d}" address=0.0.0.0 comment="xplobox-block-${d}"`);
       check(out);
       try { await conn.execute('/ip dns cache flush'); } catch {}
     }
@@ -2980,7 +3022,7 @@ app.post('/api/backup/create', async (req, res) => {
 
     const conn = getConnection(sessionId);
     const date = new Date().toISOString().replace(/[T:]/g, '-').substring(0, 16);
-    const name = `netforge-${date}`;
+    const name = `xplobox-${date}`;
 
     // Save binary backup
     await conn.execute(`/system backup save name="${name}"`);
@@ -3045,10 +3087,10 @@ app.post('/api/wan/apply-lb', async (req, res) => {
 
     const conn = getConnection(sessionId);
 
-    // Clean up previous netforge-lb rules — apply is idempotent
-    try { await conn.execute('/ip firewall mangle remove [find comment="netforge-lb"]'); } catch {}
-    try { await conn.execute('/ip route remove [find comment="netforge-lb"]'); } catch {}
-    try { await conn.execute('/tool netwatch remove [find comment="netforge-lb"]'); } catch {}
+    // Clean up previous xplobox-lb rules — apply is idempotent
+    try { await conn.execute('/ip firewall mangle remove [find comment="xplobox-lb"]'); } catch {}
+    try { await conn.execute('/ip route remove [find comment="xplobox-lb"]'); } catch {}
+    try { await conn.execute('/tool netwatch remove [find comment="xplobox-lb"]'); } catch {}
 
     const applied = [];
     const failed  = [];
@@ -3067,7 +3109,7 @@ app.post('/api/wan/apply-lb', async (req, res) => {
     if (method === 'failover') {
       for (let i = 0; i < wans.length; i++) {
         const wan = wans[i];
-        await exec(`/ip route add dst-address=0.0.0.0/0 gateway="${wan.gateway}" distance=${i + 1} check-gateway=ping comment="netforge-lb"`);
+        await exec(`/ip route add dst-address=0.0.0.0/0 gateway="${wan.gateway}" distance=${i + 1} check-gateway=ping comment="xplobox-lb"`);
       }
     } else {
       // RouterOS 7+ requires routing tables to be declared first; v6 auto-creates
@@ -3086,23 +3128,23 @@ app.post('/api/wan/apply-lb', async (req, res) => {
         for (let k = 0; k < w; k++) {
           if (method === 'nth') {
             // NTH: nth=<every>,<counter> — every=S, counter=bucket (1-based)
-            await exec(`/ip firewall mangle add chain=prerouting connection-state=new nth=${S},${bucket + 1} action=mark-connection new-connection-mark=${wan.name}-conn comment="netforge-lb"`);
+            await exec(`/ip firewall mangle add chain=prerouting connection-state=new nth=${S},${bucket + 1} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
           } else {
             // PCC (default): both-addresses classifier
-            await exec(`/ip firewall mangle add chain=prerouting connection-state=new per-connection-classifier=both-addresses:${S}/${bucket} action=mark-connection new-connection-mark=${wan.name}-conn comment="netforge-lb"`);
+            await exec(`/ip firewall mangle add chain=prerouting connection-state=new per-connection-classifier=both-addresses:${S}/${bucket} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
           }
           bucket++;
         }
         // Mark routing for this WAN's connections
-        await exec(`/ip firewall mangle add chain=prerouting connection-mark=${wan.name}-conn action=mark-routing new-routing-mark=to-${wan.name} comment="netforge-lb"`);
+        await exec(`/ip firewall mangle add chain=prerouting connection-mark=${wan.name}-conn action=mark-routing new-routing-mark=to-${wan.name} comment="xplobox-lb"`);
 
         // Add route in this WAN's routing table — use server-detected gateway only
-        await exec(`/ip route add gateway="${wan.gateway}" routing-mark=to-${wan.name} comment="netforge-lb"`);
+        await exec(`/ip route add gateway="${wan.gateway}" routing-mark=to-${wan.name} comment="xplobox-lb"`);
       }
     }
 
     if (healthCheck) {
-      await exec('/tool netwatch add host=1.1.1.1 interval=5s comment="netforge-lb"');
+      await exec('/tool netwatch add host=1.1.1.1 interval=5s comment="xplobox-lb"');
     }
 
     if (failed.length > 0 && applied.length === 0) {
@@ -3222,7 +3264,7 @@ app.post('/api/automation/deploy-recipe', async (req, res) => {
       const sOut = await conn.execute(`/system script add name="nf-daily-backup" policy="read,write,policy,test" source="${scriptSrc}"`);
       if (!rosError(sOut)) steps.push('Script nf-daily-backup created');
       await conn.execute(`/system scheduler remove [find name="nf-daily-backup"]`).catch(() => {});
-      const schOut = await conn.execute(`/system scheduler add name="nf-daily-backup" on-event="nf-daily-backup" start-time=02:00:00 interval=1d policy="read,write,policy,test" comment="NetForge: daily backup"`);
+      const schOut = await conn.execute(`/system scheduler add name="nf-daily-backup" on-event="nf-daily-backup" start-time=02:00:00 interval=1d policy="read,write,policy,test" comment="XploBox: daily backup"`);
       if (!rosError(schOut)) steps.push('Scheduler: runs daily at 02:00');
 
     } else if (recipeId === 'wan-health-check') {
@@ -3234,22 +3276,22 @@ app.post('/api/automation/deploy-recipe', async (req, res) => {
       });
       const target = '1.1.1.1';
       const downScript = wanIface
-        ? `/interface disable "${wanIface.name}";\n:delay 2;\n/interface enable "${wanIface.name}";\n/log info "NetForge: restarted ${wanIface.name} on WAN failure";`
-        : `/log warning "NetForge: WAN health check failed - no auto-restart (no PPPoE iface found)";`;
+        ? `/interface disable "${wanIface.name}";\n:delay 2;\n/interface enable "${wanIface.name}";\n/log info "XploBox: restarted ${wanIface.name} on WAN failure";`
+        : `/log warning "XploBox: WAN health check failed - no auto-restart (no PPPoE iface found)";`;
       await conn.execute(`/system script remove [find name="nf-wan-down"]`).catch(() => {});
       await conn.execute(`/system script add name="nf-wan-down" policy="read,write,policy,test" source="${downScript}"`);
-      await conn.execute(`/tool netwatch remove [find comment="netforge-wan-health"]`).catch(() => {});
-      const nwOut = await conn.execute(`/tool netwatch add host=${target} interval=10s up-script="/system script run nf-wan-up" down-script="/system script run nf-wan-down" comment="netforge-wan-health"`);
+      await conn.execute(`/tool netwatch remove [find comment="xplobox-wan-health"]`).catch(() => {});
+      const nwOut = await conn.execute(`/tool netwatch add host=${target} interval=10s up-script="/system script run nf-wan-up" down-script="/system script run nf-wan-down" comment="xplobox-wan-health"`);
       if (rosError(nwOut)) return res.status(500).json({ error: nwOut.trim().split('\n')[0] });
       steps.push(`Netwatch: pings ${target} every 10s`);
       steps.push(wanIface ? `On failure: restarts ${wanIface.name}` : 'On failure: logs warning');
 
     } else if (recipeId === 'log-rotation') {
-      const scriptSrc = `/log info "NetForge: log rotation check";\n/system logging action set [find type=memory] memory-lines=300;`;
+      const scriptSrc = `/log info "XploBox: log rotation check";\n/system logging action set [find type=memory] memory-lines=300;`;
       await conn.execute(`/system script remove [find name="nf-log-rotation"]`).catch(() => {});
       await conn.execute(`/system script add name="nf-log-rotation" policy="read,write,policy,test" source="${scriptSrc}"`);
       await conn.execute(`/system scheduler remove [find name="nf-log-rotation"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-log-rotation" on-event="nf-log-rotation" start-time=03:00:00 interval=7d policy="read,write,policy,test" comment="NetForge: weekly log rotation"`);
+      await conn.execute(`/system scheduler add name="nf-log-rotation" on-event="nf-log-rotation" start-time=03:00:00 interval=7d policy="read,write,policy,test" comment="XploBox: weekly log rotation"`);
       steps.push('Weekly log rotation at 03:00 Sunday');
 
     } else if (recipeId === 'block-office-hours') {
@@ -3257,34 +3299,34 @@ app.post('/api/automation/deploy-recipe', async (req, res) => {
       const domains = [...(BLOCK_SERVICE_DOMAINS.youtube || []), ...(BLOCK_SERVICE_DOMAINS.facebook || []), ...(BLOCK_SERVICE_DOMAINS.tiktok || [])];
       const blockScript = `/ip dns static remove [find comment="nf-office-block"];\n` +
         domains.map(d => `/ip dns static add name="${d}" address=0.0.0.0 match-subdomain=yes comment="nf-office-block";`).join('\n') +
-        `\n/log info "NetForge: office-hours content block activated";`;
-      const unblockScript = `/ip dns static remove [find comment="nf-office-block"];\n/ip dns cache flush;\n/log info "NetForge: office-hours content block deactivated";`;
+        `\n/log info "XploBox: office-hours content block activated";`;
+      const unblockScript = `/ip dns static remove [find comment="nf-office-block"];\n/ip dns cache flush;\n/log info "XploBox: office-hours content block deactivated";`;
       for (const n of ['nf-office-block', 'nf-office-unblock']) await conn.execute(`/system script remove [find name="${n}"]`).catch(() => {});
       await conn.execute(`/system script add name="nf-office-block" policy="read,write,policy,test" source="${blockScript}"`);
       await conn.execute(`/system script add name="nf-office-unblock" policy="read,write,policy,test" source="${unblockScript}"`);
       for (const n of ['nf-block-weekday', 'nf-unblock-weekday']) await conn.execute(`/system scheduler remove [find name="${n}"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-block-weekday" on-event="nf-office-block" start-time=09:00:00 interval=1d day-of-week=mon,tue,wed,thu,fri policy="read,write,policy,test" comment="NetForge: block at 9am weekdays"`);
-      await conn.execute(`/system scheduler add name="nf-unblock-weekday" on-event="nf-office-unblock" start-time=17:00:00 interval=1d day-of-week=mon,tue,wed,thu,fri policy="read,write,policy,test" comment="NetForge: unblock at 5pm weekdays"`);
+      await conn.execute(`/system scheduler add name="nf-block-weekday" on-event="nf-office-block" start-time=09:00:00 interval=1d day-of-week=mon,tue,wed,thu,fri policy="read,write,policy,test" comment="XploBox: block at 9am weekdays"`);
+      await conn.execute(`/system scheduler add name="nf-unblock-weekday" on-event="nf-office-unblock" start-time=17:00:00 interval=1d day-of-week=mon,tue,wed,thu,fri policy="read,write,policy,test" comment="XploBox: unblock at 5pm weekdays"`);
       steps.push(`Content block: ${domains.length} domains`);
       steps.push('Active: Mon-Fri 09:00 to 17:00');
 
     } else if (recipeId === 'interface-watchdog') {
       // Monitor all ethernet interfaces, restart if down for >30s
-      const scriptSrc = `:foreach i in=[/interface find type=ether disabled=no] do={\n  :if ([/interface get $i running] = false) do={\n    /interface disable $i;\n    :delay 3;\n    /interface enable $i;\n    /log warning ("NetForge: restarted iface " . [/interface get $i name]);\n  };\n};`;
+      const scriptSrc = `:foreach i in=[/interface find type=ether disabled=no] do={\n  :if ([/interface get $i running] = false) do={\n    /interface disable $i;\n    :delay 3;\n    /interface enable $i;\n    /log warning ("XploBox: restarted iface " . [/interface get $i name]);\n  };\n};`;
       await conn.execute(`/system script remove [find name="nf-iface-watchdog"]`).catch(() => {});
       await conn.execute(`/system script add name="nf-iface-watchdog" policy="read,write,policy,test" source="${scriptSrc}"`);
       await conn.execute(`/system scheduler remove [find name="nf-iface-watchdog"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-iface-watchdog" on-event="nf-iface-watchdog" start-time=startup interval=1m policy="read,write,policy,test" comment="NetForge: interface watchdog"`);
+      await conn.execute(`/system scheduler add name="nf-iface-watchdog" on-event="nf-iface-watchdog" start-time=startup interval=1m policy="read,write,policy,test" comment="XploBox: interface watchdog"`);
       steps.push('Checks all ethernet interfaces every 60s');
       steps.push('Auto-restarts any interface that is down');
 
     } else if (recipeId === 'bandwidth-alert') {
       // Alert when CPU > 85% or memory > 90%
-      const scriptSrc = `:local cpu [/system resource get cpu-load];\n:local mem [/system resource get free-memory];\n:local totMem [/system resource get total-memory];\n:local memPct (100 - (($mem * 100) / $totMem));\n:if ($cpu > 85) do={ /log warning ("NetForge CPU alert: " . $cpu . "%"); };\n:if ($memPct > 90) do={ /log warning ("NetForge MEM alert: " . $memPct . "%"); };`;
+      const scriptSrc = `:local cpu [/system resource get cpu-load];\n:local mem [/system resource get free-memory];\n:local totMem [/system resource get total-memory];\n:local memPct (100 - (($mem * 100) / $totMem));\n:if ($cpu > 85) do={ /log warning ("XploBox CPU alert: " . $cpu . "%"); };\n:if ($memPct > 90) do={ /log warning ("XploBox MEM alert: " . $memPct . "%"); };`;
       await conn.execute(`/system script remove [find name="nf-resource-alert"]`).catch(() => {});
       await conn.execute(`/system script add name="nf-resource-alert" policy="read" source="${scriptSrc}"`);
       await conn.execute(`/system scheduler remove [find name="nf-resource-alert"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-resource-alert" on-event="nf-resource-alert" start-time=startup interval=5m policy="read,write,policy,test" comment="NetForge: resource alert"`);
+      await conn.execute(`/system scheduler add name="nf-resource-alert" on-event="nf-resource-alert" start-time=startup interval=5m policy="read,write,policy,test" comment="XploBox: resource alert"`);
       steps.push('Checks CPU & memory every 5 minutes');
       steps.push('Logs warning when CPU > 85% or memory > 90%');
 
@@ -3319,7 +3361,7 @@ app.post('/api/automation/remove-recipe', async (req, res) => {
       await conn.execute(`/system script remove [find name="${n}"]`).catch(() => {});
     }
     await conn.execute(`/ip dns static remove [find comment="nf-office-block"]`).catch(() => {});
-    await conn.execute(`/tool netwatch remove [find comment="netforge-wan-health"]`).catch(() => {});
+    await conn.execute(`/tool netwatch remove [find comment="xplobox-wan-health"]`).catch(() => {});
     res.json({ success: true, message: `Recipe "${recipeId}" removed` });
   } catch (err) {
     if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
@@ -3470,7 +3512,7 @@ app.post('/api/nat/port-forward', async (req, res) => {
     const conn = getConnection(sessionId);
     const label = rosEscape(comment || `port-forward-${externalPort}`);
 
-    let cmd = `/ip firewall nat add chain=dstnat protocol=${protocol} dst-port=${extPort} action=dst-nat to-addresses=${internalIp} to-ports=${intPort} comment="netforge-${label}"`;
+    let cmd = `/ip firewall nat add chain=dstnat protocol=${protocol} dst-port=${extPort} action=dst-nat to-addresses=${internalIp} to-ports=${intPort} comment="xplobox-${label}"`;
     if (wanInterface) cmd += ` in-interface="${rosEscape(wanInterface)}"`;
 
     const out = await conn.execute(cmd);
@@ -3494,24 +3536,24 @@ const ACCESS_PORTS = [
   { port: 8729, name: 'API-SSL', proto: 'tcp' },
 ];
 
-// Remove all netforge access-control rules from a given chain
+// Remove all xplobox access-control rules from a given chain
 async function cleanAccessRules(conn) {
   // Try regex removal first (RouterOS 7), then fall back to individual removes
-  try { await conn.execute('/ip firewall filter remove [find comment~"netforge-access"]'); } catch {}
-  try { await conn.execute('/ip firewall mangle remove [find comment~"netforge-brute"]'); } catch {}
-  try { await conn.execute('/ip firewall filter remove [find comment~"netforge-brute-drop"]'); } catch {}
-  try { await conn.execute('/ip firewall filter remove [find comment~"netforge-brute-block"]'); } catch {}
-  try { await conn.execute('/ip firewall mangle remove [find comment~"netforge-brute-count"]'); } catch {}
+  try { await conn.execute('/ip firewall filter remove [find comment~"xplobox-access"]'); } catch {}
+  try { await conn.execute('/ip firewall mangle remove [find comment~"xplobox-brute"]'); } catch {}
+  try { await conn.execute('/ip firewall filter remove [find comment~"xplobox-brute-drop"]'); } catch {}
+  try { await conn.execute('/ip firewall filter remove [find comment~"xplobox-brute-block"]'); } catch {}
+  try { await conn.execute('/ip firewall mangle remove [find comment~"xplobox-brute-count"]'); } catch {}
   // Individual removes as fallback for older RouterOS
   for (const { name } of ACCESS_PORTS) {
-    try { await conn.execute(`/ip firewall filter remove [find comment="netforge-access-allow-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall filter remove [find comment="netforge-access-drop-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall mangle remove [find comment="netforge-brute-track-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall filter remove [find comment="netforge-brute-drop-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall filter remove [find comment="netforge-brute-block-${name}"]`); } catch {}
+    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-access-allow-${name}"]`); } catch {}
+    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-access-drop-${name}"]`); } catch {}
+    try { await conn.execute(`/ip firewall mangle remove [find comment="xplobox-brute-track-${name}"]`); } catch {}
+    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-brute-drop-${name}"]`); } catch {}
+    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-brute-block-${name}"]`); } catch {}
   }
-  try { await conn.execute('/ip firewall filter remove [find comment="netforge-brute-block"]'); } catch {}
-  try { await conn.execute('/ip firewall filter remove [find comment="netforge-brute-drop"]'); } catch {}
+  try { await conn.execute('/ip firewall filter remove [find comment="xplobox-brute-block"]'); } catch {}
+  try { await conn.execute('/ip firewall filter remove [find comment="xplobox-brute-drop"]'); } catch {}
 }
 
 // GET /api/access/status
@@ -3533,10 +3575,10 @@ app.get('/api/access/status', async (req, res) => {
       .map(r => ({ id: r.numbers, address: r.address || '', list: r.list, comment: r.comment || '', timeout: r.timeout || '' }));
 
     const filterOut = await conn.execute('/ip firewall filter print');
-    const active = filterOut.includes('netforge-access');
+    const active = filterOut.includes('xplobox-access');
 
     const mangleOut = await conn.execute('/ip firewall mangle print');
-    const bruteForceActive = mangleOut.includes('netforge-brute');
+    const bruteForceActive = mangleOut.includes('xplobox-brute');
 
     res.json({ allowedIps, blockedIps, active, bruteForceActive });
   } catch (err) {
@@ -3598,7 +3640,7 @@ app.post('/api/access/apply', async (req, res) => {
       return res.status(400).json({ error: 'Add at least one allowed IP before applying — applying with an empty list locks everyone out.' });
     }
 
-    // Clean up old netforge access rules before re-applying
+    // Clean up old xplobox access rules before re-applying
     await cleanAccessRules(conn);
 
     // Build filter rules: for each protected port:
@@ -3609,11 +3651,11 @@ app.post('/api/access/apply', async (req, res) => {
     for (const { port, name, proto } of selectedPorts) {
       const aOut = await conn.execute(
         `/ip firewall filter add chain=input protocol=${proto} dst-port=${port} ` +
-        `src-address-list=allowed_ips action=accept comment="netforge-access-allow-${name}"`
+        `src-address-list=allowed_ips action=accept comment="xplobox-access-allow-${name}"`
       );
       const dOut = await conn.execute(
         `/ip firewall filter add chain=input protocol=${proto} dst-port=${port} ` +
-        `action=drop comment="netforge-access-drop-${name}"`
+        `action=drop comment="xplobox-access-drop-${name}"`
       );
       report.push({
         port, name,
@@ -3630,16 +3672,16 @@ app.post('/api/access/apply', async (req, res) => {
       // Track new connection attempts per port
       for (const { port, name, proto } of selectedPorts) {
         // Step 1: if already in blocked_ips, drop immediately
-        await conn.execute(`/ip firewall filter add chain=input protocol=${proto} dst-port=${port} src-address-list=blocked_ips action=drop comment="netforge-brute-drop-${name}"`);
+        await conn.execute(`/ip firewall filter add chain=input protocol=${proto} dst-port=${port} src-address-list=blocked_ips action=drop comment="xplobox-brute-drop-${name}"`);
         // Step 2: count new connections — add to login_attempts (5-attempt window)
-        await conn.execute(`/ip firewall mangle add chain=prerouting protocol=${proto} dst-port=${port} connection-state=new action=add-src-to-address-list address-list=login_attempts address-list-timeout=1m comment="netforge-brute-track-${name}"`);
+        await conn.execute(`/ip firewall mangle add chain=prerouting protocol=${proto} dst-port=${port} connection-state=new action=add-src-to-address-list address-list=login_attempts address-list-timeout=1m comment="xplobox-brute-track-${name}"`);
       }
       // Step 3: after 5 entries in login_attempts (meaning 5 new connections in 1m), add to blocked_ips
       // RouterOS counts address-list entries — use a second list for the threshold
-      await conn.execute(`/ip firewall mangle add chain=prerouting src-address-list=login_attempts action=add-src-to-address-list address-list=login_attempts_count address-list-timeout=1m comment="netforge-brute-count"`);
+      await conn.execute(`/ip firewall mangle add chain=prerouting src-address-list=login_attempts action=add-src-to-address-list address-list=login_attempts_count address-list-timeout=1m comment="xplobox-brute-count"`);
       // Block IPs that have 5+ entries (approximated via connection-limit matcher)
       for (const { port, name, proto } of selectedPorts) {
-        await conn.execute(`/ip firewall filter add chain=input protocol=${proto} dst-port=${port} connection-limit=5,32 src-address-list=!allowed_ips action=add-src-to-address-list address-list=blocked_ips address-list-timeout=1d comment="netforge-brute-block-${name}"`);
+        await conn.execute(`/ip firewall filter add chain=input protocol=${proto} dst-port=${port} connection-limit=5,32 src-address-list=!allowed_ips action=add-src-to-address-list address-list=blocked_ips address-list-timeout=1d comment="xplobox-brute-block-${name}"`);
       }
       report.push({ bruteForce: true });
     }
@@ -3865,7 +3907,7 @@ app.get('/api/firewall/geo-blocks', async (req, res) => {
     const out = await conn.execute('/ip firewall address-list print');
     const rows = parseRouterOSOutput(out);
     const blocked = {};
-    for (const cc of Object.keys(GEO_BLOCKS)) blocked[cc] = rows.some(r => r.list === `netforge-geo-${cc}`);
+    for (const cc of Object.keys(GEO_BLOCKS)) blocked[cc] = rows.some(r => r.list === `xplobox-geo-${cc}`);
     res.json({ countries: Object.entries(GEO_BLOCKS).map(([cc, info]) => ({ cc, label: info.label, cidrCount: info.ranges.length, blocked: blocked[cc] || false })) });
   } catch (err) {
     if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
@@ -3880,8 +3922,8 @@ app.post('/api/firewall/geo-block', async (req, res) => {
     const { country, block } = req.body;
     if (!country || !GEO_BLOCKS[country]) return res.status(400).json({ error: 'Unknown country code' });
     const conn = getConnection(sessionId);
-    const listName = `netforge-geo-${country}`;
-    const comment = `netforge-geo-${country}`;
+    const listName = `xplobox-geo-${country}`;
+    const comment = `xplobox-geo-${country}`;
     if (block) {
       for (const cidr of GEO_BLOCKS[country].ranges) {
         await conn.execute(`/ip firewall address-list add list="${listName}" address="${cidr}" comment="${comment}"`);
@@ -4027,7 +4069,7 @@ app.post('/api/notifications/test', async (req, res) => {
   const cfg = loadNotifConfig();
   if (cfg.type === 'none') return res.status(400).json({ error: 'Notifications not configured' });
   try {
-    await sendNotification('✅ NetForge test notification — your alerts are working!');
+    await sendNotification('✅ XploBox test notification — your alerts are working!');
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: `Failed to send: ${err.message}` });
@@ -4038,7 +4080,7 @@ app.post('/api/notifications/test', async (req, res) => {
 // Plain-language first-time setup. One plan builder feeds both /preview and
 // /apply, so what the user reviews is exactly what gets executed.
 
-const SETUP_TAG = 'netforge-setup';
+const SETUP_TAG = 'xplobox-setup';
 
 const DNS_PRESETS = {
   cloudflare: { label: 'Cloudflare — fast and private',          servers: '1.1.1.1,1.0.0.1' },
@@ -4207,7 +4249,7 @@ function buildSetupPlan(input, det) {
   const steps = [];
 
   steps.push({ id: 'backup', title: 'Save a backup of the current settings', cmds: [
-    c('/system backup save name=netforge-before-setup dont-encrypt=yes', { optional: true, fallback: '/system backup save name=netforge-before-setup' }),
+    c('/system backup save name=xplobox-before-setup dont-encrypt=yes', { optional: true, fallback: '/system backup save name=xplobox-before-setup' }),
   ]});
 
   if (identity) steps.push({ id: 'identity', title: `Name the router "${identity}"`, cmds: [
@@ -4235,11 +4277,11 @@ function buildSetupPlan(input, det) {
   lanCmds.push(
     c(`/ip dhcp-server remove [find interface="${rosEscape(bridge)}"]`),
     c('/ip dhcp-server remove [find name="lan-dhcp"]'),
-    c('/ip pool remove [find name="netforge-lan"]'),
-    c(`/ip pool add name=netforge-lan ranges=${intToIp(dhcpStartN)}-${intToIp(dhcpEndN)}`),
+    c('/ip pool remove [find name="xplobox-lan"]'),
+    c(`/ip pool add name=xplobox-lan ranges=${intToIp(dhcpStartN)}-${intToIp(dhcpEndN)}`),
     c(`/ip dhcp-server network remove [find address="${lc.netCidr}"]`),
     c(`/ip dhcp-server network add address=${lc.netCidr} gateway=${routerIp} dns-server=${routerIp} comment="${T}"`),
-    c(`/ip dhcp-server add name=lan-dhcp interface="${rosEscape(bridge)}" address-pool=netforge-lan lease-time=1d disabled=no`),
+    c(`/ip dhcp-server add name=lan-dhcp interface="${rosEscape(bridge)}" address-pool=xplobox-lan lease-time=1d disabled=no`),
   );
   steps.push({ id: 'lan', title: `Set up the home network (${lc.netCidr}) and hand out addresses automatically`, cmds: lanCmds });
 
@@ -4391,7 +4433,7 @@ app.post('/api/setup/apply', setupGuard(async (req, res, conn, session, sessionI
   const backupOk = results[0] && results[0].id === 'backup' && results[0].cmds.every(c => c.ok);
   const deferred = failedStep ? [] : plan.steps.filter(s => s.deferred);
   for (const s of deferred) results.push({ id: s.id, title: s.title, ok: true, deferred: true, cmds: [] });
-  res.json({ success: !failedStep, failedStep, steps: results, backupName: backupOk ? 'netforge-before-setup.backup' : null, reconnectAt: plan.reconnectAt || null });
+  res.json({ success: !failedStep, failedStep, steps: results, backupName: backupOk ? 'xplobox-before-setup.backup' : null, reconnectAt: plan.reconnectAt || null });
 
   // Steps that can cut our own connection to the router (old LAN address removal)
   // run only after the response has been sent.
@@ -4441,7 +4483,7 @@ app.post('/api/qr', async (req, res) => {
 // never exposed (it holds notif-config.json with notification tokens).
 
 const DIST_DIR = path.join(__dirname, 'dist');
-const SOURCE_HTML = path.join(__dirname, 'netforge-api-integrated.html');
+const SOURCE_HTML = path.join(__dirname, 'xplobox-api-integrated.html');
 let builtOk = false;
 try {
   builtOk = require('./build.js').ensureBuilt({ quiet: true });
@@ -4618,7 +4660,7 @@ let wsManager;
 // ========== STARTUP ==========
 
 const PORT = parseInt(process.env.PORT, 10) || 4444;
-// HOST=0.0.0.0 (default) lets phones/tablets on your network open NetForge.
+// HOST=0.0.0.0 (default) lets phones/tablets on your network open XploBox.
 // HOST=127.0.0.1 restricts it to this computer only.
 const HOST = process.env.HOST || '0.0.0.0';
 const server = http.createServer(app);
@@ -4686,7 +4728,7 @@ function start(port = PORT, host = HOST) {
     server.once('error', reject);
     server.listen(port, host, () => {
       const actual = server.address().port;
-      console.log(`NetForge is running.`);
+      console.log(`XploBox is running.`);
       console.log(`  On this computer:  http://localhost:${actual}`);
       if (host === '0.0.0.0' || host === '::') {
         for (const ip of lanAddresses()) console.log(`  On your network:   http://${ip}:${actual}`);
@@ -4702,7 +4744,7 @@ module.exports = { app, server, start, _internals: { rosEscape, rosToken, parseT
 
 if (require.main === module) {
   start().catch(err => {
-    if (err.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Is NetForge already running? Set PORT=xxxx to use another port.`);
+    if (err.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Is XploBox already running? Set PORT=xxxx to use another port.`);
     else console.error('Failed to start:', err.message);
     process.exit(1);
   });

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /*
- * NetForge frontend build.
+ * XploBox frontend build.
  *
- * The UI lives in one file, netforge-api-integrated.html, written in JSX so it can be
+ * The UI lives in one file, xplobox-api-integrated.html, written in JSX so it can be
  * edited without a toolchain. This script precompiles it so the browser does not need
  * Babel or any CDN:
  *
@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const SRC = path.join(ROOT, 'netforge-api-integrated.html');
+const SRC = path.join(ROOT, 'xplobox-api-integrated.html');
 const DIST = path.join(ROOT, 'dist');
 const OUT_HTML = path.join(DIST, 'index.html');
 const OUT_JS = path.join(DIST, 'app.js');

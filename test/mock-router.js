@@ -2,12 +2,12 @@
  * A fake MikroTik RB5009 (RouterOS 7, factory "defconf") that speaks SSH.
  *
  * It keeps a small in-memory configuration and understands enough of the CLI for
- * NetForge's tests: `print`, `print terse`, `print detail`, `print stats`, `add`,
+ * XploBox's tests: `print`, `print terse`, `print detail`, `print stats`, `add`,
  * `set`, `remove`, `enable`, `disable` with `[find ...]`, `where`, `numbers=`, plus a
  * few special commands (`:resolve`, `/tool ping`, update checks, backups).
  *
  * Every command received is recorded in `router.log` (and optionally a file), so tests
- * can assert exactly what NetForge sent to the router.
+ * can assert exactly what XploBox sent to the router.
  *
  *   const router = await startMockRouter({ port: 0 });   // random port
  *   ... login to 127.0.0.1:router.port with admin / test ...

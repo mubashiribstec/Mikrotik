@@ -9,7 +9,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 
 # Copy application files
-COPY server-enhanced.js netforge-api-integrated.html ./
+COPY server-enhanced.js xplobox-api-integrated.html ./
 
 ENV PORT=4444
 EXPOSE 4444

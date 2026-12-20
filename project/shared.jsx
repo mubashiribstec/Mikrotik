@@ -48,8 +48,8 @@ const Icons = {
   block: <Icon d={<><circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/></>} />,
 };
 
-// Brand mark — original hex-node logo for "NetForge"
-const NetForgeMark = ({ size = 22, color = 'currentColor' }) => (
+// Brand mark — original hex-node logo for "XploBox"
+const XploBoxMark = ({ size = 22, color = 'currentColor' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <path d="M12 2.5 21 7.5v9L12 21.5 3 16.5v-9z" stroke={color} strokeWidth="1.6" strokeLinejoin="round" />
     <circle cx="12" cy="12" r="2.6" fill={color} />
@@ -118,6 +118,6 @@ const SAMPLE_CPU = [18,22,24,20,28,32,26,30,42,38,36,32,30,28,34,40,52,48,44,42,
 const SAMPLE_MEM = [62,64,63,65,66,67,68,68,69,70,71,72,72,73,73,74,74,75,75,76,76,76,77,77,76,76,75,75];
 
 Object.assign(window, {
-  Icon, Icons, NetForgeMark, WinChrome, LineChart, BarChart,
+  Icon, Icons, XploBoxMark, WinChrome, LineChart, BarChart,
   SAMPLE_TRAFFIC_RX, SAMPLE_TRAFFIC_TX, SAMPLE_CPU, SAMPLE_MEM,
 });

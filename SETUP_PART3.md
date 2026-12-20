@@ -1,11 +1,11 @@
-# NetForge Part 3: Real MikroTik Backend
+# XploBox Part 3: Real MikroTik Backend
 
 This part includes a Node.js backend that connects to real MikroTik routers via SSH and exposes REST API endpoints for the frontend.
 
 ## Architecture
 
 ```
-Frontend (netforge-3a.html)
+Frontend (xplobox-3a.html)
     ↓ HTTP/CORS
 Backend Server (server.js)
     ↓ SSH
@@ -57,7 +57,7 @@ Check health: `curl http://localhost:3001/api/health`
 
 ### 4. Open Frontend
 
-- **Development**: Open `netforge-3a.html` in browser (it auto-connects to `http://localhost:3001`)
+- **Development**: Open `xplobox-3a.html` in browser (it auto-connects to `http://localhost:3001`)
 - **Production**: Deploy frontend to Vercel, update API_BASE URL in frontend code
 
 ## API Endpoints

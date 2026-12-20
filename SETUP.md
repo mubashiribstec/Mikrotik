@@ -1,4 +1,4 @@
-# NetForge - MikroTik Router Management Platform
+# XploBox — Easy MikroTik Manager
 
 Complete setup and deployment guide for Alpine Linux and other systems.
 
@@ -69,7 +69,7 @@ npm install
 npm start
 
 # You should see:
-# NetForge API server running on http://localhost:4444
+# XploBox API server running on http://localhost:4444
 # WebSocket available at ws://localhost:4444/ws?sessionId=<sessionId>
 ```
 
@@ -79,7 +79,7 @@ npm start
 
 ### Local Access
 1. Open your browser: `http://localhost:4444`
-2. You'll see the NetForge login screen
+2. You'll see the XploBox login screen
 
 ### Remote Access (if running on server/VM)
 1. Find your server's IP: `ip addr show` (or `ifconfig`)
@@ -99,7 +99,7 @@ npm start
 
 ### Connection Steps
 
-1. **Start NetForge** (see "Start the Application" above)
+1. **Start XploBox** (see "Start the Application" above)
 2. **Open Web Interface**: `http://localhost:4444`
 3. **Login Form**:
    - **Host**: Your router's IP (e.g., `192.168.88.1`)
@@ -132,7 +132,7 @@ Once connected, you'll see:
 
 ```
 Mikrotik/
-├── netforge-api-integrated.html    # Frontend (React + Babel)
+├── xplobox-api-integrated.html    # Frontend (React + Babel)
 ├── server-enhanced.js              # Backend (Express + SSH2)
 ├── package.json                    # Dependencies
 ├── package-lock.json               # Dependency locks
@@ -226,17 +226,17 @@ All endpoints require `x-session-id` header (provided automatically by frontend)
 
 ### Using nohup
 ```bash
-nohup npm start > netforge.log 2>&1 &
-echo $! > netforge.pid
+nohup npm start > xplobox.log 2>&1 &
+echo $! > xplobox.pid
 ```
 
 ### Using screen
 ```bash
-screen -S netforge
+screen -S xplobox
 npm start
 
 # Detach: Ctrl+A, then D
-# Reattach: screen -r netforge
+# Reattach: screen -r xplobox
 ```
 
 ### Using supervisor (Recommended)
@@ -244,26 +244,26 @@ npm start
 # Install supervisor
 apk add supervisor
 
-# Create config: /etc/supervisor/conf.d/netforge.conf
-[program:netforge]
+# Create config: /etc/supervisor/conf.d/xplobox.conf
+[program:xplobox]
 directory=/path/to/Mikrotik
 command=npm start
 autostart=true
 autorestart=true
 redirect_stderr=true
-stdout_logfile=/var/log/netforge.log
+stdout_logfile=/var/log/xplobox.log
 
 # Start
 supervisorctl reread
 supervisorctl update
-supervisorctl start netforge
+supervisorctl start xplobox
 ```
 
 ### Using systemd (Ubuntu/Debian)
 ```bash
-# Create: /etc/systemd/system/netforge.service
+# Create: /etc/systemd/system/xplobox.service
 [Unit]
-Description=NetForge MikroTik Manager
+Description=XploBox — Easy MikroTik Manager
 After=network.target
 
 [Service]
@@ -277,8 +277,8 @@ Restart=always
 WantedBy=multi-user.target
 
 # Enable and start
-sudo systemctl enable netforge
-sudo systemctl start netforge
+sudo systemctl enable xplobox
+sudo systemctl start xplobox
 ```
 
 ---
@@ -404,7 +404,7 @@ curl -H "x-session-id: <sessionId>" http://localhost:4444/api/system-stats
 2. **Pagination Settings**:
    - Logs: 15 items per page
    - Routes/NAT: 12 items per page
-   - Adjust in netforge-api-integrated.html if needed
+   - Adjust in xplobox-api-integrated.html if needed
 
 3. **WebSocket vs Polling**:
    - WebSocket: Lower latency, better for real-time
@@ -423,10 +423,10 @@ curl -H "x-session-id: <sessionId>" http://localhost:4444/api/system-stats
 ### Application Logs
 ```bash
 # When running with nohup
-tail -f netforge.log
+tail -f xplobox.log
 
 # When running with supervisor
-tail -f /var/log/netforge.log
+tail -f /var/log/xplobox.log
 
 # Enable debug mode (modify server-enhanced.js)
 # Add: console.log() statements as needed
@@ -470,7 +470,7 @@ git log --oneline -10
 ## Support & Documentation
 
 ### Project Files
-- **Frontend**: `netforge-api-integrated.html` - React-based UI
+- **Frontend**: `xplobox-api-integrated.html` - React-based UI
 - **Backend**: `server-enhanced.js` - Express + SSH2 server
 - **Tests**: `test-endpoints.js` - Endpoint authentication tests
 

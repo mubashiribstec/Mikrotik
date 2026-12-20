@@ -1,6 +1,6 @@
-# Quick Start Guide - NetForge
+# Quick Start Guide - XploBox
 
-Get NetForge running in 5 minutes on Alpine Linux or any Unix-like system.
+Get XploBox running in 5 minutes on Alpine Linux or any Unix-like system.
 
 ## Step-by-Step (Copy & Paste)
 
@@ -46,7 +46,7 @@ npm start
 
 You should see:
 ```
-NetForge API server running on http://localhost:4444
+XploBox API server running on http://localhost:4444
 WebSocket available at ws://localhost:4444/ws?sessionId=<sessionId>
 ```
 
@@ -85,22 +85,22 @@ Expected output:
 ### Option 1: Simple (nohup)
 ```bash
 cd /path/to/Mikrotik
-nohup npm start > netforge.log 2>&1 &
-echo $! > netforge.pid
+nohup npm start > xplobox.log 2>&1 &
+echo $! > xplobox.pid
 
 # Check logs
-tail -f netforge.log
+tail -f xplobox.log
 
 # Stop
-kill $(cat netforge.pid)
+kill $(cat xplobox.pid)
 ```
 
 ### Option 2: Using screen
 ```bash
-screen -S netforge npm start
+screen -S xplobox npm start
 
 # Detach: Ctrl+A, then D
-# Resume: screen -r netforge
+# Resume: screen -r xplobox
 ```
 
 ### Option 3: Using supervisor (recommended)
@@ -109,27 +109,27 @@ screen -S netforge npm start
 apk add supervisor
 
 # Create config
-cat > /etc/supervisor/conf.d/netforge.conf << 'EOF'
-[program:netforge]
+cat > /etc/supervisor/conf.d/xplobox.conf << 'EOF'
+[program:xplobox]
 directory=/path/to/Mikrotik
 command=npm start
 autostart=true
 autorestart=true
 redirect_stderr=true
-stdout_logfile=/var/log/netforge.log
+stdout_logfile=/var/log/xplobox.log
 user=root
 EOF
 
 # Start
 supervisorctl reread
 supervisorctl update
-supervisorctl start netforge
+supervisorctl start xplobox
 
 # Check status
-supervisorctl status netforge
+supervisorctl status xplobox
 
 # View logs
-tail -f /var/log/netforge.log
+tail -f /var/log/xplobox.log
 ```
 
 ## Common Issues
@@ -175,7 +175,7 @@ npm install
 - Read [SETUP.md](SETUP.md) for detailed documentation
 - Read [README.md](README.md) for feature overview
 - Check browser console (F12) for any errors
-- Review server logs: `tail -f netforge.log`
+- Review server logs: `tail -f xplobox.log`
 
 ## Getting Help
 

@@ -1,6 +1,6 @@
 @echo off
 REM ############################################################################
-REM NetForge - Automated Installation & Startup Script for Windows
+REM XploBox - Automated Installation & Startup Script for Windows
 REM
 REM This script automatically:
 REM - Checks for Node.js installation
@@ -21,13 +21,16 @@ set "NC=[0m"
 REM Configuration
 set "SCRIPT_DIR=%cd%"
 set "APP_PORT=4444"
-set "LOG_FILE=%SCRIPT_DIR%\netforge.log"
-set "CONFIG_DIR=%USERPROFILE%\.netforge"
+set "LOG_FILE=%SCRIPT_DIR%\xplobox.log"
+set "CONFIG_DIR=%USERPROFILE%\.xplobox"
 set "CONFIG_FILE=%CONFIG_DIR%\config.bat"
+
+REM Renamed from NetForge: carry an existing %USERPROFILE%\.netforge config over
+if exist "%USERPROFILE%\.netforge" if not exist "%CONFIG_DIR%" move "%USERPROFILE%\.netforge" "%CONFIG_DIR%" >nul 2>&1
 
 echo.
 echo ========================================
-echo NetForge - Automated Installation
+echo XploBox - Automated Installation
 echo ========================================
 echo.
 
@@ -157,7 +160,7 @@ if errorlevel 1 (
 
 echo.
 echo ========================================
-echo NetForge is Starting
+echo XploBox is Starting
 echo ========================================
 echo.
 echo Web Interface:  http://localhost:!APP_PORT!

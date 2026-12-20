@@ -1,12 +1,12 @@
 # Part 4: New Architecture Summary
 
 ## Overview
-Complete rebuild of NetForge using clean, modular component architecture. Building incrementally with commits after each part.
+Complete rebuild of XploBox using clean, modular component architecture. Building incrementally with commits after each part.
 
 ---
 
 ## Part 2: Atoms + Sidebar + Login
-**File:** `netforge-p4-part2.html`
+**File:** `xplobox-p4-part2.html`
 
 ### Atom Components
 ```
@@ -36,7 +36,7 @@ ALogin          → Login form (IP, port, username, password)
 ---
 
 ## Part 3: Dashboard + Settings
-**File:** `netforge-p4-part3.html`
+**File:** `xplobox-p4-part3.html`
 
 ### New Components
 ```
@@ -61,7 +61,7 @@ SettingsScreen  → Default mode, confirmations, telemetry, system info
 ---
 
 ## Part 4: Network Screens
-**File:** `netforge-p4-part4.html`
+**File:** `xplobox-p4-part4.html`
 
 ### New Components
 ```
@@ -175,11 +175,11 @@ Planned components:
 
 ## File Structure
 ```
-netforge-p4-part2.html  → Atoms + Sidebar + Login
-netforge-p4-part3.html  → Dashboard + Settings
-netforge-p4-part4.html  → Network Screens
-netforge-p4-part5.html  → Clients & Access (TODO)
-netforge-p4-part6.html  → System Screens + App Router (TODO)
+xplobox-p4-part2.html  → Atoms + Sidebar + Login
+xplobox-p4-part3.html  → Dashboard + Settings
+xplobox-p4-part4.html  → Network Screens
+xplobox-p4-part5.html  → Clients & Access (TODO)
+xplobox-p4-part6.html  → System Screens + App Router (TODO)
 ```
 
 ---

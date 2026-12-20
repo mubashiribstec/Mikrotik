@@ -1,6 +1,8 @@
 services:
-  netforge:
+  xplobox:
     build: .
+    image: xplobox:latest
+    container_name: xplobox
     ports:
       - "4444:4444"
     environment:

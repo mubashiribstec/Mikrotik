@@ -1,4 +1,4 @@
-# 🚀 NetForge - Quick Installation Summary
+# 🚀 XploBox - Quick Installation Summary
 
 ## TL;DR - Just Run This!
 
@@ -177,7 +177,7 @@ Ctrl+C
 # If running in background:
 killall node
 # or
-kill $(cat ~/.netforge/.server.pid)
+kill $(cat ~/.xplobox/.server.pid)
 ```
 
 ### Windows:
@@ -222,17 +222,17 @@ taskkill /F /IM node.exe
 ### View logs anytime:
 ```bash
 # Linux/macOS
-tail -f netforge.log
+tail -f xplobox.log
 
 # Windows
-type netforge.log
+type xplobox.log
 ```
 
 ### Change router credentials:
 ```bash
 # Remove old config
-rm ~/.netforge/config  # Linux/macOS
-# or delete: C:\Users\YourName\.netforge\config.bat  # Windows
+rm ~/.xplobox/config  # Linux/macOS
+# or delete: C:\Users\YourName\.xplobox\config.bat  # Windows
 
 # Run install script again
 ./install.sh  # or install.bat
@@ -246,8 +246,8 @@ See `SETUP.md` section "Running in Production"
 ## What Gets Saved
 
 Configuration file location:
-- **Linux/macOS**: `~/.netforge/config`
-- **Windows**: `C:\Users\YourName\.netforge\config.bat`
+- **Linux/macOS**: `~/.xplobox/config`
+- **Windows**: `C:\Users\YourName\.xplobox\config.bat`
 
 Contains:
 - Router IP
@@ -298,7 +298,7 @@ Mikrotik/
 ├── README.md                       ← Project overview
 ├── SETUP.md                        ← Complete documentation
 ├── QUICKSTART.md                   ← 5-minute quick start
-├── netforge-api-integrated.html    ← Frontend (React)
+├── xplobox-api-integrated.html    ← Frontend (React)
 ├── server-enhanced.js              ← Backend (Node.js)
 ├── test-endpoints.js               ← Test suite
 ├── package.json                    ← Dependencies

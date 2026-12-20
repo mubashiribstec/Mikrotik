@@ -49,7 +49,7 @@ async function test(name, method, path, expectedStatus) {
 }
 
 async function runTests() {
-  console.log('Testing NetForge API Endpoints...\n');
+  console.log('Testing XploBox API Endpoints...\n');
 
   await test('GET / (HTML)', 'GET', '/', 200);
   await test('GET /index.html', 'GET', '/index.html', 200);

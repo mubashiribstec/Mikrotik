@@ -1,7 +1,7 @@
 #!/bin/bash
 
 ################################################################################
-# NetForge - Automated Installation & Startup Script
+# XploBox - Automated Installation & Startup Script
 #
 # Supports: Alpine Linux, Ubuntu, Debian, CentOS, macOS
 # Error Handling: Graceful fallbacks - continues even if some steps fail
@@ -20,8 +20,8 @@ NC='\033[0m'
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_PORT=4444
-LOG_FILE="${SCRIPT_DIR}/netforge.log"
-CONFIG_DIR="$HOME/.netforge"
+LOG_FILE="${SCRIPT_DIR}/xplobox.log"
+CONFIG_DIR="$HOME/.xplobox"
 
 # Detect LAN IP so remote users know the right URL to open
 SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
@@ -30,6 +30,11 @@ if [ -z "$SERVER_IP" ]; then
 fi
 SERVER_IP="${SERVER_IP:-localhost}"
 CONFIG_FILE="$CONFIG_DIR/config"
+
+# Renamed from NetForge: carry an existing ~/.netforge config over to ~/.xplobox
+if [ -d "$HOME/.netforge" ] && [ ! -e "$CONFIG_DIR" ]; then
+    mv "$HOME/.netforge" "$CONFIG_DIR" 2>/dev/null || cp -r "$HOME/.netforge" "$CONFIG_DIR" 2>/dev/null || true
+fi
 
 ################################################################################
 # Utility Functions
@@ -320,7 +325,7 @@ load_or_create_config() {
 
 prompt_for_config() {
     echo "Enter your MikroTik router connection details:"
-    echo "(You can change these later by removing ~/.netforge/config)"
+    echo "(You can change these later by removing ~/.xplobox/config)"
     echo ""
 
     read -r -p "Router IP Address (default: 192.168.88.1): " ROUTER_HOST
@@ -351,7 +356,7 @@ prompt_for_config() {
     }
 
     cat > "$CONFIG_FILE" << EOF
-# NetForge Configuration - $(date)
+# XploBox Configuration - $(date)
 ROUTER_HOST="$ROUTER_HOST"
 ROUTER_PORT="$ROUTER_PORT"
 ROUTER_USER="$ROUTER_USER"
@@ -371,7 +376,7 @@ EOF
 ################################################################################
 
 start_server() {
-    print_header "Starting NetForge Server"
+    print_header "Starting XploBox Server"
 
     cd "$SCRIPT_DIR" || {
         print_error "Cannot change to script directory"
@@ -488,7 +493,7 @@ open_browser() {
 }
 
 print_startup_info() {
-    print_header "🚀 NetForge is Running!"
+    print_header "🚀 XploBox is Running!"
 
     echo ""
     echo "  Web Interface:  http://$SERVER_IP:$APP_PORT"
@@ -512,7 +517,7 @@ print_next_steps() {
     echo "1. Open your browser from ANY device on the network:"
     echo "   ${BLUE}http://$SERVER_IP:$APP_PORT${NC}"
     echo ""
-    echo "2. You should see the NetForge login screen"
+    echo "2. You should see the XploBox login screen"
     echo ""
     echo "3. Enter your MikroTik credentials:"
     echo "   Host:     $ROUTER_HOST"
@@ -561,7 +566,7 @@ print_troubleshooting() {
 ################################################################################
 
 main() {
-    print_header "NetForge - Automated Installation"
+    print_header "XploBox - Automated Installation"
 
     # Detect OS
     detect_os

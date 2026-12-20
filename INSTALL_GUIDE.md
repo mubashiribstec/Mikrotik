@@ -1,4 +1,4 @@
-# NetForge - Automated Installation Guide
+# XploBox - Automated Installation Guide
 
 One-click installation and startup scripts for all platforms.
 
@@ -73,7 +73,7 @@ chmod +x install.sh
 ✓ Installs Node.js (if missing)
 ✓ Installs npm dependencies
 ✓ Prompts for MikroTik credentials
-✓ Saves configuration to ~/.netforge/config
+✓ Saves configuration to ~/.xplobox/config
 ✓ Runs endpoint tests
 ✓ Starts the server
 ✓ Opens browser to http://localhost:4444
@@ -84,12 +84,12 @@ chmod +x install.sh
 
 **View logs later:**
 ```bash
-tail -f ~/.netforge/logs/server.log
+tail -f ~/.xplobox/logs/server.log
 ```
 
 **Reconfigure router:**
 ```bash
-rm ~/.netforge/config
+rm ~/.xplobox/config
 ./install.sh
 ```
 
@@ -164,7 +164,7 @@ Then open: **http://localhost:4444**
    - Enter password
 
 5. **Browser opens automatically**
-   - NetForge web interface loads
+   - XploBox web interface loads
    - Connected to your router
    - Ready to use!
 
@@ -199,12 +199,12 @@ Both scripts save your configuration to:
 
 **Linux/macOS:**
 ```
-~/.netforge/config
+~/.xplobox/config
 ```
 
 **Windows:**
 ```
-C:\Users\YourName\.netforge\config.bat
+C:\Users\YourName\.xplobox\config.bat
 ```
 
 ### What's Saved
@@ -222,14 +222,14 @@ ROUTER_NAME="Main Router"
 
 **Linux/macOS:**
 ```bash
-nano ~/.netforge/config
+nano ~/.xplobox/config
 # Edit and save
 ./install.sh  # Run again - it will use your settings
 ```
 
 **Windows:**
 ```
-Edit: C:\Users\YourName\.netforge\config.bat
+Edit: C:\Users\YourName\.xplobox\config.bat
 Then run: install.bat
 ```
 
@@ -262,9 +262,9 @@ Should show login screen
 
 **Option 1: nohup (simple)**
 ```bash
-nohup npm start > netforge.log 2>&1 &
+nohup npm start > xplobox.log 2>&1 &
 # View logs
-tail -f netforge.log
+tail -f xplobox.log
 ```
 
 **Option 2: supervisor (recommended)**
@@ -287,8 +287,8 @@ tail -f netforge.log
 **Option 2: Use NSSM (Non-Sucking Service Manager)**
 ```cmd
 # Download NSSM: nssm.cc/download
-nssm install NetForge npm start C:\path\to\Mikrotik
-nssm start NetForge
+nssm install XploBox npm start C:\path\to\Mikrotik
+nssm start XploBox
 ```
 
 ---
@@ -341,7 +341,7 @@ killall node
 
 # Remove installation (optional)
 rm -rf ~/Mikrotik
-rm -rf ~/.netforge  # Keep this if you want to preserve credentials
+rm -rf ~/.xplobox  # Keep this if you want to preserve credentials
 ```
 
 ### Windows
@@ -351,7 +351,7 @@ rm -rf ~/.netforge  # Keep this if you want to preserve credentials
 taskkill /F /IM node.exe
 
 # Delete the folder
-# Delete: C:\Users\YourName\.netforge (optional - keeps credentials)
+# Delete: C:\Users\YourName\.xplobox (optional - keeps credentials)
 ```
 
 ---
@@ -441,10 +441,10 @@ npm install
 1. **Check logs:**
    ```bash
    # Linux/macOS
-   tail -f ~/netforge.log
+   tail -f ~/xplobox.log
    
    # Windows
-   type netforge.log
+   type xplobox.log
    ```
 
 2. **Read documentation:**
@@ -466,7 +466,7 @@ npm install
 
 ### Credentials Storage
 
-- **Local only** - Credentials stored in `~/.netforge/`
+- **Local only** - Credentials stored in `~/.xplobox/`
 - **Never in git** - Configuration is .gitignored
 - **File permissions** - Config file is readable only by you
 

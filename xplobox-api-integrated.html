@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>NetForge — MikroTik Manager</title>
+  <title>XploBox — Easy MikroTik Manager</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -25,6 +25,23 @@
 <body>
   <div id="root"></div>
   <script type="text/babel" data-presets="react">
+
+// ========== STORAGE MIGRATION ==========
+// The app was renamed NetForge → XploBox. Carry saved settings (session, recent routers,
+// Simple/Expert mode, alert history, thresholds…) over to the new key names.
+(function migrateLegacyStorage() {
+  try {
+    const OLD = 'netforge_', NEW = 'xplobox_'; // old key prefix, kept only for migration
+    const legacyKeys = [];
+    for (let i = 0; i < localStorage.length; i++) legacyKeys.push(localStorage.key(i));
+    for (const k of legacyKeys) {
+      if (!k || !k.startsWith(OLD)) continue;
+      const nk = NEW + k.slice(OLD.length);
+      if (localStorage.getItem(nk) === null) localStorage.setItem(nk, localStorage.getItem(k));
+      localStorage.removeItem(k);
+    }
+  } catch (e) { /* storage unavailable (private mode) */ }
+})();
 
 // ========== CONTEXT ==========
 const NavCtx = React.createContext({ page: 'Login', setPage: () => {} });
@@ -201,7 +218,7 @@ const API = {
     const response = await fetch(url, { ...options, headers });
 
     if (response.status === 401) {
-      window.dispatchEvent(new CustomEvent('netforge:session-expired'));
+      window.dispatchEvent(new CustomEvent('xplobox:session-expired'));
       throw new Error('Session expired. Please login again.');
     }
 
@@ -691,7 +708,7 @@ const ABtn = ({ children, kind, variant, icon, onClick, disabled = false, full =
 
 // ===== NEW DESIGN COMPONENTS =====
 
-const NetForgeMark = ({ size = 16, color = 'currentColor' }) => (
+const XploBoxMark = ({ size = 16, color = 'currentColor' }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <rect x="5.5" y="1" width="5" height="3.5" rx="1" />
     <rect x="1" y="11.5" width="4.5" height="3.5" rx="1" />
@@ -828,8 +845,8 @@ const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) =>
 const ATitleBar = ({ title }) => (
   <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', color: A.textDim, fontSize: 12 }}>
-      <NetForgeMark size={14} color={A.accent} />
-      <span style={{ fontWeight: 500, color: A.text }}>NetForge</span>
+      <XploBoxMark size={14} color={A.accent} />
+      <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
       <span style={{ color: A.textFaint }}>·</span>
       <span>{title}</span>
     </div>
@@ -882,7 +899,7 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
     <div style={{ padding: '14px 14px 10px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '6px 8px', borderRadius: 9, background: A.surface, border: `1px solid ${A.border}` }}>
         <div style={{ width: 26, height: 26, borderRadius: 7, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-          <NetForgeMark size={14} color="#fff" />
+          <XploBoxMark size={14} color="#fff" />
         </div>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{router?.model || 'MikroTik Router'}</div>
@@ -957,7 +974,7 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
 
 const ALERT_THRESHOLDS = (() => {
   try {
-    const saved = JSON.parse(localStorage.getItem('netforge_thresholds') || 'null');
+    const saved = JSON.parse(localStorage.getItem('xplobox_thresholds') || 'null');
     if (saved) return saved;
   } catch {}
   return { cpu: { warn: 80, critical: 95 }, memory: { warn: 90, critical: 98 }, storage: { warn: 95, critical: 99 } };
@@ -969,7 +986,7 @@ const AlertUtils = {
 
   loadHistory: () => {
     try {
-      const stored = localStorage.getItem('netforge_alert_history');
+      const stored = localStorage.getItem('xplobox_alert_history');
       return stored ? JSON.parse(stored) : [];
     } catch (err) {
       console.error('Failed to load alert history:', err);
@@ -990,12 +1007,12 @@ const AlertUtils = {
         return;
       }
 
-      localStorage.setItem('netforge_alert_history', serialized);
+      localStorage.setItem('xplobox_alert_history', serialized);
     } catch (err) {
       console.error('Failed to save alert history:', err);
       // If storage is full, clear and try again
       if (err.name === 'QuotaExceededError') {
-        localStorage.removeItem('netforge_alert_history');
+        localStorage.removeItem('xplobox_alert_history');
         console.warn('Alert history cleared due to storage limit');
       }
     }
@@ -1238,7 +1255,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
   // Load recent connections on mount
   React.useEffect(() => {
     try {
-      const stored = JSON.parse(localStorage.getItem('netforge_recents') || '[]');
+      const stored = JSON.parse(localStorage.getItem('xplobox_recents') || '[]');
       setRecents(stored);
       if (stored.length > 0) {
         setHost(stored[0].host);
@@ -1251,10 +1268,10 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
 
   const saveRecent = (conn) => {
     try {
-      const existing = JSON.parse(localStorage.getItem('netforge_recents') || '[]');
+      const existing = JSON.parse(localStorage.getItem('xplobox_recents') || '[]');
       const filtered = existing.filter(r => !(r.host === conn.host && r.username === conn.username));
       const updated = [conn, ...filtered].slice(0, 4);
-      localStorage.setItem('netforge_recents', JSON.stringify(updated));
+      localStorage.setItem('xplobox_recents', JSON.stringify(updated));
     } catch {}
   };
 
@@ -1299,7 +1316,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       const sid = result.sessionId;
       const connPort = connType === 'api' ? parseInt(apiPort) || 8728 : parseInt(port) || 22;
       try {
-        localStorage.setItem('netforge_session', JSON.stringify({
+        localStorage.setItem('xplobox_session', JSON.stringify({
           sessionId: sid, host, port: connPort, username, ts: Date.now(),
         }));
       } catch {}
@@ -1341,8 +1358,8 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       {/* Title bar */}
       <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)', padding: '0 12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: 12 }}>
-          <NetForgeMark size={14} color={A.accent} />
-          <span style={{ fontWeight: 500, color: A.text }}>NetForge</span>
+          <XploBoxMark size={14} color={A.accent} />
+          <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
           <span style={{ color: A.textFaint }}>·</span>
           <span>Connect</span>
         </div>
@@ -1357,11 +1374,11 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
           {/* Logo */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 28 }}>
             <div style={{ width: 36, height: 36, borderRadius: 10, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center', boxShadow: '0 8px 24px rgba(59,130,246,0.4)', flexShrink: 0 }}>
-              <NetForgeMark size={20} color="#fff" />
+              <XploBoxMark size={20} color="#fff" />
             </div>
             <div>
-              <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>NetForge</div>
-              <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>mikrotik manager · v0.4.0</div>
+              <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>XploBox</div>
+              <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>easy mikrotik manager · v0.4.0</div>
             </div>
           </div>
 
@@ -1481,7 +1498,7 @@ const OneClickActions = ({ sessionId }) => {
         setActive(p => ({ ...p, [a.id]: isBlocking }));
         setMsg(a.id, isBlocking ? '✓ Blocked' : '✓ Unblocked', true);
       } else if (a.action === 'safe-search') {
-        await API.addDnsStatic(sessionId, 'www.google.com', '216.239.38.120', 'A', false, 'netforge-safesearch');
+        await API.addDnsStatic(sessionId, 'www.google.com', '216.239.38.120', 'A', false, 'xplobox-safesearch');
         setMsg(a.id, '✓ Safe-search set', true);
       } else if (a.action === 'flush-dns') {
         await API.call(sessionId, '/api/dns/update', { method: 'POST', body: JSON.stringify({ servers: [], allowRemoteRequests: undefined, flush: true }) });
@@ -1528,8 +1545,8 @@ const OneClickActions = ({ sessionId }) => {
 };
 
 const DashboardScreen = ({ sessionId, router, onNavigate }) => {
-  const [setupHidden, setSetupHidden] = React.useState(() => { try { return localStorage.getItem('netforge_setup_banner') === 'hidden'; } catch { return false; } });
-  const hideSetup = () => { setSetupHidden(true); try { localStorage.setItem('netforge_setup_banner', 'hidden'); } catch {} };
+  const [setupHidden, setSetupHidden] = React.useState(() => { try { return localStorage.getItem('xplobox_setup_banner') === 'hidden'; } catch { return false; } });
+  const hideSetup = () => { setSetupHidden(true); try { localStorage.setItem('xplobox_setup_banner', 'hidden'); } catch {} };
   const [stats,       setStats]       = React.useState(null);
   const [traffic,     setTraffic]     = React.useState({ rx: Array(60).fill(0), tx: Array(60).fill(0) });
   const [wans,        setWans]        = React.useState([]);
@@ -2019,34 +2036,34 @@ const WANScreen = ({ sessionId }) => {
     if (lbMethod === 'pcc' || lbMethod === 'nth') {
       const S = wList.reduce((s, w) => s + (wanConfig[w.name]?.weight || 1), 0);
       let lines = [
-        '# Remove previous netforge-lb rules',
-        '/ip firewall mangle remove [find comment="netforge-lb"]',
-        '/ip route remove [find comment="netforge-lb"]',
+        '# Remove previous xplobox-lb rules',
+        '/ip firewall mangle remove [find comment="xplobox-lb"]',
+        '/ip route remove [find comment="xplobox-lb"]',
       ];
       let bucket = 0;
       wList.forEach(wan => {
         const w = wanConfig[wan.name]?.weight || 1;
         for (let k = 0; k < w; k++) {
           if (lbMethod === 'nth') {
-            lines.push(`/ip firewall mangle add chain=prerouting connection-state=new nth=${S},${bucket + 1} action=mark-connection new-connection-mark=${wan.name}-conn comment="netforge-lb"`);
+            lines.push(`/ip firewall mangle add chain=prerouting connection-state=new nth=${S},${bucket + 1} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
           } else {
-            lines.push(`/ip firewall mangle add chain=prerouting connection-state=new per-connection-classifier=both-addresses:${S}/${bucket} action=mark-connection new-connection-mark=${wan.name}-conn comment="netforge-lb"`);
+            lines.push(`/ip firewall mangle add chain=prerouting connection-state=new per-connection-classifier=both-addresses:${S}/${bucket} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
           }
           bucket++;
         }
-        lines.push(`/ip firewall mangle add chain=prerouting connection-mark=${wan.name}-conn action=mark-routing new-routing-mark=to-${wan.name} comment="netforge-lb"`);
-        lines.push(`/ip route add gateway=${gwOf(wan)} routing-mark=to-${wan.name} comment="netforge-lb"`);
+        lines.push(`/ip firewall mangle add chain=prerouting connection-mark=${wan.name}-conn action=mark-routing new-routing-mark=to-${wan.name} comment="xplobox-lb"`);
+        lines.push(`/ip route add gateway=${gwOf(wan)} routing-mark=to-${wan.name} comment="xplobox-lb"`);
       });
       return lines.join('\n');
     }
 
     // failover
-    let lines = ['/ip route remove [find comment="netforge-lb"]'];
+    let lines = ['/ip route remove [find comment="xplobox-lb"]'];
     wList.forEach((wan, idx) => {
-      lines.push(`/ip route add dst-address=0.0.0.0/0 gateway=${gwOf(wan)} distance=${idx+1} check-gateway=ping comment="netforge-lb"`);
+      lines.push(`/ip route add dst-address=0.0.0.0/0 gateway=${gwOf(wan)} distance=${idx+1} check-gateway=ping comment="xplobox-lb"`);
     });
     if (healthCheck) {
-      lines.push('/tool/netwatch add host=1.1.1.1 interval=5s comment="netforge-lb"');
+      lines.push('/tool/netwatch add host=1.1.1.1 interval=5s comment="xplobox-lb"');
     }
     return lines.join('\n');
   };
@@ -2184,7 +2201,7 @@ const WANScreen = ({ sessionId }) => {
               <AToggleRow label="Pin banking & UPI to WAN1" sub="address-list: sticky-domains" on={pinBanking} onChange={setPinBanking} />
               <AToggleRow label="Health-check via netwatch" sub="ping 1.1.1.1 every 5s" on={healthCheck} onChange={setHealthCheck} />
               <AToggleRow label="Mark connection (mangle)" sub="conn-mark wan1-conn / wan2-conn" on={connMark} onChange={setConnMark} />
-              <AToggleRow label="Remove rules on uninstall" sub="adds comment=netforge-lb" on={removeOnUninstall} onChange={setRemoveOnUninstall} />
+              <AToggleRow label="Remove rules on uninstall" sub="adds comment=xplobox-lb" on={removeOnUninstall} onChange={setRemoveOnUninstall} />
             </div>
           </ACard>
         </div>
@@ -3277,7 +3294,7 @@ const GeoBlockTab = ({ sessionId }) => {
 
 // ========== VPN QR MODAL ==========
 
-// QR codes are generated by the NetForge server (works offline; the config never leaves your network).
+// QR codes are generated by the XploBox server (works offline; the config never leaves your network).
 const QrImage = ({ text, size = 256 }) => {
   const { sessionId } = React.useContext(AuthCtx);
   const [src, setSrc] = React.useState(null);
@@ -3864,7 +3881,7 @@ const ScriptsScreen = ({ sessionId }) => {
   const [execElapsed, setExecElapsed] = React.useState(0);
   const [showNew, setShowNew]     = React.useState(false);
   const [newName, setNewName]     = React.useState('');
-  const [newSource, setNewSource] = React.useState('# RouterOS script\n/log info "hello from NetForge"');
+  const [newSource, setNewSource] = React.useState('# RouterOS script\n/log info "hello from XploBox"');
   const [newMsg, setNewMsg]       = React.useState('');
 
   const allScripts = React.useMemo(() => {
@@ -3928,7 +3945,7 @@ const ScriptsScreen = ({ sessionId }) => {
         const startTime = schedMap[schedule] || '00:00:00';
         const interval = schedule === 'startup' ? '0s' : schedule === 'hourly' ? '1h' : schedule === 'daily' ? '1d' : '7d';
         try {
-          await API.addScheduler(sessionId, `sched-${newName.trim()}`, newName.trim(), startTime, interval, `NetForge: run ${newName.trim()}`);
+          await API.addScheduler(sessionId, `sched-${newName.trim()}`, newName.trim(), startTime, interval, `XploBox: run ${newName.trim()}`);
         } catch {}
       }
       setNewMsg('✓ Saved' + (schedule !== 'manual' ? ' + scheduled' : ''));
@@ -4018,7 +4035,7 @@ const ScriptsScreen = ({ sessionId }) => {
                 </div>
               </div>
               <div style={{ flex: 1, overflow: 'auto', padding: 16, background: 'rgba(0,0,0,0.25)', fontFamily: A.mono, fontSize: 11, color: '#86EFAC', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
-                {sel.source || `# RouterOS script: ${sel.name}\n# description: ${sel.description || 'No description'}\n\n/log info "${sel.name} executed by NetForge"`}
+                {sel.source || `# RouterOS script: ${sel.name}\n# description: ${sel.description || 'No description'}\n\n/log info "${sel.name} executed by XploBox"`}
               </div>
             </ACard>
 
@@ -4058,7 +4075,7 @@ const BACKUP_SCHED_OPTS = [
 
 const BACKUP_DESTINATIONS = [
   { id: 'flash',  label: 'Router flash',   sub: '/file print', on: true },
-  { id: 'pc',     label: 'This PC',        sub: 'C:\\Users\\…\\NetForge\\backups', on: true },
+  { id: 'pc',     label: 'This PC',        sub: 'C:\\Users\\…\\XploBox\\backups', on: true },
   { id: 'smb',    label: 'SMB share',      sub: '\\\\nas01\\config-backups', on: false },
   { id: 'email',  label: 'Email copy',     sub: 'admin · weekly · zipped', on: false },
 ];
@@ -4108,7 +4125,7 @@ const BackupScreen = ({ sessionId }) => {
         `/system backup save name=("auto-backup-" . [/system clock get date])`,
         schedTime || '02:00:00',
         '1d',
-        'NetForge: scheduled backup'
+        'XploBox: scheduled backup'
       );
       setSchedMsg('✓ Backup scheduled');
     } catch (e) { setSchedMsg('✗ ' + e.message); }
@@ -4456,7 +4473,7 @@ const AutomationScreen = ({ sessionId }) => {
     setCMsg('Creating…');
     try {
       await API.addScript(sessionId, cName.trim(), cScript);
-      await API.addScheduler(sessionId, cName.trim(), cName.trim(), cTime, cInterval, 'NetForge automation');
+      await API.addScheduler(sessionId, cName.trim(), cName.trim(), cTime, cInterval, 'XploBox automation');
       setCMsg('✓ Automation created');
       setCName(''); setCScript(''); setShowCustom(false);
       await load();
@@ -4530,7 +4547,7 @@ const AutomationScreen = ({ sessionId }) => {
                     <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 4 }}>RouterOS script</div>
                     <textarea value={cScript} onChange={e => setCScript(e.target.value)} rows={4}
                       style={{ width: '100%', resize: 'vertical', padding: 10, background: 'rgba(0,0,0,0.25)', border: `1px solid ${A.border}`, borderRadius: 8, color: '#86EFAC', fontFamily: A.mono, fontSize: 11, outline: 'none', boxSizing: 'border-box' }}
-                      placeholder="/log info &quot;hello from NetForge&quot;;" />
+                      placeholder="/log info &quot;hello from XploBox&quot;;" />
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     <ALabeledField label="Start time" sub="HH:MM:SS" value={cTime} onChange={e => setCTime(e.target.value)} mono />
@@ -4640,7 +4657,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
     if (!nwHost.trim()) return;
     setNwMsg('Adding…');
     try {
-      await API.addNetwatch(sessionId, nwHost.trim(), nwInterval, '', 'NetForge monitor');
+      await API.addNetwatch(sessionId, nwHost.trim(), nwInterval, '', 'XploBox monitor');
       setNwMsg('✓ Added'); setNwHost('');
       await loadNetwatch();
     } catch (e) { setNwMsg('✗ ' + e.message); }
@@ -5210,7 +5227,7 @@ add chain=input src-address-list=blocked_ips action=drop comment="Drop Traffic f
 
 const TerminalScreen = ({ sessionId }) => {
   const [history, setHistory] = React.useState([
-    { type: 'system', text: 'NetForge Terminal — RouterOS command passthrough' },
+    { type: 'system', text: 'XploBox Terminal — RouterOS command passthrough' },
     { type: 'system', text: 'Type a RouterOS command and press Enter. Example: /system resource print' },
   ]);
   const [input, setInput] = React.useState('');
@@ -5424,7 +5441,7 @@ const SETTINGS_NAV = [
   { id: 'security',   label: 'Security',   sub: 'Access control',  icon: 'M8 1l6 3v4c0 3.5-2.7 6.7-6 7-3.3-.3-6-3.5-6-7V4z' },
   { id: 'updates',    label: 'Updates',    sub: 'Firmware',        icon: 'M8 3v6M5 6l3 3 3-3M3 13h10' },
   { id: 'notifications', label: 'Notifications', sub: 'Telegram · Webhook', icon: 'M8 2a5 5 0 0 1 5 5v2l1 3H2l1-3V7a5 5 0 0 1 5-5zM6 13a2 2 0 0 0 4 0' },
-  { id: 'about',      label: 'About',      sub: 'NetForge v2',     icon: 'M8 7v2M8 5v.5M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
+  { id: 'about',      label: 'About',      sub: 'XploBox v2',     icon: 'M8 7v2M8 5v.5M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
 ];
 
 // ========== NOTIFICATIONS PANEL ==========
@@ -5688,7 +5705,7 @@ const SettingsScreen = ({ sessionId, router }) => {
     try {
       const result = await API.login(host, parseInt(port), username, password);
       if (result.sessionId) {
-        try { localStorage.setItem('netforge_session', JSON.stringify({ sessionId: result.sessionId, host, port: parseInt(port) || 22, username, ts: Date.now() })); } catch {}
+        try { localStorage.setItem('xplobox_session', JSON.stringify({ sessionId: result.sessionId, host, port: parseInt(port) || 22, username, ts: Date.now() })); } catch {}
         setConnMsg('✓ Connected — reloading…');
         setTimeout(() => window.location.reload(), 1200);
       } else { setConnMsg('✗ Connection failed'); }
@@ -5700,7 +5717,7 @@ const SettingsScreen = ({ sessionId, router }) => {
       {/* top bar */}
       <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
         <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Settings</div>
-        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Configure NetForge preferences</div>
+        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Configure XploBox preferences</div>
       </div>
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', padding: '0 20px 20px', gap: 12 }}>
@@ -5753,7 +5770,7 @@ const SettingsScreen = ({ sessionId, router }) => {
 
             <ACard pad={16}>
               <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Telemetry</div>
-              <AToggleRow label="Send anonymous usage data" sub="Helps improve NetForge" on={telemetry} onChange={setTelemetry} />
+              <AToggleRow label="Send anonymous usage data" sub="Helps improve XploBox" on={telemetry} onChange={setTelemetry} />
             </ACard>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -6932,23 +6949,23 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
 const App = () => {
   // Simple mode (plain-language, everyday features only) is the default for new users
   const [simpleMode, setSimpleMode] = React.useState(() => {
-    try { return localStorage.getItem('netforge_mode') !== 'expert'; } catch { return true; }
+    try { return localStorage.getItem('xplobox_mode') !== 'expert'; } catch { return true; }
   });
   const toggleMode = (val) => {
     setSimpleMode(val);
-    try { localStorage.setItem('netforge_mode', val ? 'simple' : 'expert'); } catch {}
+    try { localStorage.setItem('xplobox_mode', val ? 'simple' : 'expert'); } catch {}
   };
   // Restore session from localStorage on page refresh (6h TTL)
   const [sessionId, setSessionId] = React.useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('netforge_session') || 'null');
+      const saved = JSON.parse(localStorage.getItem('xplobox_session') || 'null');
       if (saved?.sessionId && Date.now() - saved.ts < 6 * 3600 * 1000) return saved.sessionId;
     } catch {}
     return null;
   });
   const [router, setRouter] = React.useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('netforge_session') || 'null');
+      const saved = JSON.parse(localStorage.getItem('xplobox_session') || 'null');
       if (saved?.sessionId && Date.now() - saved.ts < 6 * 3600 * 1000)
         return { host: saved.host, port: saved.port, username: saved.username };
     } catch {}
@@ -6956,7 +6973,7 @@ const App = () => {
   });
   const [page, setPage] = React.useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('netforge_session') || 'null');
+      const saved = JSON.parse(localStorage.getItem('xplobox_session') || 'null');
       if (saved?.sessionId && Date.now() - saved.ts < 6 * 3600 * 1000) return 'Dashboard';
     } catch {}
     return 'Login';
@@ -7012,12 +7029,12 @@ const App = () => {
   // Handle session expiry (401 from any API call)
   React.useEffect(() => {
     const onExpired = () => {
-      try { localStorage.removeItem('netforge_session'); } catch {}
+      try { localStorage.removeItem('xplobox_session'); } catch {}
       if (API.wsManager) { try { API.wsManager.close(); } catch {} API.wsManager = null; }
       setSessionId(null); setRouter(null); setPage('Login');
     };
-    window.addEventListener('netforge:session-expired', onExpired);
-    return () => window.removeEventListener('netforge:session-expired', onExpired);
+    window.addEventListener('xplobox:session-expired', onExpired);
+    return () => window.removeEventListener('xplobox:session-expired', onExpired);
   }, []);
 
   // Redirect to login if session is gone
@@ -7026,7 +7043,7 @@ const App = () => {
   }, [sessionId, page]);
 
   const handleLogout = async () => {
-    try { localStorage.removeItem('netforge_session'); } catch {}
+    try { localStorage.removeItem('xplobox_session'); } catch {}
     if (API.wsManager) {
       try { API.wsManager.close(); } catch {}
       API.wsManager = null;
@@ -7080,8 +7097,8 @@ const App = () => {
         {/* ── Title bar ── */}
         <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)', padding: '0 12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: 12 }}>
-            <NetForgeMark size={14} color={A.accent} />
-            <span style={{ fontWeight: 500, color: A.text }}>NetForge</span>
+            <XploBoxMark size={14} color={A.accent} />
+            <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
             <span style={{ color: A.textFaint }}>·</span>
             <span>{pageLabel}</span>
           </div>

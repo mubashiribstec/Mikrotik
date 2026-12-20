@@ -1,6 +1,6 @@
-# NetForge — MikroTik Router Manager
+# XploBox — Easy MikroTik Manager
 
-A modern, single-page web interface for managing MikroTik routers via SSH or RouterOS API. Real-time monitoring, firewall management, VPN setup, service blocking, and full terminal access — all in a browser.
+XploBox is a management tool for MikroTik devices running RouterOS, like WinBox but easy. It connects to your MikroTik over SSH or the RouterOS API and changes the device's configuration for you; it does not route any traffic itself — your MikroTik does all the routing. Real-time monitoring, firewall management, VPN setup, service blocking, and full terminal access — all in a browser.
 
 ![Dashboard](screenshots/02-dashboard.png)
 
@@ -95,8 +95,8 @@ Open **http://localhost:4444** in your browser.
 docker compose up -d
 
 # Or manually
-docker build -t netforge .
-docker run -d -p 4444:4444 --name netforge netforge
+docker build -t xplobox .
+docker run -d -p 4444:4444 --name xplobox xplobox
 ```
 
 Open **http://localhost:4444** in your browser.
@@ -119,9 +119,9 @@ Double-click **`install.bat`** — it installs Node.js (if needed), runs `npm in
 4. Enter your router **username** and **password**
 5. Click **Connect**
 
-> **Tip:** Create a dedicated NetForge user on your router:
+> **Tip:** Create a dedicated XploBox user on your router:
 > ```routeros
-> /user add name=netforge password=strongpass group=full comment="NetForge"
+> /user add name=xplobox password=strongpass group=full comment="XploBox"
 > ```
 
 ---
@@ -156,7 +156,7 @@ No config file needed — all UI preferences are stored in browser `localStorage
 
 ## Security Notes
 
-- NetForge runs entirely on your local network — no data leaves your infrastructure
+- XploBox runs entirely on your local network — no data leaves your infrastructure
 - Sessions expire after 2 hours of inactivity
 - Use the **Access Control** screen to restrict which IPs can reach management ports
 - For internet-facing deployments, run behind a reverse proxy (nginx / Caddy) with HTTPS + authentication

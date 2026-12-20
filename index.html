@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>NetForge — MikroTik Manager</title>
+  <title>XploBox — Easy MikroTik Manager</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -122,9 +122,9 @@ const MockAPI = {
   ],
 
   getWirelessSSIDs: () => [
-    { name: 'NetForge-Main', freq: '2.4 GHz', clients: Math.floor(Math.random() * 15) + 5, signal: Math.floor(Math.random() * 20) + 85 },
-    { name: 'NetForge-Guest', freq: '2.4 GHz', clients: Math.floor(Math.random() * 8) + 1, signal: Math.floor(Math.random() * 20) + 75 },
-    { name: 'NetForge-5G', freq: '5 GHz', clients: Math.floor(Math.random() * 12) + 3, signal: Math.floor(Math.random() * 15) + 90 },
+    { name: 'XploBox-Main', freq: '2.4 GHz', clients: Math.floor(Math.random() * 15) + 5, signal: Math.floor(Math.random() * 20) + 85 },
+    { name: 'XploBox-Guest', freq: '2.4 GHz', clients: Math.floor(Math.random() * 8) + 1, signal: Math.floor(Math.random() * 20) + 75 },
+    { name: 'XploBox-5G', freq: '5 GHz', clients: Math.floor(Math.random() * 12) + 3, signal: Math.floor(Math.random() * 15) + 90 },
   ],
 
   getVPNStatus: () => [
@@ -191,7 +191,7 @@ const Icons = {
 };
 
 // ========== BRAND MARK ==========
-const NetForgeMark = ({ size = 22, color = 'currentColor' }) => (
+const XploBoxMark = ({ size = 22, color = 'currentColor' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <path d="M12 2.5 21 7.5v9L12 21.5 3 16.5v-9z" stroke={color} strokeWidth="1.6" strokeLinejoin="round" />
     <circle cx="12" cy="12" r="2.6" fill={color} />
@@ -251,8 +251,8 @@ const ATitleBar = ({ title }) => (
   <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto',
     borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', color: A.textDim, fontSize: 12 }}>
-      <NetForgeMark size={14} color={A.accent} />
-      <span style={{ fontWeight: 500, color: A.text }}>NetForge</span>
+      <XploBoxMark size={14} color={A.accent} />
+      <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
       <span style={{ color: A.textFaint }}>·</span>
       <span>{title}</span>
     </div>
@@ -773,7 +773,7 @@ const SettingsScreen = () => {
 
       <ACard animated={true} style={{ padding: 12 }}>
         <h4 style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: A.text }}>System</h4>
-        <div style={{ fontSize: 11, color: A.textFaint }}>NetForge v1.0.0</div>
+        <div style={{ fontSize: 11, color: A.textFaint }}>XploBox v1.0.0</div>
         <div style={{ fontSize: 11, color: A.textFaint, marginTop: 4 }}>API: Mock Data Service</div>
         <div style={{ fontSize: 11, color: A.textFaint, marginTop: 4 }}>Connected: Yes</div>
       </ACard>
@@ -791,8 +791,8 @@ const LoginScreen = () => {
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
         <div style={{ width: 400 }}>
           <div style={{ marginBottom: 32, textAlign: 'center' }}>
-            <NetForgeMark size={48} color={A.accent} />
-            <h1 style={{ fontSize: 24, fontWeight: 700, marginTop: 12, color: A.text }}>NetForge</h1>
+            <XploBoxMark size={48} color={A.accent} />
+            <h1 style={{ fontSize: 24, fontWeight: 700, marginTop: 12, color: A.text }}>XploBox</h1>
             <p style={{ fontSize: 13, color: A.textDim, marginTop: 6 }}>Mock API — Live Data</p>
           </div>
 

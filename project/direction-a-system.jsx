@@ -132,9 +132,9 @@ const AScripts = () => {
   ];
   const code = [
     '/system script add name=block-after-hours \\',
-    '  comment="netforge: disable guest 22:00-06:00" \\',
+    '  comment="xplobox: disable guest 22:00-06:00" \\',
     '  source={',
-    '    /interface wireless disable [find ssid="NetForge-Guest"];',
+    '    /interface wireless disable [find ssid="XploBox-Guest"];',
     '    /log info "guest wifi disabled by scheduler";',
     '  }',
     '/system scheduler add name=run-block-after-hours \\',
@@ -306,7 +306,7 @@ const ABackup = () => {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <AToggleRow label="Router flash" sub="/file print" on />
-                  <AToggleRow label="This PC" sub="C:\\Users\\…\\NetForge\\backups" on />
+                  <AToggleRow label="This PC" sub="C:\\Users\\…\\XploBox\\backups" on />
                   <AToggleRow label="SMB share" sub="\\\\nas01\\config-backups" on />
                   <AToggleRow label="Email a copy to admin" sub="weekly · zipped" on={false} />
                 </div>

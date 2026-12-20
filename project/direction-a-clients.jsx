@@ -214,9 +214,9 @@ const AHotspot = () => {
 
 const AWireless = () => {
   const aps = [
-    { name: 'AP-reception',  model: 'cAP ax', clients: 12, ssid: 'NetForge-WiFi', ch: '36 · 80MHz · 5G',  tone: 'good' },
-    { name: 'AP-conference', model: 'cAP ax', clients: 8,  ssid: 'NetForge-WiFi', ch: '149 · 80MHz · 5G', tone: 'good' },
-    { name: 'AP-warehouse',  model: 'wAP ac', clients: 4,  ssid: 'NetForge-WiFi', ch: '6 · 20MHz · 2.4G', tone: 'warn' },
+    { name: 'AP-reception',  model: 'cAP ax', clients: 12, ssid: 'XploBox-WiFi', ch: '36 · 80MHz · 5G',  tone: 'good' },
+    { name: 'AP-conference', model: 'cAP ax', clients: 8,  ssid: 'XploBox-WiFi', ch: '149 · 80MHz · 5G', tone: 'good' },
+    { name: 'AP-warehouse',  model: 'wAP ac', clients: 4,  ssid: 'XploBox-WiFi', ch: '6 · 20MHz · 2.4G', tone: 'warn' },
     { name: 'AP-rooftop',    model: 'cAP ax', clients: 0,  ssid: '—',             ch: '—',                tone: 'bad'  },
   ];
   return (
@@ -242,9 +242,9 @@ const AWireless = () => {
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                 {[
-                  { ssid: 'NetForge-WiFi', sec: 'WPA2/3', vlan: '88', clients: 24, sel: true,  tone: 'accent', col: A.accent },
-                  { ssid: 'NetForge-Guest', sec: 'WPA2',  vlan: '99', clients: 6,  sel: false, tone: 'good',   col: '#34D399' },
-                  { ssid: 'NetForge-IoT',   sec: 'WPA2',  vlan: '77', clients: 18, sel: false, tone: 'warn',   col: '#A78BFA' },
+                  { ssid: 'XploBox-WiFi', sec: 'WPA2/3', vlan: '88', clients: 24, sel: true,  tone: 'accent', col: A.accent },
+                  { ssid: 'XploBox-Guest', sec: 'WPA2',  vlan: '99', clients: 6,  sel: false, tone: 'good',   col: '#34D399' },
+                  { ssid: 'XploBox-IoT',   sec: 'WPA2',  vlan: '77', clients: 18, sel: false, tone: 'warn',   col: '#A78BFA' },
                 ].map(s => (
                   <div key={s.ssid} style={{ padding: '12px 14px', background: s.sel ? A.accentSoft : A.surface,
                     border: `1.5px solid ${s.sel ? A.accent : A.border}`, borderRadius: 10 }}>

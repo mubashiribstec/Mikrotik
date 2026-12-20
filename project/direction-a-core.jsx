@@ -37,8 +37,8 @@ const ATitleBar = ({ title }) => (
   <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto',
     borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', color: A.textDim, fontSize: 12 }}>
-      <NetForgeMark size={14} color={A.accent} />
-      <span style={{ fontWeight: 500, color: A.text }}>NetForge</span>
+      <XploBoxMark size={14} color={A.accent} />
+      <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
       <span style={{ color: A.textFaint }}>·</span>
       <span>{title}</span>
     </div>
@@ -120,7 +120,7 @@ const ASidebar = ({ active = 'Dashboard' }) => {
           <div style={{ width: 26, height: 26, borderRadius: 7,
             background: 'linear-gradient(135deg, #3B82F6, #6366F1)',
             display: 'grid', placeItems: 'center', boxShadow: '0 0 0 1px rgba(255,255,255,0.08) inset' }}>
-            <NetForgeMark size={15} color="#fff" />
+            <XploBoxMark size={15} color="#fff" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15, minWidth: 0 }}>
             <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.01em' }}>RB5009UG+S+IN</span>
@@ -196,10 +196,10 @@ const ALogin = () => {
             <div style={{ width: 36, height: 36, borderRadius: 10,
               background: 'linear-gradient(135deg, #3B82F6, #6366F1)', display: 'grid', placeItems: 'center',
               boxShadow: '0 8px 24px rgba(59,130,246,0.4)' }}>
-              <NetForgeMark size={20} color="#fff" />
+              <XploBoxMark size={20} color="#fff" />
             </div>
             <div>
-              <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>NetForge</div>
+              <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>XploBox</div>
               <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>mikrotik manager · v0.4.0</div>
             </div>
           </div>

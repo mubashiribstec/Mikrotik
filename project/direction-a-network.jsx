@@ -243,7 +243,7 @@ const AWanLB = () => (
                 <AToggleRow label="Pin banking & UPI to WAN1" sub="address-list: sticky-domains" on />
                 <AToggleRow label="Health-check via netwatch" sub="ping 1.1.1.1 every 5s" on />
                 <AToggleRow label="Mark connection (mangle)" sub="conn-mark wan1-conn / wan2-conn" on />
-                <AToggleRow label="Remove rules on uninstall" sub="adds comment=netforge-lb" on />
+                <AToggleRow label="Remove rules on uninstall" sub="adds comment=xplobox-lb" on />
               </div>
             </ACard>
           </div>

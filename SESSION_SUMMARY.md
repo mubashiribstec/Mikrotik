@@ -1,4 +1,4 @@
-# NetForge Development Session Summary
+# XploBox Development Session Summary
 
 ## Overview
 Complete MikroTik Router Management UI built in phases, from Part 2f through Part 3b, with Part 4 (Docker/Production) in progress.
@@ -8,7 +8,7 @@ Complete MikroTik Router Management UI built in phases, from Part 2f through Par
 ## Parts Created in This Session
 
 ### **Part 2f: Final Consolidated Part 2** ✅
-**File:** `netforge-2f.html` (46KB)
+**File:** `xplobox-2f.html` (46KB)
 **Status:** ✅ Complete and pushed
 
 **What it does:**
@@ -29,7 +29,7 @@ Complete MikroTik Router Management UI built in phases, from Part 2f through Par
 **Files:**
 - `server.js` (10KB) - Express backend
 - `package.json` (393B) - Dependencies
-- `netforge-3a.html` (40KB) - Frontend calling backend API
+- `xplobox-3a.html` (40KB) - Frontend calling backend API
 - `SETUP_PART3.md` (3.7KB) - Setup documentation
 
 **Status:** ✅ Complete and pushed
@@ -51,7 +51,7 @@ Complete MikroTik Router Management UI built in phases, from Part 2f through Par
 
 **Architecture:**
 ```
-Frontend (netforge-3a.html)
+Frontend (xplobox-3a.html)
     ↓ HTTP/CORS
 Backend Server (server.js)
     ↓ SSH
@@ -65,7 +65,7 @@ MikroTik Router (192.168.1.1)
 ### **Part 3b: Enhanced Backend with Session Management** ✅
 **Files:**
 - `server-enhanced.js` (15KB) - Enhanced backend
-- `netforge-3b.html` (45KB) - Frontend with login form
+- `xplobox-3b.html` (45KB) - Frontend with login form
 
 **Status:** ✅ Complete and pushed
 
@@ -118,37 +118,37 @@ MikroTik Router (192.168.1.1)
 ```
 /repo
 ├── Part 1 (UI Screens - Previous)
-│   ├── netforge-1a.html - Core foundation
-│   ├── netforge-1b.html - Sidebar + Login
-│   ├── netforge-1c.html - Dashboard
-│   ├── netforge-1d.html - Traffic shaping
-│   ├── netforge-1e.html - Remaining screens
-│   └── netforge-1f.html - Consolidated Part 1
+│   ├── xplobox-1a.html - Core foundation
+│   ├── xplobox-1b.html - Sidebar + Login
+│   ├── xplobox-1c.html - Dashboard
+│   ├── xplobox-1d.html - Traffic shaping
+│   ├── xplobox-1e.html - Remaining screens
+│   └── xplobox-1f.html - Consolidated Part 1
 │
 ├── Part 2 (Mock API - Previous)
-│   ├── netforge-2a.html - Mock API foundation
-│   ├── netforge-2b.html - Dashboard animations
-│   ├── netforge-2c.html - Network screens
-│   ├── netforge-2d.html - Client/access screens
-│   ├── netforge-2e.html - System screens
-│   └── netforge-2f.html - Consolidated Part 2 ✅ [THIS SESSION]
+│   ├── xplobox-2a.html - Mock API foundation
+│   ├── xplobox-2b.html - Dashboard animations
+│   ├── xplobox-2c.html - Network screens
+│   ├── xplobox-2d.html - Client/access screens
+│   ├── xplobox-2e.html - System screens
+│   └── xplobox-2f.html - Consolidated Part 2 ✅ [THIS SESSION]
 │
 ├── Part 3a - Real Backend (SSH)
 │   ├── server.js - Basic backend
 │   ├── package.json - Dependencies
-│   ├── netforge-3a.html - API-calling frontend
+│   ├── xplobox-3a.html - API-calling frontend
 │   └── SETUP_PART3.md - Setup docs
 │
 ├── Part 3b - Enhanced Backend (Sessions)
 │   ├── server-enhanced.js - Enhanced backend
-│   └── netforge-3b.html - Login form frontend
+│   └── xplobox-3b.html - Login form frontend
 │
 ├── Part 4 - Docker (In Progress)
 │   ├── Dockerfile - Container config
 │   └── docker-compose.yml - Dev environment
 │
 ├── Reference Files
-│   ├── netforge-core.html - Original design reference
+│   ├── xplobox-core.html - Original design reference
 │   └── index.html - Main consolidated app (Vercel)
 │
 └── Documentation
@@ -287,7 +287,7 @@ App (State management + navigation)
 ```bash
 npm install
 ROUTER_IP=192.168.1.1 ROUTER_USER=admin ROUTER_PASS=admin npm start
-# Open netforge-3b.html
+# Open xplobox-3b.html
 ```
 
 ### Option 2: Docker (Once Part 4 complete)

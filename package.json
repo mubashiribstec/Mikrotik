@@ -1,7 +1,7 @@
 {
-  "name": "netforge",
+  "name": "xplobox",
   "version": "2.0.0",
-  "description": "NetForge: a friendly web manager for MikroTik routers (RB5009 and other RouterOS devices)",
+  "description": "XploBox — Easy MikroTik Manager. Manages MikroTik/RouterOS devices (RB5009 and others) over SSH or the RouterOS API.",
   "main": "server-enhanced.js",
   "private": true,
   "scripts": {
