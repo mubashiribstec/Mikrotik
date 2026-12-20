@@ -3869,9 +3869,404 @@ app.post('/api/notifications/test', async (req, res) => {
   }
 });
 
+// ========== QUICK SETUP WIZARD ==========
+// Plain-language first-time setup. One plan builder feeds both /preview and
+// /apply, so what the user reviews is exactly what gets executed.
+
+const SETUP_TAG = 'netforge-setup';
+
+const DNS_PRESETS = {
+  cloudflare: { label: 'Cloudflare — fast and private',          servers: '1.1.1.1,1.0.0.1' },
+  google:     { label: 'Google',                                  servers: '8.8.8.8,8.8.4.4' },
+  family:     { label: 'Cloudflare Family — blocks adult sites and malware', servers: '1.1.1.3,1.0.0.3' },
+  quad9:      { label: 'Quad9 — blocks malware',                  servers: '9.9.9.9,149.112.112.112' },
+  isp:        { label: 'Use my internet provider\'s DNS',         servers: '' },
+};
+
+const ipv4Re = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+function ipToInt(ip) { return ip.split('.').reduce((a, o) => ((a << 8) + parseInt(o, 10)) >>> 0, 0); }
+function intToIp(n) { return [24, 16, 8, 0].map(s => (n >>> s) & 255).join('.'); }
+function parseCidr(cidr) {
+  const m = /^([\d.]+)\/(\d{1,2})$/.exec(String(cidr || '').trim());
+  if (!m || !ipv4Re.test(m[1])) return null;
+  const prefix = parseInt(m[2], 10);
+  if (prefix < 1 || prefix > 32) return null;
+  const ip = ipToInt(m[1]);
+  const mask = prefix === 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) >>> 0;
+  const net = (ip & mask) >>> 0;
+  const bcast = (net | (~mask >>> 0)) >>> 0;
+  return { ip, prefix, mask, net, bcast, ipStr: m[1], netCidr: `${intToIp(net)}/${prefix}` };
+}
+function isPrivateIp(n) {
+  return (n >>> 24) === 10 || (n >>> 20) === ((172 << 4) | 1) || (n >>> 16) === ((192 << 8) | 168);
+}
+
+// Friendly port descriptions for the RB5009UG+S+IN front panel.
+function describePort(name, isRB5009) {
+  if (isRB5009) {
+    if (name === 'ether1') return '2.5 Gigabit port — best choice for your internet line';
+    if (/^ether[2-8]$/.test(name)) return 'Gigabit port';
+    if (name === 'sfp-sfpplus1') return '10G fiber (SFP+) port';
+  }
+  if (/^sfp/.test(name)) return 'Fiber (SFP) port';
+  if (/^ether/.test(name)) return 'Ethernet port';
+  return '';
+}
+
+async function detectSetup(conn, session) {
+  const safe = async (c) => { try { const o = await conn.execute(c); return rosError(o) ? '' : (o || ''); } catch { return ''; } };
+  const [resOut, rbOut, idOut, ifOut, addrOut, dhcpcOut, pppoeOut, bportOut, bridgeOut, wgOut, dnsOut] = await Promise.all([
+    safe('/system resource print'), safe('/system routerboard print'), safe('/system identity print'),
+    safe('/interface print'), safe('/ip address print'), safe('/ip dhcp-client print'),
+    safe('/interface pppoe-client print'), safe('/interface bridge port print'), safe('/interface bridge print'),
+    safe('/interface wireguard print'), safe('/ip dns print'),
+  ]);
+  const res   = parseRouterOSKeyValue(resOut)[0] || {};
+  const rb    = parseRouterOSKeyValue(rbOut)[0] || {};
+  const ident = parseRouterOSKeyValue(idOut)[0] || {};
+  const dns   = parseRouterOSKeyValue(dnsOut)[0] || {};
+  const ifaces  = parseRouterOSOutput(ifOut);
+  const addrs   = parseRouterOSOutput(addrOut);
+  const dhcpc   = parseRouterOSOutput(dhcpcOut);
+  const pppoe   = parseRouterOSOutput(pppoeOut);
+  const bports  = parseRouterOSOutput(bportOut);
+  const bridges = parseRouterOSOutput(bridgeOut);
+  const wg      = parseRouterOSOutput(wgOut);
+
+  const model = rb.model || res.board_name || '';
+  const isRB5009 = /RB5009/i.test(model);
+  const bridge = (bridges[0] && bridges[0].name) || 'bridge';
+
+  const physical = ifaces.filter(i => (i.type || '') === 'ether' && i.name);
+  const bridged = new Set(bports.map(p => p.interface));
+  const addrOn = (name) => addrs.filter(a => a.interface === name).map(a => a.address).filter(Boolean);
+
+  // Current internet port: PPPoE parent > DHCP client > ether1 > first port
+  const pppoeRow = pppoe.find(p => p.interface);
+  const dhcpRow  = dhcpc.find(d => d.interface && physical.some(p => p.name === d.interface));
+  let wanIface = (pppoeRow && pppoeRow.interface) || (dhcpRow && dhcpRow.interface) || '';
+  if (!wanIface) wanIface = physical.some(p => p.name === 'ether1') ? 'ether1' : (physical[0] ? physical[0].name : '');
+  const wanType = pppoeRow ? 'pppoe' : (dhcpRow ? 'dhcp' : (addrOn(wanIface).length ? 'static' : 'dhcp'));
+
+  const ports = physical.map(p => {
+    const ownAddr = addrOn(p.name);
+    const ownDhcp = dhcpc.some(d => d.interface === p.name);
+    let role = 'lan';
+    if (p.name === wanIface) role = 'wan';
+    else if (!bridged.has(p.name) && (ownAddr.length || ownDhcp)) role = 'keep'; // e.g. a 2nd WAN for load balancing
+    return {
+      name: p.name, label: describePort(p.name, isRB5009), running: p.running === 'true',
+      inBridge: bridged.has(p.name), addresses: ownAddr, suggestedRole: role,
+    };
+  });
+
+  const lanAddrs = addrOn(bridge);
+  const lanAddress = lanAddrs[0] || '192.168.88.1/24';
+  const lc = parseCidr(lanAddress);
+  const dhcpStart = lc ? intToIp(lc.net + 10) : '192.168.88.10';
+  const dhcpEnd   = lc ? intToIp(lc.bcast - 1) : '192.168.88.254';
+
+  // Is the user managing the router from inside the home network?
+  const host = session.host;
+  let connectedVia = 'unknown';
+  if (ipv4Re.test(host)) {
+    const hostN = ipToInt(host);
+    const onLan = addrs.some(a => {
+      if (a.interface === wanIface || (pppoeRow && a.interface === pppoeRow.name)) return false;
+      const c = parseCidr(a.address); return c && c.ip === hostN;
+    });
+    const onWan = addrs.some(a => {
+      if (!(a.interface === wanIface || (pppoeRow && a.interface === pppoeRow.name))) return false;
+      const c = parseCidr(a.address); return c && c.ip === hostN;
+    });
+    connectedVia = onLan ? 'lan' : (onWan ? 'wan' : (isPrivateIp(hostN) ? 'lan' : 'wan'));
+  }
+
+  return {
+    model, isRB5009, version: res.version || '', identity: ident.name || 'MikroTik',
+    ports, bridge, wan: { iface: wanIface, type: wanType },
+    lan: { address: lanAddress, existing: lanAddrs, dhcpStart, dhcpEnd },
+    wgPorts: wg.map(w => parseInt(w.listen_port, 10)).filter(n => n > 0 && n < 65536),
+    dnsServers: dns.servers || '', connectedVia, sessionHost: host, username: session.username,
+    dnsPresets: Object.fromEntries(Object.entries(DNS_PRESETS).map(([k, v]) => [k, v.label])),
+  };
+}
+
+// Returns { errors[], warnings[], steps[] }. Each step: { id, title, cmds: [{ cmd, show, okIf?, optional?, fallback? }] }
+function buildSetupPlan(input, det) {
+  const errors = [], warnings = [];
+  const portNames = new Set(det.ports.map(p => p.name));
+  const wan = input.wan || {}, lan = input.lan || {};
+  const wanIface = String(wan.iface || '');
+  if (!portNames.has(wanIface)) errors.push('Pick which port your internet cable is plugged into.');
+  const wanType = ['dhcp', 'pppoe', 'static'].includes(wan.type) ? wan.type : null;
+  if (!wanType) errors.push('Choose how you connect to the internet.');
+
+  if (wanType === 'pppoe') {
+    if (!wan.pppoeUser || String(wan.pppoeUser).length > 128) errors.push('Enter the PPPoE username from your internet provider.');
+    if (!wan.pppoePass || String(wan.pppoePass).length > 128) errors.push('Enter the PPPoE password from your internet provider.');
+  }
+  let wanStatic = null;
+  if (wanType === 'static') {
+    wanStatic = parseCidr(wan.staticAddress);
+    if (!wanStatic) errors.push('Internet IP address must look like 203.0.113.10/29 (your provider gives you this).');
+    if (!ipv4Re.test(String(wan.staticGateway || ''))) errors.push('Gateway must be an IP address like 203.0.113.9.');
+  }
+
+  const lanPorts = Array.isArray(lan.ports) ? lan.ports.map(String) : [];
+  for (const p of lanPorts) if (!portNames.has(p) || p === wanIface) errors.push(`"${p}" can't be used for the home network.`);
+  if (!lanPorts.length) warnings.push('No ports are set to "Home network". Devices can only connect if they are already on the bridge.');
+
+  const lc = parseCidr(lan.address);
+  let dhcpStartN = 0, dhcpEndN = 0;
+  if (!lc || lc.prefix < 16 || lc.prefix > 30) errors.push('Router address must look like 192.168.88.1/24.');
+  else {
+    if (lc.ip === lc.net || lc.ip === lc.bcast) errors.push('Router address can\'t be the first or last address of the network.');
+    if (!isPrivateIp(lc.ip)) warnings.push('The home network address is not a private range (10.x, 172.16–31.x, 192.168.x). This can break websites that use the same addresses.');
+    if (!ipv4Re.test(String(lan.dhcpStart || '')) || !ipv4Re.test(String(lan.dhcpEnd || ''))) errors.push('Device address range must be two IP addresses.');
+    else {
+      dhcpStartN = ipToInt(lan.dhcpStart); dhcpEndN = ipToInt(lan.dhcpEnd);
+      if (dhcpStartN > dhcpEndN) errors.push('Device address range: the first address must be lower than the last.');
+      if (dhcpStartN <= lc.net || dhcpEndN >= lc.bcast) errors.push(`Device address range must be inside ${lc.netCidr}.`);
+      if (lc.ip >= dhcpStartN && lc.ip <= dhcpEndN) errors.push('Device address range must not include the router\'s own address.');
+    }
+    if (wanStatic && (lc.net & wanStatic.mask) === (wanStatic.net & lc.mask)) errors.push('Home network and internet address overlap — pick a different router address.');
+  }
+
+  const dnsKey = DNS_PRESETS[input.dns] ? input.dns : 'cloudflare';
+  const identity = String(input.identity || '').trim();
+  if (identity && !/^[\w .\-]{1,40}$/.test(identity)) errors.push('Router name may use letters, numbers, spaces, dots and dashes (max 40).');
+  const newPassword = input.newPassword ? String(input.newPassword) : '';
+  if (newPassword && newPassword.length < 8) errors.push('New password must be at least 8 characters.');
+  const protect = input.protect !== false;
+
+  if (errors.length) return { errors, warnings, steps: [] };
+
+  const bridge = det.bridge;
+  const T = SETUP_TAG;
+  const EXISTS = /already|exists|in use/i;
+  const c = (cmd, extra = {}) => ({ cmd, show: extra.show || cmd, ...extra });
+  const steps = [];
+
+  steps.push({ id: 'backup', title: 'Save a backup of the current settings', cmds: [
+    c('/system backup save name=netforge-before-setup dont-encrypt=yes', { optional: true, fallback: '/system backup save name=netforge-before-setup' }),
+  ]});
+
+  if (identity) steps.push({ id: 'identity', title: `Name the router "${identity}"`, cmds: [
+    c(`/system identity set name="${rosEscape(identity)}"`),
+  ]});
+
+  steps.push({ id: 'lists', title: 'Mark which side is internet and which is home', cmds: [
+    c('/interface list add name=WAN', { okIf: EXISTS }),
+    c('/interface list add name=LAN', { okIf: EXISTS }),
+    c(`/interface list member remove [find comment="${T}"]`),
+    // pppoe-wan doesn't exist yet when the list member is added, so add it after the PPPoE step instead
+    ...[wanIface].map(i => c(`/interface list member add list=WAN interface="${rosEscape(i)}" comment="${T}"`, { okIf: EXISTS })),
+    c(`/interface list member add list=LAN interface="${rosEscape(bridge)}" comment="${T}"`, { okIf: EXISTS }),
+  ]});
+
+  const lanCmds = [
+    c(`/interface bridge add name="${rosEscape(bridge)}" comment="${T}"`, { okIf: EXISTS }),
+    c(`/interface bridge port remove [find interface="${rosEscape(wanIface)}"]`),
+    ...lanPorts.map(p => c(`/interface bridge port add bridge="${rosEscape(bridge)}" interface="${rosEscape(p)}"`, { okIf: EXISTS })),
+  ];
+  const routerIp = intToIp(lc.ip);
+  const lanAddr = `${routerIp}/${lc.prefix}`;
+  const sameAddr = det.lan.existing.includes(lanAddr);
+  if (!sameAddr) lanCmds.push(c(`/ip address add address=${lanAddr} interface="${rosEscape(bridge)}" comment="${T}-lan"`, { okIf: EXISTS }));
+  lanCmds.push(
+    c(`/ip dhcp-server remove [find interface="${rosEscape(bridge)}"]`),
+    c('/ip dhcp-server remove [find name="lan-dhcp"]'),
+    c('/ip pool remove [find name="netforge-lan"]'),
+    c(`/ip pool add name=netforge-lan ranges=${intToIp(dhcpStartN)}-${intToIp(dhcpEndN)}`),
+    c(`/ip dhcp-server network remove [find address="${lc.netCidr}"]`),
+    c(`/ip dhcp-server network add address=${lc.netCidr} gateway=${routerIp} dns-server=${routerIp} comment="${T}"`),
+    c(`/ip dhcp-server add name=lan-dhcp interface="${rosEscape(bridge)}" address-pool=netforge-lan lease-time=1d disabled=no`),
+  );
+  steps.push({ id: 'lan', title: `Set up the home network (${lc.netCidr}) and hand out addresses automatically`, cmds: lanCmds });
+
+  const peerDns = dnsKey === 'isp' ? 'yes' : 'no';
+  const wanCmds = [
+    c(`/ip dhcp-client remove [find interface="${rosEscape(wanIface)}"]`),
+    c(`/interface pppoe-client remove [find interface="${rosEscape(wanIface)}"]`),
+    c('/interface pppoe-client remove [find name="pppoe-wan"]'),
+    c(`/ip address remove [find comment="${T}-wan"]`),
+    c(`/ip route remove [find comment="${T}"]`),
+  ];
+  if (wanType === 'dhcp') {
+    wanCmds.push(c(`/ip dhcp-client add interface="${rosEscape(wanIface)}" add-default-route=yes use-peer-dns=${peerDns} disabled=no comment="${T}"`));
+  } else if (wanType === 'pppoe') {
+    const u = rosEscape(wan.pppoeUser), p = rosEscape(wan.pppoePass);
+    wanCmds.push(
+      c(`/interface pppoe-client add name=pppoe-wan interface="${rosEscape(wanIface)}" user="${u}" password="${p}" add-default-route=yes use-peer-dns=${peerDns} disabled=no comment="${T}"`,
+        { show: `/interface pppoe-client add name=pppoe-wan interface="${wanIface}" user="${u}" password="••••••" add-default-route=yes use-peer-dns=${peerDns} disabled=no comment="${T}"` }),
+      c(`/interface list member add list=WAN interface=pppoe-wan comment="${T}"`, { okIf: EXISTS }),
+    );
+  } else {
+    wanCmds.push(
+      c(`/ip address add address=${intToIp(wanStatic.ip)}/${wanStatic.prefix} interface="${rosEscape(wanIface)}" comment="${T}-wan"`),
+      c(`/ip route add dst-address=0.0.0.0/0 gateway=${wan.staticGateway} comment="${T}"`),
+    );
+  }
+  const wanLabel = { dhcp: 'automatic (DHCP)', pppoe: 'username & password (PPPoE)', static: 'fixed IP' }[wanType];
+  steps.push({ id: 'wan', title: `Connect to the internet on ${wanIface} — ${wanLabel}`, cmds: wanCmds });
+
+  steps.push({ id: 'nat', title: 'Share the internet connection with all devices', cmds: [
+    c(`/ip firewall nat remove [find comment="${T}"]`),
+    c(`/ip firewall nat add chain=srcnat out-interface-list=WAN action=masquerade comment="${T}"`),
+  ]});
+
+  const servers = DNS_PRESETS[dnsKey].servers;
+  steps.push({ id: 'dns', title: `Look up websites using ${DNS_PRESETS[dnsKey].label}`, cmds: [
+    c(`/ip dns set servers="${servers}" allow-remote-requests=yes`),
+    // Never act as an open DNS resolver for the internet, even with protection off
+    c(`/ip firewall filter remove [find comment="${T}-dns"]`),
+    c(`/ip firewall filter add chain=input in-interface-list=WAN protocol=udp dst-port=53 action=drop comment="${T}-dns"`),
+    c(`/ip firewall filter add chain=input in-interface-list=WAN protocol=tcp dst-port=53 action=drop comment="${T}-dns"`),
+  ]});
+
+  if (protect) {
+    if (det.connectedVia === 'wan') warnings.push(`You're connected to the router from the internet (${det.sessionHost}). Protection blocks new logins from the internet: this session keeps working, but next time you'll need to be at home or use a VPN.`);
+    steps.push({ id: 'protect', title: 'Turn on recommended protection (block access from the internet)', cmds: [
+      c(`/ip firewall filter remove [find comment="${T}"]`),
+      c(`/ip firewall filter add chain=input connection-state=established,related,untracked action=accept comment="${T}"`),
+      c(`/ip firewall filter add chain=input connection-state=invalid action=drop comment="${T}"`),
+      c(`/ip firewall filter add chain=input protocol=icmp action=accept comment="${T}"`),
+      ...det.wgPorts.map(p => c(`/ip firewall filter add chain=input protocol=udp dst-port=${p} action=accept comment="${T}"`)),
+      c(`/ip firewall filter add chain=input in-interface-list=WAN action=drop comment="${T}"`),
+      c(`/ip firewall filter add chain=forward connection-state=established,related,untracked action=accept comment="${T}"`),
+      c(`/ip firewall filter add chain=forward connection-state=invalid action=drop comment="${T}"`),
+      c(`/ip firewall filter add chain=forward connection-state=new connection-nat-state=!dstnat in-interface-list=WAN action=drop comment="${T}"`),
+      c('/ip service disable [find name="telnet"]', { optional: true }),
+      c('/ip service disable [find name="ftp"]', { optional: true }),
+      c('/tool mac-server set allowed-interface-list=LAN', { optional: true }),
+      c('/tool mac-server mac-winbox set allowed-interface-list=LAN', { optional: true }),
+      c('/ip neighbor discovery-settings set discover-interface-list=LAN', { optional: true }),
+    ]});
+  }
+
+  if (newPassword) steps.push({ id: 'password', title: `Change the password for "${det.username}"`, cmds: [
+    c(`/user set [find name="${rosEscape(det.username)}"] password="${rosEscape(newPassword)}"`,
+      { show: `/user set [find name="${det.username}"] password="••••••"` }),
+  ]});
+
+  // Remove the old home address last: if you're connected through it, this is where you'd lose the connection
+  let reconnectAt = null;
+  if (!sameAddr) {
+    const old = det.lan.existing.filter(a => a !== lanAddr);
+    if (old.length) {
+      steps.push({ id: 'oldlan', title: 'Remove the old home network address', deferred: true, cmds:
+        old.map(a => c(`/ip address remove [find address="${a}" interface="${rosEscape(bridge)}"]`)) });
+      if (old.some(a => a.split('/')[0] === det.sessionHost)) {
+        reconnectAt = routerIp;
+        warnings.push(`The router's address changes from ${det.sessionHost} to ${routerIp}. Your devices will get new addresses within a minute; then log in again using ${routerIp}.`);
+      }
+    }
+  }
+  if (newPassword) warnings.push('After the password changes, use the new password next time you log in.');
+
+  return { errors, warnings, steps, reconnectAt };
+}
+
+async function runSetupCmd(conn, item) {
+  let out = '';
+  try { out = await conn.execute(item.cmd); } catch (e) { out = `failure: ${e.message}`; }
+  let failed = rosError(out) && !(item.okIf && item.okIf.test(out));
+  if (failed && item.fallback) {
+    try { out = await conn.execute(item.fallback); } catch (e) { out = `failure: ${e.message}`; }
+    failed = rosError(out);
+  }
+  return { show: item.show, ok: !failed, optional: !!item.optional, out: failed ? out.trim().split('\n')[0].slice(0, 200) : '' };
+}
+
+const setupGuard = (handler) => async (req, res) => {
+  try {
+    const sessionId = req.headers['x-session-id'];
+    if (!sessionId) return res.status(401).json({ error: 'No session' });
+    const conn = getConnection(sessionId);
+    await handler(req, res, conn, sessions.get(sessionId), sessionId);
+  } catch (err) {
+    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
+    res.status(500).json({ error: err.message });
+  }
+};
+
+app.get('/api/setup/detect', setupGuard(async (req, res, conn, session) => {
+  res.json(await detectSetup(conn, session));
+}));
+
+app.post('/api/setup/preview', setupGuard(async (req, res, conn, session) => {
+  const det = await detectSetup(conn, session);
+  const plan = buildSetupPlan(req.body || {}, det);
+  res.json({
+    errors: plan.errors, warnings: plan.warnings, reconnectAt: plan.reconnectAt || null,
+    steps: plan.steps.map(s => ({ id: s.id, title: s.title, cmds: s.cmds.map(x => x.show) })),
+  });
+}));
+
+app.post('/api/setup/apply', setupGuard(async (req, res, conn, session, sessionId) => {
+  const det = await detectSetup(conn, session);
+  const plan = buildSetupPlan(req.body || {}, det);
+  if (plan.errors.length) return res.status(400).json({ error: plan.errors[0], errors: plan.errors });
+
+  // Keep a text copy of the config too, so the Backup → Config Diff tab can show what changed
+  try {
+    const exp = await conn.execute('/export');
+    const snaps = configSnapshots.get(sessionId) || [];
+    snaps.unshift({ id: Date.now().toString(), ts: new Date().toISOString(), size: exp.length, text: exp, label: 'Before Quick Setup' });
+    if (snaps.length > 10) snaps.pop();
+    configSnapshots.set(sessionId, snaps);
+  } catch {}
+
+  const results = [];
+  let failedStep = null;
+  for (const step of plan.steps.filter(s => !s.deferred)) {
+    const r = { id: step.id, title: step.title, ok: true, cmds: [] };
+    for (const item of step.cmds) {
+      const cr = await runSetupCmd(conn, item);
+      r.cmds.push(cr);
+      if (!cr.ok && !cr.optional) { r.ok = false; break; }
+    }
+    results.push(r);
+    if (!r.ok) { failedStep = step.id; break; }
+  }
+  const backupOk = results[0] && results[0].id === 'backup' && results[0].cmds.every(c => c.ok);
+  const deferred = failedStep ? [] : plan.steps.filter(s => s.deferred);
+  for (const s of deferred) results.push({ id: s.id, title: s.title, ok: true, deferred: true, cmds: [] });
+  res.json({ success: !failedStep, failedStep, steps: results, backupName: backupOk ? 'netforge-before-setup.backup' : null, reconnectAt: plan.reconnectAt || null });
+
+  // Steps that can cut our own connection to the router (old LAN address removal)
+  // run only after the response has been sent.
+  if (deferred.length) setTimeout(async () => {
+    for (const s of deferred) for (const item of s.cmds) await runSetupCmd(conn, item);
+  }, 1500);
+}));
+
+// Quick "am I online?" check used right after setup
+app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
+  const ping = async (host) => {
+    let out = '';
+    try { out = await conn.execute(`/tool ping address=${host} count=3`); } catch { return false; }
+    if (rosError(out)) return false;
+    const recv = /received[=:\s]+(\d+)/i.exec(out);
+    if (recv) return parseInt(recv[1], 10) > 0;
+    return /\d+\s*ms|time=/i.test(out) && !/timeout/i.test(out.split('\n').filter(Boolean).slice(-1)[0] || '');
+  };
+  const internet = await ping('1.1.1.1');
+  const dns = internet ? await ping('google.com') : false;
+  let wanAddress = '';
+  try {
+    const st = await fetchWanStatus(conn);
+    const up = Array.isArray(st) ? st.find(w => w.ip) : null;
+    if (up) wanAddress = up.ip;
+  } catch {}
+  res.json({ internet, dns, wanAddress });
+}));
+
 // ========== SERVE STATIC FILES ==========
 
-app.use(express.static(path.join(__dirname)));
+// index:false so "/" reaches the catch-all below and serves the real app, not the old index.html mock
+app.use(express.static(path.join(__dirname), { index: false }));
 
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'netforge-api-integrated.html'));

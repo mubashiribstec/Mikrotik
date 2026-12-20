@@ -6,18 +6,17 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 # Copy application files
-COPY server-enhanced.js ./server.js
-COPY netforge-3b.html ./index.html
+COPY server-enhanced.js netforge-api-integrated.html ./
 
-# Expose port
-EXPOSE 3001
+ENV PORT=4444
+EXPOSE 4444
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:3001/api/health', (r) => {if (r.statusCode !== 200) throw new Error(r.statusCode)})"
+  CMD node -e "require('http').get('http://localhost:4444/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
 
 # Start server
-CMD ["node", "server.js"]
+CMD ["node", "server-enhanced.js"]
