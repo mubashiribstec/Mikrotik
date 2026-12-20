@@ -67,6 +67,12 @@ function defaultConfig() {
       { _flags: 'DC', address: '100.64.10.1', 'mac-address': '00:11:22:33:44:55', interface: 'ether1' },
     ],
     '/ip dns static': [],
+    '/interface bridge host': [
+      { _flags: 'D', 'mac-address': 'AA:BB:CC:00:00:01', 'on-interface': 'ether2', bridge: 'bridge' },
+      { _flags: 'D', 'mac-address': 'AA:BB:CC:00:00:02', 'on-interface': 'ether3', bridge: 'bridge' },
+      { _flags: 'DL', 'mac-address': '48:A9:8A:00:00:01', 'on-interface': 'bridge', bridge: 'bridge', local: 'yes' },
+    ],
+    '/file': [{ name: 'flash', type: 'directory' }, { name: 'flash/skins', type: 'directory' }],
     '/ip firewall address-list': [],
     '/ip firewall layer7-protocol': [],
     '/ip firewall filter': [
@@ -205,7 +211,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   function run(cmd) {
     const c = cmd.trim();
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
-    if (/^\/system backup save/.test(c)) return '';
+    const bk = c.match(/^\/system backup save name=(\S+)/);
+    if (bk) { config['/file'].push({ name: `${bk[1]}.backup`, type: 'backup', size: '345.1KiB' }); return 'Configuration backup saved\n'; }
     if (/^\/tool ping/.test(c)) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
     const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
     if (res) {
@@ -242,7 +249,12 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         if (menu === '/ip kid-control device' && props.user && !config['/ip kid-control'].some(k => k.name === props.user)) return 'failure: input does not match any value of user\n';
         const row = { ...props };
         if (props.disabled === 'yes') { row._flags = 'X'; delete row.disabled; }
-        rows.push(row);
+        if ('place-before' in props) {
+          const at = parseInt(props['place-before'], 10);
+          delete row['place-before'];
+          if (!(at >= 0 && at < rows.length)) return 'failure: no such item\n';
+          rows.splice(at, 0, row);
+        } else rows.push(row);
         return '';
       }
       case 'set': case 'enable': case 'disable': case 'unset': {

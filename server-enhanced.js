@@ -84,6 +84,12 @@ function rosToken(val, maxLen = 64) {
   return s;
 }
 
+// Normalise a MAC address to AA:BB:CC:DD:EE:FF, or null if it isn't one.
+function normMac(val) {
+  const s = String(val || '').trim().replace(/-/g, ':').toUpperCase();
+  return /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/.test(s) ? s : null;
+}
+
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', false);
@@ -328,7 +334,7 @@ function _cliTokenize(cmd) {
   return tokens;
 }
 
-const _API_ACTIONS = new Set(['print', 'add', 'remove', 'set', 'enable', 'disable', 'flush', 'reset', 'run', 'export', 'move', 'cancel', 'monitor', 'unset', 'getall']);
+const _API_ACTIONS = new Set(['print', 'add', 'remove', 'set', 'enable', 'disable', 'flush', 'reset', 'run', 'export', 'move', 'cancel', 'monitor', 'unset', 'getall', 'make-static']);
 
 function _cliToApi(cmd) {
   const tokens = _cliTokenize(cmd.trim());
@@ -510,7 +516,7 @@ class RouterAPIConnection {
 
       // Two-step: [find ...] → get .id → execute
       if (spec.findQuery && Object.keys(spec.findQuery).length > 0) {
-        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset)$/, '/print');
+        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static)$/, '/print');
         const qWords = [printPath, '=.proplist=.id'];
         for (const [k, v] of Object.entries(spec.findQuery)) qWords.push(`?=${k}=${v}`);
         const found = await this.client.sendCommand(qWords);
@@ -526,7 +532,7 @@ class RouterAPIConnection {
       const numParam = spec.params.find(p => p.startsWith('=numbers='));
       if (numParam && !spec.path.endsWith('/print')) {
         const idx = parseInt(numParam.slice(9));
-        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset)$/, '/print');
+        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static)$/, '/print');
         const found = await this.client.sendCommand([printPath, '=.proplist=.id']);
         if (idx >= found.length) return '';
         const idW = found[idx].find(w => w.startsWith('=.id=')); if (!idW) return '';
@@ -1045,8 +1051,9 @@ async function fetchBandwidth(conn) {
 }
 
 async function fetchDhcpClients(conn) {
-  const clients = await printRows(conn, '/ip dhcp-server lease');
-  const arpData = await printRows(conn, '/ip arp');
+  const [clients, arpData, paused] = await Promise.all([
+    printRows(conn, '/ip dhcp-server lease'), printRows(conn, '/ip arp'), pausedMacs(conn),
+  ]);
 
   return clients.map(client => {
     // expires-after format: "23h59m55s" or "3d23h..."
@@ -1076,6 +1083,7 @@ async function fetchDhcpClients(conn) {
       status: client.status || '',
       static: !(truthy(client.dynamic) || (client._flags || '').includes('D')),
       blocked: truthy(client.block_access),
+      paused: paused.has(normMac(client.mac_address || client.active_mac_address)),
       lease: leaseHours,
       tx: 0,
       rx: 0,
@@ -1366,11 +1374,14 @@ app.get('/api/discover', discoverLimiter, async (req, res) => {
 
 app.post('/api/login', loginLimiter, async (req, res) => {
   try {
-    const { host, port = 22, username, password, connectionType = 'ssh', apiPort = 8728 } = req.body || {};
+    const { host, port = 22, username, connectionType = 'ssh', apiPort = 8728 } = req.body || {};
+    let { password } = req.body || {};
 
-    if (!host || !username || !password) {
-      return res.status(400).json({ error: 'Missing credentials: host, username, password required' });
+    // An empty password is allowed: older MikroTik devices ship with "admin" and no password.
+    if (typeof host !== 'string' || !host || typeof username !== 'string' || !username || (typeof password !== 'string' && password !== undefined)) {
+      return res.status(400).json({ error: 'Missing credentials: host and username are required' });
     }
+    password = password || '';
 
     if (host.length > 255 || username.length > 255 || password.length > 255) {
       return res.status(400).json({ error: 'Invalid input length' });
@@ -1399,7 +1410,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     const sessionId = newSecureId();
     const connPort = useApi ? parseInt(apiPort) : parseInt(port);
     sessions.set(sessionId, {
-      sessionId, host, port: connPort, username, connectionType,
+      sessionId, host, port: connPort, username, connectionType, emptyPassword: password === '',
       createdAt: Date.now(), lastActivity: Date.now(),
     });
     connections.set(sessionId, conn);
@@ -3182,17 +3193,19 @@ app.post('/api/dhcp/reserve', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
 
-    const { mac, ip } = req.body;
-    if (!mac) return res.status(400).json({ error: 'MAC address required' });
+    const mac = normMac(req.body.mac);
+    const ip = req.body.ip ? String(req.body.ip).trim() : '';
+    if (!mac) return res.status(400).json({ error: 'A valid MAC address is required' });
+    if (ip && !ipv4Re.test(ip)) return res.status(400).json({ error: 'Invalid IP address' });
 
     const conn = getConnection(sessionId);
 
     // Find the lease by MAC and make it static
-    const leases = parseRouterOSOutput(await conn.execute('/ip dhcp-server lease print'));
-    const lease = leases.find(l => l.mac_address === mac);
+    const leases = await printRows(conn, '/ip dhcp-server lease');
+    const lease = leases.find(l => normMac(l.mac_address) === mac);
     if (!lease) return res.status(404).json({ error: 'Lease not found for this MAC address' });
 
-    await conn.execute(`/ip dhcp-server lease make-static numbers=${lease.numbers}`);
+    await conn.execute(`/ip dhcp-server lease make-static [find mac-address="${mac}" dynamic=yes]`);
 
     // Optionally set a specific IP if provided
     if (ip) {
@@ -4341,6 +4354,28 @@ async function detectSetup(conn, session) {
   };
 }
 
+// Firewall rules for "recommended protection". Shared by Quick Setup and the health check "Fix" button.
+function protectCmds(det) {
+  const T = SETUP_TAG;
+  const c = (cmd, extra = {}) => ({ cmd, show: extra.show || cmd, ...extra });
+  return [
+    c(`/ip firewall filter remove [find comment="${T}"]`),
+    c(`/ip firewall filter add chain=input connection-state=established,related,untracked action=accept comment="${T}"`),
+    c(`/ip firewall filter add chain=input connection-state=invalid action=drop comment="${T}"`),
+    c(`/ip firewall filter add chain=input protocol=icmp action=accept comment="${T}"`),
+    ...det.wgPorts.map(p => c(`/ip firewall filter add chain=input protocol=udp dst-port=${p} action=accept comment="${T}"`)),
+    c(`/ip firewall filter add chain=input in-interface-list=WAN action=drop comment="${T}"`),
+    c(`/ip firewall filter add chain=forward connection-state=established,related,untracked action=accept comment="${T}"`),
+    c(`/ip firewall filter add chain=forward connection-state=invalid action=drop comment="${T}"`),
+    c(`/ip firewall filter add chain=forward connection-state=new connection-nat-state=!dstnat in-interface-list=WAN action=drop comment="${T}"`),
+    c('/ip service disable [find name="telnet"]', { optional: true }),
+    c('/ip service disable [find name="ftp"]', { optional: true }),
+    c('/tool mac-server set allowed-interface-list=LAN', { optional: true }),
+    c('/tool mac-server mac-winbox set allowed-interface-list=LAN', { optional: true }),
+    c('/ip neighbor discovery-settings set discover-interface-list=LAN', { optional: true }),
+  ];
+}
+
 // Returns { errors[], warnings[], steps[] }. Each step: { id, title, cmds: [{ cmd, show, okIf?, optional?, fallback? }] }
 function buildSetupPlan(input, det) {
   const errors = [], warnings = [];
@@ -4476,22 +4511,7 @@ function buildSetupPlan(input, det) {
 
   if (protect) {
     if (det.connectedVia === 'wan') warnings.push(`You're connected to the router from the internet (${det.sessionHost}). Protection blocks new logins from the internet: this session keeps working, but next time you'll need to be at home or use a VPN.`);
-    steps.push({ id: 'protect', title: 'Turn on recommended protection (block access from the internet)', cmds: [
-      c(`/ip firewall filter remove [find comment="${T}"]`),
-      c(`/ip firewall filter add chain=input connection-state=established,related,untracked action=accept comment="${T}"`),
-      c(`/ip firewall filter add chain=input connection-state=invalid action=drop comment="${T}"`),
-      c(`/ip firewall filter add chain=input protocol=icmp action=accept comment="${T}"`),
-      ...det.wgPorts.map(p => c(`/ip firewall filter add chain=input protocol=udp dst-port=${p} action=accept comment="${T}"`)),
-      c(`/ip firewall filter add chain=input in-interface-list=WAN action=drop comment="${T}"`),
-      c(`/ip firewall filter add chain=forward connection-state=established,related,untracked action=accept comment="${T}"`),
-      c(`/ip firewall filter add chain=forward connection-state=invalid action=drop comment="${T}"`),
-      c(`/ip firewall filter add chain=forward connection-state=new connection-nat-state=!dstnat in-interface-list=WAN action=drop comment="${T}"`),
-      c('/ip service disable [find name="telnet"]', { optional: true }),
-      c('/ip service disable [find name="ftp"]', { optional: true }),
-      c('/tool mac-server set allowed-interface-list=LAN', { optional: true }),
-      c('/tool mac-server mac-winbox set allowed-interface-list=LAN', { optional: true }),
-      c('/ip neighbor discovery-settings set discover-interface-list=LAN', { optional: true }),
-    ]});
+    steps.push({ id: 'protect', title: 'Turn on recommended protection (block access from the internet)', cmds: protectCmds(det) });
   }
 
   if (newPassword) steps.push({ id: 'password', title: `Change the password for "${det.username}"`, cmds: [
@@ -4604,6 +4624,311 @@ app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
     if (up) wanAddress = up.ip;
   } catch {}
   res.json({ internet, dns, wanAddress });
+}));
+
+// ========== DEVICES — PAUSE INTERNET & RENAME ==========
+
+const PAUSE_TAG = 'xplobox-pause-';
+
+// Read which devices are paused: their MAC addresses (uppercase) from our tagged firewall rules.
+async function pausedMacs(conn) {
+  const rules = await rosPrintSafe(conn, '/ip firewall filter');
+  const set = new Set();
+  for (const r of rules) {
+    const m = String(r.comment || '').startsWith(PAUSE_TAG) ? normMac(r.comment.slice(PAUSE_TAG.length)) : null;
+    if (m) set.add(m);
+  }
+  return set;
+}
+
+app.post('/api/devices/pause', setupGuard(async (req, res, conn) => {
+  const mac = normMac(req.body.mac);
+  const ip = req.body.ip ? String(req.body.ip).trim() : '';
+  const paused = req.body.paused !== false;
+  if (!mac) return res.status(400).json({ error: 'A valid MAC address is required' });
+  if (ip && !ipv4Re.test(ip)) return res.status(400).json({ error: 'Invalid IP address' });
+  const tag = PAUSE_TAG + mac;
+
+  await conn.execute(`/ip firewall filter remove [find comment="${tag}"]`);
+  if (!paused) return res.json({ success: true, paused: false });
+
+  // Put the rules first, so the "fasttrack"/"accept established" rules can't let traffic past.
+  const add = async (match) => {
+    const base = `/ip firewall filter add chain=forward ${match} action=drop comment="${tag}"`;
+    let out = await conn.execute(`${base} place-before=0`);
+    if (rosError(out)) out = await conn.execute(base); // empty filter table: nothing to place before
+    if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
+  };
+  await add(`src-mac-address=${mac}`);
+  if (ip) await add(`dst-address=${ip}`);
+
+  // Existing connections (a video that's already playing) would otherwise keep going.
+  if (ip) {
+    const ipRe = ip.replace(/\./g, '\\\\.');
+    try { await conn.execute(`/ip firewall connection remove [find src-address~"^${ipRe}:"]`); } catch {}
+    try { await conn.execute(`/ip firewall connection remove [find dst-address~"^${ipRe}:"]`); } catch {}
+  }
+  res.json({ success: true, paused: true });
+}));
+
+app.post('/api/devices/rename', setupGuard(async (req, res, conn) => {
+  const mac = normMac(req.body.mac);
+  const name = String(req.body.name ?? '').trim();
+  if (!mac) return res.status(400).json({ error: 'A valid MAC address is required' });
+  if (name.length > 60 || /[\r\n\t]/.test(name)) return res.status(400).json({ error: 'Names can be up to 60 characters on one line' });
+
+  const leases = await printRows(conn, '/ip dhcp-server lease');
+  const lease = leases.find(l => normMac(l.mac_address) === mac);
+  if (!lease) return res.status(404).json({ error: 'This device has no address from the router, so it can\'t be named here' });
+
+  // A dynamic lease disappears when it expires, taking the name with it: make it permanent first.
+  if (truthy(lease.dynamic) || String(lease._flags || '').includes('D')) {
+    const out = await conn.execute(`/ip dhcp-server lease make-static [find mac-address="${mac}" dynamic=yes]`);
+    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
+  }
+  const out = await conn.execute(`/ip dhcp-server lease set [find mac-address="${mac}"] comment="${rosEscape(name)}"`);
+  if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
+  res.json({ success: true, name });
+}));
+
+// ========== HEALTH CHECK ==========
+// A short list of things that commonly go wrong, each with a plain explanation and (where safe) a one-click fix.
+
+async function runHealthChecks(conn, session) {
+  const checks = [];
+  const add = (c) => checks.push(c);
+  const [wan, filter, services, members, files] = await Promise.all([
+    fetchWanStatus(conn).catch(() => []),
+    rosPrintSafe(conn, '/ip firewall filter'),
+    rosPrintSafe(conn, '/ip service'),
+    rosPrintSafe(conn, '/interface list member'),
+    rosPrintSafe(conn, '/file'),
+  ]);
+
+  // 1. Internet
+  const up = (wan || []).filter(w => w.status === 'up');
+  if (up.length) add({ id: 'wan', status: 'ok', title: 'Internet connection is up', detail: up.map(w => `${w.name}: ${w.ip}`).join(', ') });
+  else if ((wan || []).length) add({ id: 'wan', status: 'bad', title: 'The internet connection is down', detail: `${wan.map(w => `${w.name} — ${w.detail}`).join(', ')}. Check the cable from your modem, or run Quick Setup again.`, action: 'setup' });
+  else add({ id: 'wan', status: 'bad', title: 'No internet port is set up', detail: 'XploBox could not find which port connects to the internet. Quick Setup can set it up.', action: 'setup' });
+
+  // 2. Firewall: is anything blocking access from the internet to the router itself?
+  const wanListSet = members.some(m => m.list === 'WAN' && !truthy(m.disabled));
+  const wanNames = new Set((wan || []).map(w => w.name));
+  const inputDrop = filter.some(r => r.chain === 'input' && (r.action === 'drop' || r.action === 'reject') && !truthy(r.disabled) &&
+    !r.protocol && !r.dst_port && !r.src_address && (r.in_interface_list === 'WAN' || r.in_interface_list === '!LAN' || wanNames.has(r.in_interface) || (!r.in_interface && !r.in_interface_list && !r.connection_state)));
+  if (inputDrop) add({ id: 'firewall', status: 'ok', title: 'The router is protected from the internet', detail: 'A firewall rule blocks logins and probes coming from the internet.' });
+  else add({
+    id: 'firewall', status: 'bad', title: 'The router is open to the internet',
+    detail: 'There is no firewall rule blocking access from the internet. Anyone could try to log in to it.',
+    fix: wanListSet ? 'firewall' : undefined, action: wanListSet ? undefined : 'setup',
+    fixLabel: 'Turn on protection',
+    warning: wanListSet && session && ipv4Re.test(session.host) && !isPrivateIp(ipToInt(session.host)) ? 'You seem to be connected from the internet. After this, you\'ll need to be at home (or on a VPN) to log in.' : undefined,
+  });
+
+  // 3. Services that send passwords unencrypted
+  const usingApi = session && session.connectionType === 'api';
+  const risky = services.filter(s => !truthy(s.disabled) && (['telnet', 'ftp'].includes(s.name) || (s.name === 'api' && !usingApi)));
+  if (!risky.length) add({ id: 'services', status: 'ok', title: 'No unsafe login methods are turned on', detail: 'Telnet and FTP are off.' });
+  else add({
+    id: 'services', status: risky.some(s => s.name !== 'api') ? 'bad' : 'warn',
+    title: `Unsafe login methods are on: ${risky.map(s => s.name).join(', ')}`,
+    detail: 'These send passwords without encryption. XploBox doesn\'t need them.', fix: 'services', fixLabel: 'Turn them off',
+  });
+
+  // 4. Password
+  if (session && session.emptyPassword) add({ id: 'password', status: 'bad', title: `"${session.username}" has no password`, detail: 'Anyone on your network can change the router\'s settings. Set a password in Quick Setup or Users.', action: 'setup' });
+  else add({ id: 'password', status: 'ok', title: 'The router account has a password', detail: session ? `Logged in as "${session.username}".` : '' });
+
+  // 5. RouterOS version (uses the last check the router did; doesn't contact MikroTik)
+  try {
+    const u = await readUpdateInfo(conn);
+    if (u.updateAvailable) add({ id: 'update', status: 'warn', title: `RouterOS ${u.latest} is available`, detail: `You have ${u.installed}. Updates fix security problems.`, action: 'update' });
+    else if (u.installed) add({ id: 'update', status: 'ok', title: `RouterOS ${u.installed}`, detail: u.latest ? 'This is the latest version.' : 'Open Settings → Updates to check for a newer version.' });
+  } catch {}
+
+  // 6. A backup on the router
+  const backups = files.filter(f => /\.backup$/i.test(f.name || '') || f.type === 'backup');
+  if (backups.length) add({ id: 'backup', status: 'ok', title: 'A backup is saved on the router', detail: backups.map(f => f.name).slice(0, 3).join(', ') });
+  else add({ id: 'backup', status: 'warn', title: 'No backup saved', detail: 'A backup lets you undo a mistake in seconds.', fix: 'backup', fixLabel: 'Save a backup now' });
+
+  const score = Math.max(0, 100 - checks.reduce((n, c) => n + (c.status === 'bad' ? 25 : c.status === 'warn' ? 10 : 0), 0));
+  return { score, checks };
+}
+
+app.get('/api/health-check', setupGuard(async (req, res, conn, session) => {
+  res.json(await runHealthChecks(conn, session));
+}));
+
+app.post('/api/health-check/fix', setupGuard(async (req, res, conn, session, sessionId) => {
+  const id = String(req.body.id || '');
+  let cmds;
+  if (id === 'firewall') {
+    const det = await detectSetup(conn, session);
+    const wanList = await rosPrintSafe(conn, '/interface list member', { where: { list: 'WAN' } });
+    if (!wanList.length) return res.status(400).json({ error: 'The internet port isn\'t marked yet. Run Quick Setup first.' });
+    try { await takeConfigSnapshot(conn, sessionId, 'Before turning on protection'); } catch {}
+    cmds = protectCmds(det);
+  } else if (id === 'services') {
+    const usingApi = session.connectionType === 'api';
+    cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}`, optional: true }));
+  } else if (id === 'backup') {
+    const name = `xplobox-${new Date().toISOString().slice(0, 10)}`;
+    cmds = [{ cmd: `/system backup save name=${name} dont-encrypt=yes`, fallback: `/system backup save name=${name}`, show: `/system backup save name=${name}` }];
+  } else {
+    return res.status(400).json({ error: 'Unknown fix' });
+  }
+  const results = [];
+  for (const item of cmds) {
+    const r = await runSetupCmd(conn, item);
+    results.push(r);
+    if (!r.ok && !r.optional) return res.status(500).json({ error: r.out || 'The router refused the change', results });
+  }
+  res.json({ success: true, results });
+}));
+
+// ========== GUEST NETWORK ==========
+// Turns one LAN port into a separate network for visitors: its own addresses, internet access,
+// no access to your home devices or to the router's settings. Plug a Wi-Fi access point into it
+// for guest Wi-Fi. Everything is tagged so it can be removed cleanly.
+
+const GUEST_TAG = 'xplobox-guest';
+const GUEST_BRIDGE = 'guest';
+const GUEST_NETS = ['10.10.10.0/24', '10.10.20.0/24', '172.16.50.0/24'];
+
+async function detectGuest(conn) {
+  const [ifaces, bports, bridges, addrs, members, leases, hosts, filter] = await Promise.all([
+    printRows(conn, '/interface'), printRows(conn, '/interface bridge port'), printRows(conn, '/interface bridge'),
+    printRows(conn, '/ip address'), rosPrintSafe(conn, '/interface list member'), printRows(conn, '/ip dhcp-server lease'),
+    rosPrintSafe(conn, '/interface bridge host'), rosPrintSafe(conn, '/ip firewall filter'),
+  ]);
+  const guestAddr = addrs.find(a => a.comment === GUEST_TAG);
+  const guestPorts = bports.filter(p => p.bridge === GUEST_BRIDGE).map(p => p.interface);
+  const lanBridge = (bridges.find(b => b.name !== GUEST_BRIDGE) || {}).name || 'bridge';
+  const wanIfaces = new Set(members.filter(m => m.list === 'WAN').map(m => m.interface));
+  const nameByMac = new Map(leases.map(l => [normMac(l.mac_address), l.comment || l.host_name || l.address]));
+  const used = addrs.map(a => parseCidr(a.address)).filter(Boolean);
+  const free = GUEST_NETS.find(n => { const c = parseCidr(n); return !used.some(u => u.net <= c.bcast && c.net <= u.bcast); });
+
+  const ports = ifaces.filter(i => (i.type || '') === 'ether' && i.name).map(i => {
+    const bp = bports.find(p => p.interface === i.name);
+    const hasAddr = addrs.some(a => a.interface === i.name);
+    let usable = true, why = '';
+    if (wanIfaces.has(i.name)) { usable = false; why = 'This is your internet port'; }
+    else if (!bp && hasAddr) { usable = false; why = 'Used for something else (it has its own address)'; }
+    const devices = hosts.filter(h => h.on_interface === i.name && !truthy(h.local)).map(h => nameByMac.get(normMac(h.mac_address)) || normMac(h.mac_address)).filter(Boolean);
+    return { name: i.name, label: describePort(i.name, false), running: truthy(i.running), inLan: !!bp && bp.bridge !== GUEST_BRIDGE, inGuest: bp && bp.bridge === GUEST_BRIDGE, usable, why, devices };
+  });
+  return {
+    enabled: !!guestAddr, network: guestAddr ? guestAddr.address : null, ports: guestPorts,
+    candidates: ports, lanBridge, wanReady: wanIfaces.size > 0, freeNet: free || null, filterCount: filter.length,
+  };
+}
+
+function buildGuestPlan(input, det) {
+  const errors = [], warnings = [];
+  const port = String(input.port || '');
+  const p = det.candidates.find(c => c.name === port);
+  if (det.enabled) errors.push('The guest network is already on. Turn it off first to change it.');
+  if (!p) errors.push('Choose a port for the guest network.');
+  else if (!p.usable) errors.push(`${port} can't be used: ${p.why.toLowerCase()}.`);
+  if (!det.wanReady) errors.push('The internet port isn\'t marked yet. Run Quick Setup first.');
+  if (!det.freeNet) errors.push('Couldn\'t find a free address range for guests.');
+  if (errors.length) return { errors, warnings, steps: [] };
+  if (p.devices.length) warnings.push(`These devices are on ${port} now and will move to the guest network: ${p.devices.slice(0, 6).join(', ')}. If the computer you're using is one of them, you'll lose the connection to the router.`);
+
+  const T = GUEST_TAG, B = GUEST_BRIDGE;
+  const net = parseCidr(det.freeNet);
+  const gw = intToIp(net.net + 1);
+  const c = (cmd, extra = {}) => ({ cmd, show: extra.show || cmd, ...extra });
+  const EXISTS = /already|exists|in use/i;
+
+  // Firewall rules in the order they must end up. With an existing rule table they go to the top
+  // (place-before=0, added in reverse), so they apply before any "accept" rules already there.
+  const rules = [
+    `chain=input in-interface=${B} protocol=udp dst-port=53,67 action=accept comment="${T}"`,
+    `chain=input in-interface=${B} protocol=tcp dst-port=53 action=accept comment="${T}"`,
+    `chain=input in-interface=${B} action=drop comment="${T}"`,
+    `chain=forward in-interface=${B} out-interface-list=!WAN action=drop comment="${T}"`,
+  ];
+  const fw = det.filterCount ? [...rules].reverse().map(r => c(`/ip firewall filter add ${r} place-before=0`, { fallback: `/ip firewall filter add ${r}` }))
+                             : rules.map(r => c(`/ip firewall filter add ${r}`));
+  const steps = [
+    { id: 'backup', title: 'Save a backup of the current settings', cmds: [
+      c('/system backup save name=xplobox-before-guest dont-encrypt=yes', { optional: true, fallback: '/system backup save name=xplobox-before-guest' }),
+    ]},
+    { id: 'port', title: `Take ${port} out of your home network`, cmds: [
+      c(`/interface bridge add name=${B} comment="${T}"`, { okIf: EXISTS }),
+      c(`/interface bridge port remove [find interface="${rosEscape(port)}"]`),
+      c(`/interface bridge port add bridge=${B} interface="${rosEscape(port)}" comment="${T}"`),
+    ]},
+    { id: 'dhcp', title: `Give guests addresses in ${det.freeNet}`, cmds: [
+      c(`/ip address add address=${gw}/${net.prefix} interface=${B} comment="${T}"`),
+      c('/ip pool remove [find name="xplobox-guest"]'),
+      c(`/ip pool add name=xplobox-guest ranges=${intToIp(net.net + 10)}-${intToIp(net.bcast - 1)}`),
+      c(`/ip dhcp-server network add address=${det.freeNet} gateway=${gw} dns-server=${gw} comment="${T}"`),
+      c(`/ip dhcp-server add name=guest-dhcp interface=${B} address-pool=xplobox-guest lease-time=1h disabled=no`),
+    ]},
+    { id: 'firewall', title: 'Let guests use the internet only (not your devices or the router settings)', cmds: fw },
+  ];
+  return { errors, warnings, steps, network: det.freeNet };
+}
+
+app.get('/api/guest', setupGuard(async (req, res, conn) => {
+  const det = await detectGuest(conn);
+  delete det.filterCount;
+  res.json(det);
+}));
+
+app.post('/api/guest/preview', setupGuard(async (req, res, conn) => {
+  const plan = buildGuestPlan(req.body || {}, await detectGuest(conn));
+  res.json({ errors: plan.errors, warnings: plan.warnings, network: plan.network || null, steps: plan.steps.map(s => ({ id: s.id, title: s.title, cmds: s.cmds.map(x => x.show) })) });
+}));
+
+async function removeGuest(conn, det) {
+  const B = GUEST_BRIDGE, T = GUEST_TAG;
+  const cmds = [
+    { cmd: `/ip firewall filter remove [find comment="${T}"]` },
+    { cmd: '/ip dhcp-server remove [find name="guest-dhcp"]' },
+    { cmd: `/ip dhcp-server network remove [find comment="${T}"]` },
+    { cmd: '/ip pool remove [find name="xplobox-guest"]' },
+    { cmd: `/ip address remove [find comment="${T}"]` },
+    { cmd: `/interface bridge port remove [find bridge=${B}]` },
+    ...det.ports.map(p => ({ cmd: `/interface bridge port add bridge="${rosEscape(det.lanBridge)}" interface="${rosEscape(p)}"`, okIf: /already|exists/i })),
+    { cmd: `/interface bridge remove [find name=${B} comment="${T}"]` },
+  ];
+  const results = [];
+  for (const item of cmds) results.push(await runSetupCmd(conn, { ...item, show: item.cmd }));
+  return results;
+}
+
+app.post('/api/guest/apply', setupGuard(async (req, res, conn, session, sessionId) => {
+  const det = await detectGuest(conn);
+  const plan = buildGuestPlan(req.body || {}, det);
+  if (plan.errors.length) return res.status(400).json({ error: plan.errors[0], errors: plan.errors });
+  try { await takeConfigSnapshot(conn, sessionId, 'Before guest network'); } catch {}
+  const results = [];
+  for (const step of plan.steps) {
+    const r = { id: step.id, title: step.title, ok: true, cmds: [] };
+    for (const item of step.cmds) {
+      const cr = await runSetupCmd(conn, item);
+      r.cmds.push(cr);
+      if (!cr.ok && !cr.optional) { r.ok = false; break; }
+    }
+    results.push(r);
+    if (!r.ok) {
+      // Don't leave a half-made guest network behind
+      await removeGuest(conn, { ...det, ports: [String(req.body.port)] });
+      return res.status(500).json({ error: `Couldn't finish: ${step.title}. Nothing was left changed.`, steps: results });
+    }
+  }
+  res.json({ success: true, network: plan.network, steps: results });
+}));
+
+app.post('/api/guest/disable', setupGuard(async (req, res, conn) => {
+  const det = await detectGuest(conn);
+  if (!det.enabled && !det.ports.length) return res.json({ success: true, results: [] });
+  const results = await removeGuest(conn, det);
+  res.json({ success: true, results });
 }));
 
 // ========== QR CODES ==========
