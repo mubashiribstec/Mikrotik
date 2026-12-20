@@ -1435,6 +1435,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
         configSnapshots.delete(sessionId);
       }
     }, 30 * 60 * 1000);
+    cleanupInterval.unref();
 
     res.json({ sessionId, message: 'Connected successfully', router: `${host}:${connPort}`, connectionType });
   } catch (err) {
@@ -2584,14 +2585,6 @@ const GEO_BLOCKS = {
   CU: { label: 'Cuba',        ranges: ['152.206.0.0/16','169.158.0.0/16','200.0.0.0/11'] },
 };
 
-// Standard well-known DoH endpoints — when blocking is active and the user wants
-// to prevent DoH bypass, these are added to a shared address-list and dropped.
-const DOH_ENDPOINTS = [
-  'cloudflare-dns.com', 'mozilla.cloudflare-dns.com', 'one.one.one.one',
-  'dns.google', 'dns.google.com', 'dns.quad9.net',
-  'doh.opendns.com', 'doh.cleanbrowsing.org', 'dns.nextdns.io',
-  'doh.dns.sb', 'security.cloudflare-dns.com', 'family.cloudflare-dns.com',
-];
 
 
 // Standard RouterOS community Layer-7 bittorrent regexp
@@ -2599,7 +2592,6 @@ const DOH_ENDPOINTS = [
 // which RouterOS then interprets in its regexp engine.
 const L7_TORRENT_REGEXP = `^(\\\\x13bittorrent protocol|azver\\\\x01\\$|get /scrape\\\\\\?info_hash=get /announce\\\\\\?info_hash=|get /client/bitcomet/|GET /data\\\\\\?fid=)|d1:ad2:id20:|\\\\x08'7P\\\\)[RP]`;
 
-const L7_SNAPCHAT_REGEXP = `^.+(snapchat\\.com|sc-static\\.net|snapfiles\\.com|snap\\.com).*$`;
 
 async function blockTorrentsL7(conn) {
   const comment = 'xplobox-svc-torrents';
@@ -2724,13 +2716,6 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
     }
 
     const report = { method: blockMethod, steps: [] };
-
-    // Helper: read back a chain and confirm our comment shows up in the output.
-    // RouterOS `print detail` includes the comment column even when tabular hides it.
-    const verifyRule = async (chainCmd) => {
-      const out = await conn.execute(`${chainCmd} print detail`);
-      return out.includes(`comment="${comment}"`) || out.includes(`comment=${comment}`);
-    };
 
     if (block) {
       // ----------------------------------------------------------------
@@ -5077,7 +5062,8 @@ class WebSocketManager {
   }
 
   startBroadcaster() {
-    setInterval(async () => {
+    // unref: this timer alone must not keep Node running (tests import this module)
+    this.broadcaster = setInterval(async () => {
       for (const [sessionId, conn] of connections.entries()) {
         if (!conn.isConnected) continue;
 
@@ -5126,6 +5112,7 @@ class WebSocketManager {
         } catch {}
       }
     }, 5000);
+    this.broadcaster.unref();
   }
 }
 
@@ -5214,7 +5201,10 @@ function start(port = PORT, host = HOST) {
   });
 }
 
-module.exports = { app, server, start, _internals: { rosEscape, rosToken, parseTerse, buildSetupPlan, parseCidr, ipToInt, intToIp, isPrivateIp } };
+module.exports = { app, server, start, _internals: {
+  rosEscape, rosToken, normMac, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
+} };
 
 if (require.main === module) {
   start().catch(err => {

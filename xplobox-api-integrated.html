@@ -7511,6 +7511,12 @@ const App = () => {
   });
   const isMobile = useIsMobile();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setDrawerOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
   const [serverDown, setServerDown] = React.useState(false);
   const [themePref, setThemePref] = React.useState(Theme.get());
   React.useEffect(() => {
@@ -7684,8 +7690,8 @@ const App = () => {
         <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
           {(!isMobile || drawerOpen) && (
             <>
-              {isMobile && <div onClick={() => setDrawerOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 900, animation: 'fadeIn 0.15s ease' }} />}
-              <div style={isMobile ? { position: 'fixed', top: 0, bottom: 0, left: 0, zIndex: 901, display: 'flex', background: A.bg, boxShadow: '0 0 40px rgba(0,0,0,0.5)', animation: 'drawerIn 0.2s ease', maxWidth: '86vw' } : { display: 'flex' }}>
+              {isMobile && <div aria-hidden="true" onClick={() => setDrawerOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 900, animation: 'fadeIn 0.15s ease' }} />}
+              <div role={isMobile ? 'dialog' : undefined} aria-modal={isMobile ? 'true' : undefined} aria-label={isMobile ? 'Menu' : undefined} style={isMobile ? { position: 'fixed', top: 0, bottom: 0, left: 0, zIndex: 901, display: 'flex', background: A.bg, boxShadow: '0 0 40px rgba(0,0,0,0.5)', animation: 'drawerIn 0.2s ease', maxWidth: '86vw' } : { display: 'flex' }}>
                 <ASidebar
                   active={page}
                   router={router}

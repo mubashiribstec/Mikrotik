@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run lint
+      - run: npm audit --omit=dev --audit-level=high
+
+  e2e:
+    name: Browser test (every screen, desktop + phone)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  install-linux:
+    name: Installer (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: ./install.sh -y --port 4455
+      - run: curl -fsS http://127.0.0.1:4455/api/health
+      - run: ./stop.sh && ./start.sh && ./stop.sh
+
+  install-windows:
+    name: Installer (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: install.bat
+        shell: cmd
+        run: install.bat -Yes -NoStart -Port 4455
+      - name: start.bat, health check, stop.bat
+        shell: pwsh
+        run: |
+          ./start.bat -NoBrowser
+          $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4455/api/health
+          if ($r.StatusCode -ne 200) { throw "health check failed" }
+          ./stop.bat
+          if (Test-Path "$env:USERPROFILE\.xplobox\xplobox.pid") { throw "pid file left behind" }
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t xplobox:ci .
+      - run: |
+          docker run -d --name xb -p 4444:4444 xplobox:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4444/api/health && exit 0; sleep 1; done
+          docker logs xb; exit 1
