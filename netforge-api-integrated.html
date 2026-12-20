@@ -21,7 +21,6 @@
   <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
   <div id="root"></div>
@@ -58,6 +57,8 @@ const A = {
   text: '#E6EAF2',
   textDim: 'rgba(230,234,242,0.62)',
   textFaint: 'rgba(230,234,242,0.42)',
+  textMuted: 'rgba(230,234,242,0.55)',
+  input: 'rgba(255,255,255,0.035)',
   accent: '#3B82F6',
   accentSoft: 'rgba(59,130,246,0.16)',
   good: '#22C55E',
@@ -220,10 +221,7 @@ const API = {
   },
 
   async logout(sessionId) {
-    return this.call(sessionId, '/api/logout', {
-      method: 'POST',
-      body: JSON.stringify({ sessionId }),
-    });
+    return this.call(sessionId, '/api/logout', { method: 'POST' });
   },
 
   async getSystemStats(sessionId) {
@@ -290,6 +288,14 @@ const API = {
       method: 'POST',
       body: JSON.stringify({ serviceId, block, blockMethod, applyTo }),
     });
+  },
+
+  async qr(sessionId, text) {
+    return this.call(sessionId, '/api/qr', { method: 'POST', body: JSON.stringify({ text }) });
+  },
+
+  async testDomain(sessionId, domain) {
+    return this.call(sessionId, `/api/firewall/test-domain?domain=${encodeURIComponent(domain)}`);
   },
 
   async blockDomain(sessionId, domain, method) {
@@ -714,6 +720,43 @@ const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = fals
       onBlur={e => e.target.style.borderColor = 'rgba(255,255,255,0.12)'}
     />
   </label>
+);
+
+// Human-readable byte count: 1536 → "1.5 KB"
+const fmtBytes = (b) => {
+  const n = Number(b);
+  if (!n || !isFinite(n) || n < 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0, v = n;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? v.toFixed(0) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + units[i];
+};
+
+// Cryptographically random password (letters + digits, no look-alike characters)
+const randomPassword = (len = 10) => {
+  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint32Array(len);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, x => chars[x % chars.length]).join('');
+};
+
+const ASelect = ({ value, onChange, children, disabled = false, style: styleProp, ...rest }) => (
+  <select
+    value={value}
+    onChange={onChange}
+    disabled={disabled}
+    {...rest}
+    style={{
+      padding: '8px 30px 8px 10px', background: A.surface, border: `1px solid ${A.borderStrong}`,
+      borderRadius: 8, fontFamily: A.ui, fontSize: 12.5, color: A.text, outline: 'none', width: '100%',
+      appearance: 'none', WebkitAppearance: 'none', cursor: disabled ? 'not-allowed' : 'pointer',
+      backgroundImage: 'linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%)',
+      backgroundPosition: 'calc(100% - 14px) 50%, calc(100% - 9px) 50%', backgroundSize: '5px 5px, 5px 5px', backgroundRepeat: 'no-repeat',
+      opacity: disabled ? 0.5 : 1, ...styleProp,
+    }}
+  >
+    {children}
+  </select>
 );
 
 const AToggleRow = ({ label, sub, on, onChange }) => (
@@ -1186,7 +1229,6 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
   const [error, setError] = React.useState(null);
   const [loading, setLoading] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
-  const [useTls, setUseTls] = React.useState(false);
   const [saveCredentials, setSaveCredentials] = React.useState(true);
   const [recents, setRecents] = React.useState([]);
   const [activeIdx, setActiveIdx] = React.useState(null);
@@ -1779,12 +1821,6 @@ const InterfacesScreen = ({ sessionId }) => {
     setTimeout(() => setToggleMsg(''), 3000);
   };
 
-  const fmtBytes = (b) => {
-    if (!b) return '—';
-    if (b >= 1e9) return (b/1e9).toFixed(2) + ' GB';
-    if (b >= 1e6) return (b/1e6).toFixed(1) + ' MB';
-    return (b/1e3).toFixed(0) + ' KB';
-  };
 
   if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
 
@@ -2308,7 +2344,16 @@ const FirewallScreen = ({ sessionId }) => {
     return `/ip firewall address-list add list="blocklist" address=${d}\n/ip firewall filter add chain=forward dst-address-list="blocklist" action=drop`;
   };
 
-  const handleTest = () => setTestResult({ domain: customDomain, reachable: Math.random() > 0.4 });
+  const handleTest = async () => {
+    if (!customDomain.trim()) return;
+    setTestResult({ domain: customDomain.trim(), checking: true });
+    try {
+      const r = await API.testDomain(sessionId, customDomain.trim());
+      setTestResult({ domain: r.domain, reachable: !r.blocked, details: r.details, resolvedTo: r.resolvedTo });
+    } catch (e) {
+      setTestResult({ domain: customDomain.trim(), error: e.message });
+    }
+  };
   const handleAdd  = async () => {
     if (!customDomain.trim()) return;
     setAddMsg('Adding rule…');
@@ -2464,11 +2509,17 @@ const FirewallScreen = ({ sessionId }) => {
               </div>
             </div>
 
-            {testResult && (
-              <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: testResult.reachable ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.1)', border: `1px solid ${testResult.reachable ? A.bad : A.good}`, fontSize: 11, color: testResult.reachable ? '#FCA5A5' : '#86EFAC', fontFamily: A.mono }}>
-                {testResult.domain}: {testResult.reachable ? '⚠ Still reachable — rule not yet applied' : '✓ Domain blocked successfully'}
+            {testResult && (testResult.checking || testResult.error ? (
+              <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: A.surface, border: `1px solid ${A.border}`, fontSize: 11, color: testResult.error ? A.bad : A.textDim, fontFamily: A.mono }}>
+                {testResult.error ? `Could not check: ${testResult.error}` : `Checking ${testResult.domain} on the router…`}
               </div>
-            )}
+            ) : (
+              <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: testResult.reachable ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.1)', border: `1px solid ${testResult.reachable ? A.bad : A.good}`, fontSize: 11, color: testResult.reachable ? '#FCA5A5' : '#86EFAC', fontFamily: A.mono, lineHeight: 1.6 }}>
+                <div>{testResult.domain}: {testResult.reachable ? '⚠ Not blocked — devices can still open it' : '✓ Blocked on the router'}</div>
+                {(testResult.details || []).map((d, i) => <div key={i} style={{ opacity: 0.85 }}>• {d}</div>)}
+                {testResult.resolvedTo && <div style={{ opacity: 0.85 }}>Router DNS answers: {testResult.resolvedTo}</div>}
+              </div>
+            ))}
 
             {addMsg && <div style={{ marginBottom: 10, fontSize: 11, color: addMsg.includes('✓') ? A.good : A.textDim }}>{addMsg}</div>}
 
@@ -2674,13 +2725,6 @@ const ClientsScreen = ({ sessionId }) => {
     return () => clearInterval(iv);
   }, [sessionId, load]);
 
-  const fmtBytes = (b) => {
-    if (!b) return '—';
-    if (b >= 1e9) return (b/1e9).toFixed(1)+'G';
-    if (b >= 1e6) return (b/1e6).toFixed(0)+'M';
-    if (b >= 1e3) return (b/1e3).toFixed(0)+'K';
-    return b+'B';
-  };
 
   const filtered = clients.filter(c => {
     if (!search) return true;
@@ -2799,7 +2843,7 @@ const HS_PLANS = [
   { id: 'premium', label: 'Premium', down: '100 Mbps',up: '50 Mbps', time: 'Unlimited' },
 ];
 
-const genPassword = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6).toUpperCase();
+const genPassword = () => randomPassword(10);
 
 const HotspotScreen = ({ sessionId }) => {
   const [hotspot, setHotspot]     = React.useState(null);
@@ -3233,22 +3277,35 @@ const GeoBlockTab = ({ sessionId }) => {
 
 // ========== VPN QR MODAL ==========
 
-const QrModal = ({ config, onClose }) => {
-  const ref = React.useRef(null);
+// QR codes are generated by the NetForge server (works offline; the config never leaves your network).
+const QrImage = ({ text, size = 256 }) => {
+  const { sessionId } = React.useContext(AuthCtx);
+  const [src, setSrc] = React.useState(null);
+  const [err, setErr] = React.useState(null);
   React.useEffect(() => {
-    if (!ref.current || !config) return;
-    ref.current.innerHTML = '';
-    try {
-      if (window.QRCode) new window.QRCode(ref.current, { text: config, width: 256, height: 256, colorDark:'#000', colorLight:'#fff' });
-      else ref.current.textContent = 'QR library not available';
-    } catch (e) { ref.current.textContent = String(e); }
-  }, [config]);
+    let alive = true;
+    setSrc(null); setErr(null);
+    if (!text) return;
+    API.qr(sessionId, text).then(r => { if (alive) setSrc(r.dataUrl); }).catch(e => { if (alive) setErr(e.message); });
+    return () => { alive = false; };
+  }, [text, sessionId]);
+  if (err) return <div style={{ width: size, padding: 12, fontSize: 12, color: '#B91C1C' }}>Could not create QR code: {err}</div>;
+  if (!src) return <div style={{ width: size, height: size, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#666', fontSize: 12 }}>Generating…</div>;
+  return <img src={src} width={size} height={size} alt="QR code" style={{ display: 'block', imageRendering: 'pixelated' }} />;
+};
+
+const QrModal = ({ config, onClose, title = 'Scan with the WireGuard app' }) => {
+  React.useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   return (
-    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:9999 }} onClick={onClose}>
-      <div style={{ background:'#fff', borderRadius:16, padding:24, textAlign:'center' }} onClick={e => e.stopPropagation()}>
-        <div style={{ marginBottom:12, fontWeight:700, fontSize:14, color:'#000' }}>Scan with WireGuard App</div>
-        <div ref={ref} style={{ display:'inline-block' }} />
-        <div style={{ marginTop:12, fontSize:11, color:'#666' }}>Tap outside to close</div>
+    <div role="dialog" aria-modal="true" style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:9999, padding: 16 }} onClick={onClose}>
+      <div style={{ background:'#fff', borderRadius:16, padding:24, textAlign:'center', maxWidth: '100%' }} onClick={e => e.stopPropagation()}>
+        <div style={{ marginBottom:12, fontWeight:700, fontSize:14, color:'#000' }}>{title}</div>
+        <div style={{ display:'inline-block' }}><QrImage text={config} /></div>
+        <div style={{ marginTop:12, fontSize:11, color:'#666' }}>Tap outside or press Esc to close</div>
       </div>
     </div>
   );
@@ -3310,13 +3367,6 @@ const VpnScreen = ({ sessionId }) => {
     return () => clearInterval(iv);
   }, [sessionId, load]);
 
-  const fmtBytes = (b) => {
-    if (!b) return '—';
-    if (b >= 1e9) return (b/1e9).toFixed(1)+'G';
-    if (b >= 1e6) return (b/1e6).toFixed(0)+'M';
-    if (b >= 1e3) return (b/1e3).toFixed(0)+'K';
-    return b+'B';
-  };
 
   const handleCreate = async () => {
     if (!peerName.trim()) { setAddMsg('Peer name required'); return; }

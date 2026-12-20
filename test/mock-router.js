@@ -1,0 +1,319 @@
+/*
+ * A fake MikroTik RB5009 (RouterOS 7, factory "defconf") that speaks SSH.
+ *
+ * It keeps a small in-memory configuration and understands enough of the CLI for
+ * NetForge's tests: `print`, `print terse`, `print detail`, `print stats`, `add`,
+ * `set`, `remove`, `enable`, `disable` with `[find ...]`, `where`, `numbers=`, plus a
+ * few special commands (`:resolve`, `/tool ping`, update checks, backups).
+ *
+ * Every command received is recorded in `router.log` (and optionally a file), so tests
+ * can assert exactly what NetForge sent to the router.
+ *
+ *   const router = await startMockRouter({ port: 0 });   // random port
+ *   ... login to 127.0.0.1:router.port with admin / test ...
+ *   router.log  // array of commands
+ *   await router.close();
+ *
+ * Run standalone:  node test/mock-router.js [port]   (default 2222)
+ */
+'use strict';
+
+const { Server } = require('ssh2');
+const crypto = require('crypto');
+const fs = require('fs');
+
+const USER = 'admin';
+const PASS = 'test';
+
+function defaultConfig() {
+  const ports = ['ether1', 'ether2', 'ether3', 'ether4', 'ether5', 'ether6', 'ether7', 'ether8', 'sfp-sfpplus1'];
+  return {
+    '/interface': [
+      ...ports.map((name, i) => ({
+        _flags: i === 0 ? 'R' : (i < 3 ? 'RS' : 'S'),
+        name, 'default-name': name, type: 'ether', mtu: '1500', 'actual-mtu': '1500',
+        'mac-address': `48:A9:8A:00:00:0${i}`, 'rx-byte': String((i + 1) * 123456789), 'tx-byte': String((i + 1) * 23456789),
+        ...(i === 0 ? { comment: 'Internet' } : {}),
+      })),
+      { _flags: 'R', name: 'bridge', type: 'bridge', mtu: 'auto', 'actual-mtu': '1500', 'mac-address': '48:A9:8A:00:00:01', 'rx-byte': '999', 'tx-byte': '888' },
+    ],
+    '/interface bridge': [{ _flags: 'R', name: 'bridge', 'admin-mac': '48:A9:8A:00:00:01', 'auto-mac': 'no', comment: 'defconf' }],
+    '/interface bridge port': ports.slice(1).map(p => ({ interface: p, bridge: 'bridge', comment: 'defconf' })),
+    '/interface list': [{ name: 'WAN', comment: 'defconf' }, { name: 'LAN', comment: 'defconf' }],
+    '/interface list member': [{ list: 'LAN', interface: 'bridge', comment: 'defconf' }, { list: 'WAN', interface: 'ether1', comment: 'defconf' }],
+    '/interface pppoe-client': [],
+    '/interface wireguard': [],
+    '/interface wireguard peers': [],
+    '/interface vlan': [],
+    '/ip address': [
+      { address: '192.168.88.1/24', network: '192.168.88.0', interface: 'bridge', comment: 'defconf' },
+      { _flags: 'D', address: '100.64.10.20/24', network: '100.64.10.0', interface: 'ether1' },
+    ],
+    '/ip dhcp-client': [{ interface: 'ether1', 'use-peer-dns': 'yes', 'add-default-route': 'yes', status: 'bound', address: '100.64.10.20/24', gateway: '100.64.10.1', comment: 'defconf' }],
+    '/ip route': [
+      { _flags: 'DAd', 'dst-address': '0.0.0.0/0', gateway: '100.64.10.1', 'immediate-gw': '100.64.10.1%ether1', distance: '1' },
+      { _flags: 'DAc', 'dst-address': '192.168.88.0/24', gateway: 'bridge', 'immediate-gw': 'bridge', distance: '0' },
+    ],
+    '/ip pool': [{ name: 'default-dhcp', ranges: '192.168.88.10-192.168.88.254' }],
+    '/ip dhcp-server': [{ name: 'defconf', interface: 'bridge', 'address-pool': 'default-dhcp', 'lease-time': '30m' }],
+    '/ip dhcp-server network': [{ address: '192.168.88.0/24', gateway: '192.168.88.1', 'dns-server': '192.168.88.1', comment: 'defconf' }],
+    '/ip dhcp-server lease': [
+      { _flags: 'D', address: '192.168.88.20', 'mac-address': 'AA:BB:CC:00:00:01', 'host-name': 'Johns-iPhone', server: 'defconf', status: 'bound', 'expires-after': '25m10s' },
+      { _flags: 'D', address: '192.168.88.21', 'mac-address': 'AA:BB:CC:00:00:02', 'host-name': 'LivingRoom-TV', server: 'defconf', status: 'bound', 'expires-after': '12m' },
+      { address: '192.168.88.5', 'mac-address': 'AA:BB:CC:00:00:03', 'host-name': 'printer', server: 'defconf', status: 'bound', comment: 'Office printer' },
+    ],
+    '/ip arp': [
+      { _flags: 'DC', address: '192.168.88.20', 'mac-address': 'AA:BB:CC:00:00:01', interface: 'bridge' },
+      { _flags: 'DC', address: '100.64.10.1', 'mac-address': '00:11:22:33:44:55', interface: 'ether1' },
+    ],
+    '/ip dns static': [],
+    '/ip firewall address-list': [],
+    '/ip firewall layer7-protocol': [],
+    '/ip firewall filter': [
+      { chain: 'input', action: 'accept', 'connection-state': 'established,related,untracked', comment: 'defconf: accept established,related,untracked' },
+      { chain: 'input', action: 'drop', 'connection-state': 'invalid', comment: 'defconf: drop invalid' },
+      { chain: 'input', action: 'accept', protocol: 'icmp', comment: 'defconf: accept ICMP' },
+      { chain: 'input', action: 'drop', 'in-interface-list': '!LAN', comment: 'defconf: drop all not coming from LAN' },
+      { chain: 'forward', action: 'fasttrack-connection', 'connection-state': 'established,related', comment: 'defconf: fasttrack' },
+      { chain: 'forward', action: 'drop', 'connection-state': 'new', 'connection-nat-state': '!dstnat', 'in-interface-list': 'WAN', comment: 'defconf: drop all from WAN not DSTNATed' },
+    ],
+    '/ip firewall nat': [{ chain: 'srcnat', action: 'masquerade', 'out-interface-list': 'WAN', comment: 'defconf: masquerade' }],
+    '/ip firewall mangle': [],
+    '/ip kid-control': [],
+    '/ip kid-control device': [],
+    '/ip service': [
+      { name: 'telnet', port: '23', _flags: 'X' }, { name: 'ftp', port: '21', _flags: 'X' },
+      { name: 'www', port: '80' }, { name: 'ssh', port: '22' }, { name: 'www-ssl', port: '443', _flags: 'X' },
+      { name: 'api', port: '8728' }, { name: 'winbox', port: '8291' }, { name: 'api-ssl', port: '8729', _flags: 'X' },
+    ],
+    '/user': [{ name: 'admin', group: 'full' }],
+    '/queue simple': [],
+    '/system scheduler': [],
+    '/log': [
+      { time: '10:00:01', topics: 'system,info', message: 'router rebooted' },
+      { time: '10:00:05', topics: 'dhcp,info', message: 'defconf assigned 192.168.88.20 for AA:BB:CC:00:00:01 Johns-iPhone' },
+    ],
+  };
+}
+
+const SPECIAL = {
+  '/system resource print': `                   uptime: 1d2h3m\n                  version: 7.16.1 (stable)\n               build-time: 2024-10-10 10:00:00\n              free-memory: 900.0MiB\n             total-memory: 1024.0MiB\n                      cpu: ARM64\n                cpu-count: 4\n                 cpu-load: 3%\n           free-hdd-space: 900.0MiB\n          total-hdd-space: 1024.0MiB\n                board-name: RB5009UG+S+\n                 platform: MikroTik\n`,
+  '/system routerboard print': `       routerboard: yes\n             model: RB5009UG+S+\n     serial-number: HG1234567\n  current-firmware: 7.16.1\n  upgrade-firmware: 7.16.1\n`,
+  '/system identity print': `  name: MikroTik\n`,
+  '/ip dns print': `                      servers: \n              dynamic-servers: 100.64.10.1\n        allow-remote-requests: yes\n`,
+  '/system clock print': `                  time: 10:30:00\n                  date: 2026-12-20\n        time-zone-name: manual\n`,
+  '/export': '# RouterOS 7.16.1\n# model = RB5009UG+S+\n/interface bridge\nadd admin-mac=48:A9:8A:00:00:01 auto-mac=no comment=defconf name=bridge\n',
+  '/export compact': '# RouterOS 7.16.1\n/interface bridge\nadd admin-mac=48:A9:8A:00:00:01 auto-mac=no comment=defconf name=bridge\n',
+  '/system package update print': `            channel: stable\n  installed-version: 7.16.1\n     latest-version: 7.16.2\n             status: New version is available\n`,
+  '/system package update check-for-updates': `            channel: stable\n  installed-version: 7.16.1\n     latest-version: 7.16.2\n             status: New version is available\n`,
+};
+
+// ---------- tiny RouterOS CLI tokenizer ----------
+function tokenize(cmd) {
+  const out = []; let i = 0; const s = cmd.trim();
+  while (i < s.length) {
+    while (s[i] === ' ') i++;
+    if (i >= s.length) break;
+    if (s[i] === '[') {
+      let depth = 0, j = i;
+      for (; j < s.length; j++) { if (s[j] === '[') depth++; else if (s[j] === ']' && --depth === 0) { j++; break; } }
+      out.push(s.slice(i, j)); i = j; continue;
+    }
+    let tok = '';
+    while (i < s.length && s[i] !== ' ') {
+      if (s[i] === '"') {
+        i++;
+        while (i < s.length && s[i] !== '"') { if (s[i] === '\\') { tok += s[i + 1]; i += 2; } else tok += s[i++]; }
+        i++;
+      } else tok += s[i++];
+    }
+    out.push(tok);
+  }
+  return out;
+}
+
+const kv = (tokens) => {
+  const o = {};
+  for (const t of tokens) { const eq = t.indexOf('='); if (eq > 0) o[t.slice(0, eq)] = t.slice(eq + 1); }
+  return o;
+};
+
+const ACTIONS = new Set(['print', 'add', 'set', 'remove', 'enable', 'disable', 'export', 'monitor', 'flush', 'check-for-updates', 'install', 'download', 'save', 'run', 'reboot', 'unset', 'move', 'reset-counters', 'make-static', 'generate']);
+
+function quote(v) {
+  return /^[A-Za-z0-9._:/%,+@!*-]*$/.test(v) && v !== '' ? v : `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function matches(row, cond) {
+  return Object.entries(cond).every(([k, v]) => {
+    if (k === 'disabled') return (row._flags || '').includes('X') === (v === 'yes' || v === 'true');
+    if (k === 'dynamic') return (row._flags || '').includes('D') === (v === 'yes' || v === 'true');
+    return String(row[k] ?? '') === v;
+  });
+}
+
+function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quiet = true } = {}) {
+  const config = defaultConfig();
+  const log = [];
+  if (logFile) fs.writeFileSync(logFile, '');
+
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
+  });
+
+  const selectRows = (rows, rest) => {
+    const find = rest.find(t => t.startsWith('[find'));
+    if (find) {
+      const cond = kv(tokenize(find.replace(/^\[find\s*/, '').replace(/\]$/, '')));
+      return rows.filter(r => matches(r, cond));
+    }
+    const nums = kv(rest).numbers ?? rest.find(t => /^\d+(,\d+)*$/.test(t));
+    if (nums !== undefined) return String(nums).split(',').map(n => rows[parseInt(n, 10)]).filter(Boolean);
+    const bare = rest.find(t => !t.includes('=') && !t.startsWith('['));
+    if (bare) return rows.filter(r => r.name === bare);
+    return [];
+  };
+
+  function printRows(menu, rows, rest) {
+    let list = rows.map((r, i) => ({ r, i }));
+    const w = rest.indexOf('where');
+    if (w !== -1) {
+      const cond = kv(rest.slice(w + 1).filter(t => t !== 'and'));
+      list = list.filter(({ r }) => matches(r, cond));
+    }
+    if (rest.includes('count-only')) return `${list.length}\n`;
+    if (rest.includes('terse') || rest.includes('detail')) {
+      return list.map(({ r, i }) => {
+        const props = Object.entries(r).filter(([k]) => !k.startsWith('_')).map(([k, v]) => `${k}=${quote(v)}`).join(' ');
+        return `${String(i).padStart(2)} ${(r._flags || '').padEnd(3)} ${props}`;
+      }).join('\n') + (list.length ? '\n' : '');
+    }
+    // Tabular print, like RouterOS: header with '#', fixed-width columns.
+    if (!list.length) return '';
+    const cols = [...new Set(list.flatMap(({ r }) => Object.keys(r).filter(k => !k.startsWith('_') && k !== 'comment')))];
+    const widths = cols.map(c => Math.max(c.length, ...list.map(({ r }) => String(r[c] ?? '').length)) + 2);
+    let out = 'Flags: X - disabled, R - running, D - dynamic\n' + ' #'.padEnd(6) + cols.map((c, j) => c.toUpperCase().padEnd(widths[j])).join('') + '\n';
+    for (const { r, i } of list) {
+      if (r.comment) out += `;;; ${r.comment}\n`;
+      out += ` ${i} ${(r._flags || '').padEnd(3)}` + cols.map((c, j) => String(r[c] ?? '').padEnd(widths[j])).join('') + '\n';
+    }
+    return out;
+  }
+
+  function run(cmd) {
+    const c = cmd.trim();
+    if (SPECIAL[c] !== undefined) return SPECIAL[c];
+    if (/^\/system backup save/.test(c)) return '';
+    if (/^\/tool ping/.test(c)) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
+    const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
+    if (res) {
+      const name = res[1].toLowerCase();
+      const hit = config['/ip dns static'].find(e => !(e._flags || '').includes('X') && (e.name === name || (e['match-subdomain'] === 'yes' && name.endsWith('.' + e.name))));
+      return (hit ? hit.address : '93.184.216.34') + '\n';
+    }
+    if (c.startsWith(':')) return '';
+
+    const tokens = tokenize(c);
+    const pathParts = []; let action = ''; let i = 0;
+    for (; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (ACTIONS.has(t)) { action = t; i++; break; }
+      if (t.includes('=') || t.startsWith('[')) break;
+      pathParts.push(t);
+    }
+    const rest = tokens.slice(i);
+    const menu = '/' + pathParts.join(' ').replace(/^\/+/, '').split(/[/ ]+/).filter(Boolean).join(' ');
+    const rows = config[menu];
+    if (!rows) {
+      if (action === 'print') return '';
+      return action ? '' : `bad command name ${pathParts[0] || ''}\n`;
+    }
+
+    switch (action) {
+      case 'print': return printRows(menu, rows, rest);
+      case 'add': {
+        const props = kv(rest);
+        if (menu === '/ip dns static' && rows.some(r => r.name && r.name === props.name)) return 'failure: entry already exists\n';
+        if (menu === '/interface list' && rows.some(r => r.name === props.name)) return 'failure: entry already exists\n';
+        if (menu === '/interface bridge' && rows.some(r => r.name === props.name)) return 'failure: already have interface with such name\n';
+        if (menu === '/interface bridge port' && rows.some(r => r.interface === props.interface)) return 'failure: device already added as bridge port\n';
+        if (menu === '/ip kid-control device' && props.user && !config['/ip kid-control'].some(k => k.name === props.user)) return 'failure: input does not match any value of user\n';
+        const row = { ...props };
+        if (props.disabled === 'yes') { row._flags = 'X'; delete row.disabled; }
+        rows.push(row);
+        return '';
+      }
+      case 'set': case 'enable': case 'disable': case 'unset': {
+        const targets = selectRows(rows, rest);
+        const props = kv(rest.filter(t => !t.startsWith('[') && !t.startsWith('numbers=')));
+        for (const r of targets) {
+          if (action === 'enable') r._flags = (r._flags || '').replace('X', '');
+          else if (action === 'disable') { if (!(r._flags || '').includes('X')) r._flags = 'X' + (r._flags || ''); }
+          else if (action === 'unset') delete r[props.value_name || rest.find(t => !t.includes('=') && !t.startsWith('['))];
+          else {
+            for (const [k, v] of Object.entries(props)) {
+              if (k === 'disabled') { r._flags = v === 'yes' ? 'X' + (r._flags || '').replace('X', '') : (r._flags || '').replace('X', ''); }
+              else r[k] = v;
+            }
+          }
+        }
+        return '';
+      }
+      case 'make-static': {
+        for (const r of selectRows(rows, rest)) r._flags = (r._flags || '').replace('D', '');
+        return '';
+      }
+      case 'remove': {
+        const targets = new Set(selectRows(rows, rest));
+        config[menu] = rows.filter(r => !targets.has(r));
+        return '';
+      }
+      default: return '';
+    }
+  }
+
+  const server = new Server({ hostKeys: [privateKey] }, (client) => {
+    client.on('authentication', (ctx) => {
+      if (ctx.method === 'password' && ctx.username === USER && ctx.password === PASS) ctx.accept();
+      else ctx.reject(['password']);
+    });
+    client.on('ready', () => client.on('session', (accept) => {
+      const session = accept();
+      session.on('exec', (acc, rej, info) => {
+        const stream = acc();
+        log.push(info.command);
+        if (logFile) fs.appendFileSync(logFile, info.command + '\n');
+        let out = '';
+        try { out = run(info.command); } catch (e) { out = `failure: mock error ${e.message}\n`; }
+        stream.write(out);
+        stream.exit(0);
+        stream.end();
+      });
+    }));
+    client.on('error', () => {});
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      const actual = server.address().port;
+      if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
+      resolve({
+        port: actual, host, log, config, user: USER, password: PASS,
+        close: () => new Promise(r => server.close(() => r())),
+      });
+    });
+  });
+}
+
+module.exports = { startMockRouter, tokenize };
+
+if (require.main === module) {
+  const port = parseInt(process.argv[2], 10) || 2222;
+  startMockRouter({ port, quiet: false, logFile: process.env.MOCK_LOG || null }).catch(err => {
+    console.error(err.message);
+    process.exit(1);
+  });
+}

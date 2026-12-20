@@ -1,28 +1,42 @@
 {
-  "name": "netforge-api",
-  "version": "1.0.0",
-  "description": "NetForge MikroTik Router Management Backend",
+  "name": "netforge",
+  "version": "2.0.0",
+  "description": "NetForge: a friendly web manager for MikroTik routers (RB5009 and other RouterOS devices)",
   "main": "server-enhanced.js",
+  "private": true,
   "scripts": {
     "start": "node server-enhanced.js",
-    "dev": "node server-enhanced.js"
+    "dev": "node --watch server-enhanced.js",
+    "build": "node build.js",
+    "test": "node --test test/unit/ test/api/",
+    "test:e2e": "node --test test/e2e/",
+    "lint": "node test/lint.js",
+    "mock-router": "node test/mock-router.js"
   },
   "keywords": [
     "mikrotik",
+    "routeros",
     "router",
-    "api"
+    "rb5009",
+    "network"
   ],
   "author": "",
   "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "@babel/standalone": "^7.29.4",
-    "cors": "^2.8.5",
-    "express": "^4.18.2",
-    "express-rate-limit": "^6.10.0",
-    "playwright": "^1.60.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "ssh2": "^1.14.0",
-    "ws": "^8.14.2"
+    "@babel/standalone": "^7.29.21",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "qrcode": "^1.5.4",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "ssh2": "^1.17.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "playwright": "^1.66.1"
   }
 }

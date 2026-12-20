@@ -1,6 +1,5 @@
 const express = require('express');
 const ssh2 = require('ssh2');
-const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -8,7 +7,8 @@ const crypto = require('crypto');
 const WebSocket = require('ws');
 const http = require('http');
 const https = require('https');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
+const QRCode = require('qrcode');
 
 // ========== NOTIFICATION CONFIG ==========
 
@@ -85,14 +85,33 @@ function rosToken(val, maxLen = 64) {
 }
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+app.set('trust proxy', false);
+
+// Security headers. NetForge is same-origin only: no CORS headers are sent,
+// so other websites open in the user's browser cannot call this API.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  next();
+});
+
+app.use(express.json({ limit: '2mb' }));
+// Express 5 leaves req.body undefined when there is no body; handlers destructure it.
+app.use((req, res, next) => { if (req.body === undefined || req.body === null) req.body = {}; next(); });
+
+// Unguessable identifiers for sessions and background jobs.
+function newSecureId() {
+  return crypto.randomBytes(24).toString('base64url');
+}
 
 // Rate limiting for login (prevent brute force)
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 5,
-  message: 'Too many login attempts, please try again later',
+  limit: 10,
+  message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => req.method !== 'POST',
@@ -101,8 +120,8 @@ const loginLimiter = rateLimit({
 // Rate limiting for all API calls — 600/min allows 5-sec polling on all screens
 const apiLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
-  max: 600,
-  message: 'Too many requests, please try again later',
+  limit: 600,
+  message: { error: 'Too many requests, please slow down.' },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -537,6 +556,98 @@ function getConnection(sessionId) {
   return connections.get(sessionId);
 }
 
+// ---------- Structured printing (robust alternative to column parsing) ----------
+// Flag letters RouterOS prints before the properties of a row.
+const TERSE_FLAG_MAP = { X: 'disabled', R: 'running', D: 'dynamic', I: 'invalid', A: 'active', S: 'slave', H: 'hw_offload', B: 'blocked' };
+
+function _normKey(k) { return k.toLowerCase().replace(/-/g, '_'); }
+
+// Parse `print terse` output: one record per line,
+//   " 0 R  name=ether1 type=ether comment=\"my uplink\" mtu=1500"
+// Values may be quoted (with \" escapes) or bare. Bare values run until the next " key=".
+function parseTerse(output) {
+  if (!output || !output.trim()) return [];
+  const rows = [];
+  for (const raw of output.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    // index, then optional flag groups such as "R", "X", "DAd", "+" (never contain '=')
+    const m = line.match(/^\s*(\d+)((?:\s+[A-Za-z+*]{1,8}(?=\s))*)\s*/);
+    if (!m) continue;
+    const row = { numbers: m[1], _flags: (m[2] || '').replace(/\s+/g, '') };
+    for (const f of Object.values(TERSE_FLAG_MAP)) row[f] = false;
+    for (const ch of row._flags) if (TERSE_FLAG_MAP[ch]) row[TERSE_FLAG_MAP[ch]] = true;
+    let i = m[0].length;
+    const s = line;
+    while (i < s.length) {
+      while (s[i] === ' ') i++;
+      const km = /^([a-z0-9][a-z0-9.\-]*)=/.exec(s.slice(i));
+      if (!km) break;
+      const key = _normKey(km[1]);
+      i += km[0].length;
+      let val = '';
+      if (s[i] === '"') {
+        i++;
+        while (i < s.length && s[i] !== '"') {
+          if (s[i] === '\\' && i + 1 < s.length) { val += s[i + 1]; i += 2; } else { val += s[i++]; }
+        }
+        i++;
+      } else {
+        const rest = s.slice(i);
+        const next = rest.search(/ [a-z0-9][a-z0-9.\-]*=/);
+        val = next === -1 ? rest.trimEnd() : rest.slice(0, next);
+        i += next === -1 ? rest.length : next;
+      }
+      row[key] = val;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+function _apiRowToObject(words, index) {
+  const row = { numbers: String(index) };
+  for (const w of words) {
+    if (!w.startsWith('=')) continue;
+    const eq = w.indexOf('=', 1); if (eq === -1) continue;
+    const k = w.slice(1, eq); const v = w.slice(eq + 1);
+    if (k === '.id') { row.id = v; continue; }
+    row[_normKey(k)] = v;
+  }
+  for (const f of ['disabled', 'running', 'dynamic', 'invalid', 'active', 'slave']) {
+    if (f in row) row[f] = row[f] === 'true' || row[f] === 'yes';
+    else row[f] = false;
+  }
+  return row;
+}
+
+// Print a RouterOS menu as an array of objects, over either SSH or the API.
+//   await rosPrint(conn, '/interface', { where: { type: 'ether' } })
+// Throws an Error carrying the router's message if the command fails.
+async function rosPrint(conn, menu, { where = null, stats = false } = {}) {
+  const pathStr = menu.trim().replace(/\s+/g, ' ');
+  if (conn instanceof RouterAPIConnection) {
+    if (!conn.isConnected) await conn.connect();
+    const words = ['/' + pathStr.replace(/^\/+/, '').split(/[\/ ]+/).join('/') + '/print'];
+    if (stats) words.push('=stats=');
+    if (where) for (const [k, v] of Object.entries(where)) words.push(`?${k}=${v}`);
+    const rows = await conn.client.sendCommand(words);
+    return rows.map(_apiRowToObject);
+  }
+  let cmd = `${pathStr} print${stats ? ' stats' : ''} terse`;
+  if (where) {
+    const conds = Object.entries(where).map(([k, v]) => `${k}="${rosEscape(v)}"`);
+    if (conds.length) cmd += ` where ${conds.join(' and ')}`;
+  }
+  const out = await conn.execute(cmd);
+  if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
+  return parseTerse(out);
+}
+
+// Like rosPrint but returns [] instead of throwing (menu missing on this RouterOS version, etc.)
+async function rosPrintSafe(conn, menu, opts) {
+  try { return await rosPrint(conn, menu, opts); } catch { return []; }
+}
+
 // Parse RouterOS tabular print output.
 // RouterOS format:
 //   Flags: X - disabled, R - running
@@ -689,129 +800,122 @@ async function fetchSystemStats(conn, sessionId = null) {
   };
 }
 
+const truthy = (v) => v === true || v === 'true' || v === 'yes';
+
+// Legacy column parser rows use 'true'/'false' strings; normalise to the rosPrint shape.
+function legacyRows(output) {
+  return parseRouterOSOutput(output).map(r => ({ ...r, running: truthy(r.running), disabled: truthy(r.disabled) }));
+}
+
+async function printRows(conn, menu, opts) {
+  const rows = await rosPrintSafe(conn, menu, opts);
+  if (rows.length) return rows;
+  try { return legacyRows(await conn.execute(`${menu} print${opts && opts.stats ? ' stats' : ''}`)); } catch { return []; }
+}
+
 async function fetchInterfaces(conn) {
-  const output = await conn.execute('/interface print');
-  const ifaces = parseRouterOSOutput(output);
-
-  let statsRows = [];
-  try {
-    const statsOut = await conn.execute('/interface print stats');
-    statsRows = parseRouterOSOutput(statsOut);
-  } catch (e) { /* optional */ }
-
-  // Fetch IP addresses to enrich each interface entry
-  let addrRows = [];
-  try {
-    addrRows = parseRouterOSOutput(await conn.execute('/ip address print'));
-  } catch (e) { /* optional */ }
+  const ifaces = await printRows(conn, '/interface');
+  const statsRows = await rosPrintSafe(conn, '/interface', { stats: true });
+  const addrRows = await printRows(conn, '/ip address');
 
   return ifaces.map(iface => {
-    const stats = statsRows.find(s => s.name === iface.name) || {};
-    const addr  = addrRows.find(a => a.interface === iface.name) || {};
+    const stats = statsRows.find(s => s.name === iface.name) || iface;
+    const addr  = addrRows.find(a => a.interface === iface.name && !a.disabled) || {};
     return {
       name:       iface.name || 'unknown',
       type:       iface.type || 'ether',
-      status:     iface.running === 'true' ? 'up' : 'down',
-      disabled:   iface.disabled === 'true',
+      status:     truthy(iface.running) ? 'up' : 'down',
+      disabled:   truthy(iface.disabled),
       comment:    iface.comment || '',
       macAddress: iface.mac_address || '',
       mtu:        iface.actual_mtu || iface.mtu || '',
       address:    addr.address || '',
       util: 0,
-      rxBytes: parseInt(stats.rx_byte) || 0,
-      txBytes: parseInt(stats.tx_byte) || 0,
+      rxBytes: parseInt(String(stats.rx_byte || '').replace(/\s/g, '')) || 0,
+      txBytes: parseInt(String(stats.tx_byte || '').replace(/\s/g, '')) || 0,
     };
   });
 }
 
+// Which interface owns the subnet containing `ip`? Uses the real prefix length.
+function ifaceForIp(addresses, ip) {
+  if (!ipv4Re.test(ip || '')) return null;
+  const n = ipToInt(ip);
+  for (const a of addresses) {
+    const c = parseCidr(a.address);
+    if (c && n >= c.net && n <= c.bcast) return a.interface;
+  }
+  return null;
+}
+
 async function fetchWanStatus(conn) {
-  const addrOutput = await conn.execute('/ip address print');
-  const addresses = parseRouterOSOutput(addrOutput);
+  const [ifaces, addresses, listMembers, dhcpClients, pppoeClients, routes] = await Promise.all([
+    printRows(conn, '/interface'),
+    printRows(conn, '/ip address'),
+    rosPrintSafe(conn, '/interface list member'),
+    rosPrintSafe(conn, '/ip dhcp-client'),
+    rosPrintSafe(conn, '/interface pppoe-client'),
+    rosPrintSafe(conn, '/ip route', { where: { 'dst-address': '0.0.0.0/0' } }),
+  ]);
+  const byName = new Map(ifaces.map(i => [i.name, i]));
 
-  const ifOutput = await conn.execute('/interface print');
-  const ifaces = parseRouterOSOutput(ifOutput);
+  const wan = new Map(); // name → { kind, gateway, dhcp, pppoe }
+  const add = (name, info = {}) => {
+    if (!name) return;
+    wan.set(name, { ...(wan.get(name) || {}), ...Object.fromEntries(Object.entries(info).filter(([, v]) => v !== undefined && v !== '')) });
+  };
 
-  // Detect default-route gateways — maps interface name → gateway IP
-  // NOTE: column parser converts DST-ADDRESS → dst_address (hyphens become underscores)
-  const ifaceGateway = {};
-  try {
-    const routeOutput = await conn.execute('/ip route print where dst-address=0.0.0.0/0');
-    const routes = parseRouterOSOutput(routeOutput);
-    routes.forEach(r => {
-      const gw = r.gateway || '';
-      if (!gw) return;
-      // If gateway is an interface name directly (PPPoE, etc.)
-      if (ifaces.find(i => i.name === gw)) {
-        ifaceGateway[gw] = gw;
-        return;
-      }
-      // If gateway is an IP, find which interface owns a subnet containing it
-      const matchedAddr = addresses.find(a => {
-        const ip = (a.address || '').split('/')[0];
-        const prefix = ip.split('.').slice(0, 3).join('.');
-        return gw === ip || gw.startsWith(prefix + '.');
-      });
-      if (matchedAddr) ifaceGateway[matchedAddr.interface] = gw;
-    });
-  } catch {}
+  // 1. The router's own WAN interface list (defconf and Quick Setup both use it)
+  for (const m of listMembers) if (!m.disabled && (m.list || '').toUpperCase() === 'WAN') add(m.interface);
 
-  // DHCP client gateways — most common case for residential ISPs
-  try {
-    const dhcpOut = await conn.execute('/ip dhcp-client print detail');
-    const dhcpClients = parseRouterOSKeyValue(dhcpOut);
-    dhcpClients.forEach(d => {
-      const ifaceName = d.interface;
-      const gw = d.gateway;
-      if (ifaceName && gw && !ifaceGateway[ifaceName]) {
-        ifaceGateway[ifaceName] = gw;
-      }
-    });
-  } catch {}
+  // 2. DHCP clients and PPPoE clients are internet connections by definition
+  for (const d of dhcpClients) if (!d.disabled) add(d.interface, { kind: 'dhcp', dhcp: d.status || '', gateway: d.gateway, ip: d.address });
+  const pppoeUnderlying = new Set();
+  for (const p of pppoeClients) {
+    if (p.disabled) continue;
+    add(p.name, { kind: 'pppoe', pppoe: truthy(p.running) ? 'connected' : 'connecting', gateway: p.name });
+    if (p.interface) pppoeUnderlying.add(p.interface);
+  }
 
-  // For PPPoE/L2TP/PPTP, the interface name itself is the gateway in RouterOS
-  ifaces.forEach(iface => {
-    const type = (iface.type || '').toLowerCase();
-    const name = (iface.name || '').toLowerCase();
-    if (!ifaceGateway[iface.name] && (
-      type === 'pppoe-out' || type === 'l2tp-out' || type === 'pptp-out' ||
-      /^pppoe/.test(name) || /^l2tp/.test(name) || /^pptp/.test(name)
-    )) {
-      ifaceGateway[iface.name] = iface.name;
+  // 3. Interfaces that carry a default route
+  for (const r of routes) {
+    if (r.disabled) continue;
+    const gw = (r.gateway || '').split(',')[0].trim();
+    let iface = null;
+    const imm = (r.immediate_gw || '').split('%');
+    if (imm.length === 2) iface = imm[1];
+    else if (byName.has(gw)) iface = gw;
+    else iface = ifaceForIp(addresses, gw);
+    if (iface) add(iface, { gateway: gw, routeActive: r.active || (r._flags || '').includes('A') });
+  }
+
+  // 4. Fall back to naming conventions only when the router told us nothing
+  if (!wan.size) {
+    for (const i of ifaces) {
+      const t = `${i.name} ${i.comment || ''}`.toLowerCase();
+      if (/\bwan|isp|uplink|internet/.test(t) || /^(lte|pppoe)/.test(i.name)) add(i.name);
     }
-  });
+  }
 
-  // Classify each interface as WAN candidate
-  const wanNames = new Set();
-  ifaces.forEach(iface => {
-    const type    = (iface.type    || '').toLowerCase();
-    const comment = (iface.comment || '').toLowerCase();
-    const name    = (iface.name    || '').toLowerCase();
-    if (
-      type === 'pppoe-out' || type === 'l2tp-out' || type === 'pptp-out' ||
-      comment.includes('wan') || comment.includes('isp') ||
-      name.includes('wan')    || name.includes('isp') ||
-      /^lte\d/.test(name)     ||
-      /^pppoe/.test(name)     || /^pptp/.test(name) || /^l2tp/.test(name) ||
-      ifaceGateway[iface.name] !== undefined
-    ) {
-      wanNames.add(iface.name);
-    }
-  });
+  // A PPPoE link rides on an ethernet port; show the PPPoE connection, not the raw port.
+  for (const u of pppoeUnderlying) if (wan.has(u) && [...wan.keys()].some(k => k !== u)) wan.delete(u);
 
-  // Build from interfaces (NOT addresses) so PPPoE/DHCP-only interfaces still appear
-  const wanIfaces = ifaces.filter(i => wanNames.has(i.name));
-  const source = wanIfaces.length > 0 ? wanIfaces : ifaces.filter(i => ifaceGateway[i.name]).slice(0, 4);
-
-  return source.map((iface, idx) => {
-    const addr = addresses.find(a => a.interface === iface.name);
+  return [...wan.entries()].map(([name, info], idx) => {
+    const iface = byName.get(name) || {};
+    const addr = addresses.find(a => a.interface === name && !a.disabled);
+    let up = truthy(iface.running);
+    if (info.kind === 'dhcp') up = up && info.dhcp === 'bound';
+    if (info.kind === 'pppoe') up = info.pppoe === 'connected';
     return {
-      name:    iface.name || `WAN${idx + 1}`,
-      status:  iface.running === 'true' ? 'up' : 'down',
-      util:    0,
-      ip:      addr?.address || '—',
-      gateway: ifaceGateway[iface.name] || '',
-      comment: iface.comment || addr?.comment || '',
-      weight:  1,
+      name:      name || `WAN${idx + 1}`,
+      status:    up ? 'up' : 'down',
+      kind:      info.kind || (addr ? 'static' : 'unknown'),
+      detail:    info.kind === 'dhcp' ? `DHCP ${info.dhcp || 'not running'}` : info.kind === 'pppoe' ? `PPPoE ${info.pppoe}` : (addr ? 'Static IP' : 'No address'),
+      util:      0,
+      ip:        addr?.address || info.ip || '—',
+      gateway:   info.gateway || '',
+      comment:   iface.comment || addr?.comment || '',
+      weight:    1,
     };
   });
 }
@@ -890,13 +994,8 @@ async function fetchBandwidth(conn) {
 }
 
 async function fetchDhcpClients(conn) {
-  const output = await conn.execute('/ip dhcp-server lease print');
-  const clients = parseRouterOSOutput(output);
-
-  let arpData = [];
-  try {
-    arpData = parseRouterOSOutput(await conn.execute('/ip arp print'));
-  } catch (e) { /* optional */ }
+  const clients = await printRows(conn, '/ip dhcp-server lease');
+  const arpData = await printRows(conn, '/ip arp');
 
   return clients.map(client => {
     // expires-after format: "23h59m55s" or "3d23h..."
@@ -904,22 +1003,28 @@ async function fetchDhcpClients(conn) {
     if (client.expires_after) {
       const d = parseInt(client.expires_after.match(/(\d+)d/)?.[1]) || 0;
       const h = parseInt(client.expires_after.match(/(\d+)h/)?.[1]) || 0;
-      leaseHours = `${d * 24 + h}h`;
+      const w = parseInt(client.expires_after.match(/(\d+)w/)?.[1]) || 0;
+      leaseHours = `${w * 168 + d * 24 + h}h`;
     }
 
     let vendor = 'Device';
     const arp = arpData.find(a => a.mac_address === client.mac_address);
     if (arp && arp.comment) vendor = arp.comment.substring(0, 20);
 
-    // host-name comes from DHCP option 12 sent by the client
-    const hostname = client.host_name || client.comment || '';
+    // host-name comes from DHCP option 12 sent by the client; a lease comment is a user-given name
+    const hostname = client.comment || client.host_name || '';
 
     return {
+      id:       client.id || client.numbers,
       hostname,
+      deviceName: client.host_name || '',
       vendor,
-      ip:    client.address     || '0.0.0.0',
-      mac:   client.mac_address || '00:00:00:00:00:00',
-      iface: client.interface   || 'bridge',
+      ip:    client.address     || client.active_address || '0.0.0.0',
+      mac:   client.mac_address || client.active_mac_address || '00:00:00:00:00:00',
+      iface: client.server || client.interface || 'bridge',
+      status: client.status || '',
+      static: !(truthy(client.dynamic) || (client._flags || '').includes('D')),
+      blocked: truthy(client.block_access),
       lease: leaseHours,
       tx: 0,
       rx: 0,
@@ -1176,7 +1281,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
       return res.status(401).json({ error: `Connection failed: ${err.message}` });
     }
 
-    const sessionId = Math.random().toString(36).substring(7);
+    const sessionId = newSecureId();
     const connPort = useApi ? parseInt(apiPort) : parseInt(port);
     sessions.set(sessionId, {
       sessionId, host, port: connPort, username, connectionType,
@@ -1208,8 +1313,8 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
 app.post('/api/logout', (req, res) => {
   try {
-    const { sessionId } = req.body;
-    if (!sessionId) return res.status(400).json({ error: 'No session' });
+    const sessionId = req.headers['x-session-id'];
+    if (!sessionId || !sessions.has(sessionId)) return res.status(401).json({ error: 'No session' });
 
     const conn = connections.get(sessionId);
     if (conn) conn.close();
@@ -1929,7 +2034,7 @@ app.post('/api/scripts/execute', async (req, res) => {
       return res.status(404).json({ error: `Script "${scriptName}" not found on router` });
     }
 
-    const executionId = Math.random().toString(36).substring(7);
+    const executionId = newSecureId();
     const execution = {
       executionId, scriptName, status: 'running',
       output: '', exitCode: null, startedAt: Date.now(), sessionId,
@@ -2561,21 +2666,81 @@ app.post('/api/firewall/block-domain', async (req, res) => {
     const conn = getConnection(sessionId);
     const d = domain.toLowerCase().trim();
 
+    const check = (out) => { if (rosError(out)) throw new Error(`Router refused: ${out.trim().split('\n')[0]}`); };
     if (method === 'L7') {
-      await conn.execute(`/ip firewall layer7-protocol add name="block-${d}" regexp=".*${d}.*"`);
-      await conn.execute(`/ip firewall filter add chain=forward layer7-protocol="block-${d}" action=drop comment="netforge-block-${d}"`);
+      const re = d.replace(/\./g, '\\\\.');
+      check(await conn.execute(`/ip firewall layer7-protocol add name="block-${d}" regexp="${re}"`));
+      check(await conn.execute(`/ip firewall filter add chain=forward layer7-protocol="block-${d}" action=drop comment="netforge-block-${d}"`));
     } else if (method === 'IP-list') {
-      await conn.execute(`/ip firewall address-list add list="blocklist" address=${d} comment="netforge-block"`);
-      // Ensure the blocking rule exists
-      try {
-        await conn.execute(`/ip firewall filter add chain=forward dst-address-list="blocklist" action=drop comment="netforge-blocklist"`);
-      } catch (e) { /* rule may already exist */ }
+      check(await conn.execute(`/ip firewall address-list add list="blocklist" address="${d}" comment="netforge-block"`));
+      const filters = await rosPrintSafe(conn, '/ip firewall filter');
+      if (!filters.some(f => f.comment === 'netforge-blocklist')) {
+        check(await conn.execute(`/ip firewall filter add chain=forward dst-address-list="blocklist" action=drop comment="netforge-blocklist"`));
+      }
     } else {
-      // Default: DNS-based block
-      await conn.execute(`/ip dns static add name="${d}" address=0.0.0.0 comment="netforge-block-${d}"`);
+      // Default: DNS-based block (also catches subdomains on RouterOS 7.6+)
+      let out = await conn.execute(`/ip dns static add name="${d}" match-subdomain=yes address=0.0.0.0 type=A comment="netforge-block-${d}"`);
+      if (rosError(out)) out = await conn.execute(`/ip dns static add name="${d}" address=0.0.0.0 comment="netforge-block-${d}"`);
+      check(out);
+      try { await conn.execute('/ip dns cache flush'); } catch {}
     }
 
     res.json({ success: true, message: `Domain "${d}" blocked via ${method || 'DNS'}` });
+  } catch (err) {
+    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Check whether a domain is actually blocked on the router, and how.
+app.get('/api/firewall/test-domain', async (req, res) => {
+  try {
+    const sessionId = req.headers['x-session-id'];
+    if (!sessionId) return res.status(401).json({ error: 'No session' });
+    const d = String(req.query.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (!/^[a-z0-9._-]{1,253}$/.test(d)) return res.status(400).json({ error: 'Enter a domain like example.com' });
+
+    const conn = getConnection(sessionId);
+    const methods = [];
+    const details = [];
+
+    const statics = await rosPrintSafe(conn, '/ip dns static');
+    for (const e of statics) {
+      if (e.disabled) continue;
+      const name = (e.name || '').toLowerCase();
+      let hit = name === d;
+      if (!hit && name && (e.match_subdomain === 'yes' || e.match_subdomain === 'true') && d.endsWith('.' + name)) hit = true;
+      if (!hit && e.regexp) { try { hit = new RegExp(e.regexp, 'i').test(d); } catch {} }
+      const sink = e.address === '0.0.0.0' || e.address === '::' || (e.type || '').toUpperCase() === 'NXDOMAIN';
+      if (hit && sink) { methods.push('dns'); details.push(`DNS entry "${e.name || e.regexp}" → ${e.address || e.type}`); break; }
+    }
+
+    const lists = await rosPrintSafe(conn, '/ip firewall address-list');
+    const listHit = lists.find(e => !e.disabled && (e.address || '').toLowerCase() === d);
+    if (listHit) { methods.push('address-list'); details.push(`In address list "${listHit.list}"`); }
+
+    const l7 = await rosPrintSafe(conn, '/ip firewall layer7-protocol');
+    const l7Hit = l7.find(e => {
+      if (e.disabled || !e.regexp) return false;
+      try { return new RegExp(e.regexp, 'i').test(d); } catch { return false; }
+    });
+    if (l7Hit) {
+      const filters = await rosPrintSafe(conn, '/ip firewall filter');
+      if (filters.some(f => !f.disabled && f.layer7_protocol === l7Hit.name && f.action === 'drop')) {
+        methods.push('layer7'); details.push(`Layer-7 pattern "${l7Hit.name}" with a drop rule`);
+      }
+    }
+
+    // Ask the router's own DNS what it answers (SSH only; the API has no :resolve).
+    let resolvedTo = null;
+    if (!(conn instanceof RouterAPIConnection)) {
+      const out = (await conn.execute(`:put [:resolve "${rosEscape(d)}"]`)).trim();
+      if (out && !rosError(out) && /^[0-9a-f:.]+$/i.test(out.split('\n')[0])) resolvedTo = out.split('\n')[0];
+      else if (/failure|could not|timeout/i.test(out)) resolvedTo = 'no answer';
+    }
+    if (resolvedTo === '0.0.0.0' && !methods.includes('dns')) { methods.push('dns'); details.push('Router DNS answers 0.0.0.0'); }
+
+    res.json({ domain: d, blocked: methods.length > 0, methods, details, resolvedTo });
   } catch (err) {
     if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
     res.status(500).json({ error: err.message });
@@ -3915,23 +4080,16 @@ function describePort(name, isRB5009) {
 
 async function detectSetup(conn, session) {
   const safe = async (c) => { try { const o = await conn.execute(c); return rosError(o) ? '' : (o || ''); } catch { return ''; } };
-  const [resOut, rbOut, idOut, ifOut, addrOut, dhcpcOut, pppoeOut, bportOut, bridgeOut, wgOut, dnsOut] = await Promise.all([
-    safe('/system resource print'), safe('/system routerboard print'), safe('/system identity print'),
-    safe('/interface print'), safe('/ip address print'), safe('/ip dhcp-client print'),
-    safe('/interface pppoe-client print'), safe('/interface bridge port print'), safe('/interface bridge print'),
-    safe('/interface wireguard print'), safe('/ip dns print'),
+  const [resOut, rbOut, idOut, dnsOut, ifaces, addrs, dhcpc, pppoe, bports, bridges, wg] = await Promise.all([
+    safe('/system resource print'), safe('/system routerboard print'), safe('/system identity print'), safe('/ip dns print'),
+    printRows(conn, '/interface'), printRows(conn, '/ip address'), printRows(conn, '/ip dhcp-client'),
+    printRows(conn, '/interface pppoe-client'), printRows(conn, '/interface bridge port'), printRows(conn, '/interface bridge'),
+    printRows(conn, '/interface wireguard'),
   ]);
   const res   = parseRouterOSKeyValue(resOut)[0] || {};
   const rb    = parseRouterOSKeyValue(rbOut)[0] || {};
   const ident = parseRouterOSKeyValue(idOut)[0] || {};
   const dns   = parseRouterOSKeyValue(dnsOut)[0] || {};
-  const ifaces  = parseRouterOSOutput(ifOut);
-  const addrs   = parseRouterOSOutput(addrOut);
-  const dhcpc   = parseRouterOSOutput(dhcpcOut);
-  const pppoe   = parseRouterOSOutput(pppoeOut);
-  const bports  = parseRouterOSOutput(bportOut);
-  const bridges = parseRouterOSOutput(bridgeOut);
-  const wg      = parseRouterOSOutput(wgOut);
 
   const model = rb.model || res.board_name || '';
   const isRB5009 = /RB5009/i.test(model);
@@ -3955,7 +4113,7 @@ async function detectSetup(conn, session) {
     if (p.name === wanIface) role = 'wan';
     else if (!bridged.has(p.name) && (ownAddr.length || ownDhcp)) role = 'keep'; // e.g. a 2nd WAN for load balancing
     return {
-      name: p.name, label: describePort(p.name, isRB5009), running: p.running === 'true',
+      name: p.name, label: describePort(p.name, isRB5009), running: truthy(p.running),
       inBridge: bridged.has(p.name), addresses: ownAddr, suggestedRole: role,
     };
   });
@@ -4263,18 +4421,76 @@ app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
   res.json({ internet, dns, wanAddress });
 }));
 
-// ========== SERVE STATIC FILES ==========
+// ========== QR CODES ==========
 
-// index:false so "/" reaches the catch-all below and serves the real app, not the old index.html mock
-app.use(express.static(path.join(__dirname), { index: false }));
+app.post('/api/qr', async (req, res) => {
+  try {
+    const sessionId = req.headers['x-session-id'];
+    if (!sessionId || !sessions.has(sessionId)) return res.status(401).json({ error: 'No session' });
+    const text = req.body.text;
+    if (typeof text !== 'string' || !text || text.length > 2000) return res.status(400).json({ error: 'Text required (max 2000 characters)' });
+    const dataUrl = await QRCode.toDataURL(text, { errorCorrectionLevel: 'M', margin: 1, width: 512 });
+    res.json({ dataUrl });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'netforge-api-integrated.html'));
+// ========== SERVE THE WEB APP ==========
+// Only the built app and the React runtime are served. The project folder itself is
+// never exposed (it holds notif-config.json with notification tokens).
+
+const DIST_DIR = path.join(__dirname, 'dist');
+const SOURCE_HTML = path.join(__dirname, 'netforge-api-integrated.html');
+let builtOk = false;
+try {
+  builtOk = require('./build.js').ensureBuilt({ quiet: true });
+} catch (err) {
+  console.warn('Frontend build failed, falling back to in-browser compilation (needs internet):', err.message);
+}
+
+const VENDOR_FILES = {
+  'react.production.min.js': path.join(__dirname, 'node_modules/react/umd/react.production.min.js'),
+  'react-dom.production.min.js': path.join(__dirname, 'node_modules/react-dom/umd/react-dom.production.min.js'),
+};
+app.get('/vendor/:file', (req, res) => {
+  const f = VENDOR_FILES[req.params.file];
+  if (!f) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  res.sendFile(f);
+});
+
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  "connect-src 'self' ws: wss:",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
+
+if (builtOk) {
+  app.use(express.static(DIST_DIR, { index: false, maxAge: 0 }));
+}
+
+app.get('/{*splat}', (req, res) => {
+  if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Unknown API endpoint' });
+  res.setHeader('Cache-Control', 'no-cache');
+  if (builtOk) {
+    res.setHeader('Content-Security-Policy', APP_CSP);
+    return res.sendFile(path.join(DIST_DIR, 'index.html'));
+  }
+  res.sendFile(SOURCE_HTML);
 });
 
 // ========== ERROR HANDLING ==========
 
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large' });
   console.error(err);
   res.status(500).json({ error: 'Internal server error' });
 });
@@ -4401,14 +4617,25 @@ let wsManager;
 
 // ========== STARTUP ==========
 
-const PORT = process.env.PORT || 4444;
+const PORT = parseInt(process.env.PORT, 10) || 4444;
+// HOST=0.0.0.0 (default) lets phones/tablets on your network open NetForge.
+// HOST=127.0.0.1 restricts it to this computer only.
+const HOST = process.env.HOST || '0.0.0.0';
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server, path: '/ws' });
 
 wsManager = new WebSocketManager(wss);
 
 wss.on('connection', (ws, req) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  // Refuse cross-site WebSocket connections (another website opened in the browser).
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      if (new URL(origin).host !== req.headers.host) { ws.close(4003, 'Origin not allowed'); return; }
+    } catch { ws.close(4003, 'Origin not allowed'); return; }
+  }
+
+  const url = new URL(req.url, 'http://localhost');
   const sessionId = url.searchParams.get('sessionId');
 
   if (!sessionId || !sessions.has(sessionId)) {
@@ -4427,7 +4654,7 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ type: 'subscribed', endpoint: data.endpoint }));
       }
     } catch (err) {
-      console.error('WS message error:', err);
+      console.error('WS message error:', err.message);
     }
   });
 
@@ -4436,17 +4663,47 @@ wss.on('connection', (ws, req) => {
   ws.on('error', (err) => { console.error('WS error:', err.message); });
 });
 
-// Heartbeat: drop dead connections
-setInterval(() => {
-  wss.clients.forEach(ws => {
-    if (!ws.isAlive) { ws.terminate(); return; }
-    ws.isAlive = false;
-    ws.ping();
-  });
-}, 30000);
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(require('os').networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+  }
+  return out;
+}
 
-server.listen(PORT, () => {
-  console.log(`NetForge API server running on http://localhost:${PORT}`);
-  console.log(`WebSocket available at ws://localhost:${PORT}/ws?sessionId=<sessionId>`);
-  console.log(`All endpoints require x-session-id header`);
-});
+function start(port = PORT, host = HOST) {
+  // Heartbeat: drop dead connections
+  const hb = setInterval(() => {
+    wss.clients.forEach(ws => {
+      if (!ws.isAlive) { ws.terminate(); return; }
+      ws.isAlive = false;
+      ws.ping();
+    });
+  }, 30000);
+  hb.unref();
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      const actual = server.address().port;
+      console.log(`NetForge is running.`);
+      console.log(`  On this computer:  http://localhost:${actual}`);
+      if (host === '0.0.0.0' || host === '::') {
+        for (const ip of lanAddresses()) console.log(`  On your network:   http://${ip}:${actual}`);
+      } else {
+        console.log(`  (Local-only mode: HOST=${host})`);
+      }
+      resolve(server);
+    });
+  });
+}
+
+module.exports = { app, server, start, _internals: { rosEscape, rosToken, parseTerse, buildSetupPlan, parseCidr, ipToInt, intToIp, isPrivateIp } };
+
+if (require.main === module) {
+  start().catch(err => {
+    if (err.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Is NetForge already running? Set PORT=xxxx to use another port.`);
+    else console.error('Failed to start:', err.message);
+    process.exit(1);
+  });
+}
