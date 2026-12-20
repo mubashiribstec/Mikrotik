@@ -791,7 +791,8 @@ function parseRouterOSKeyValue(output) {
   const row = {};
   for (const line of output.trim().split('\n')) {
     // Match lines like "   uptime: 1d2h3m" or "cpu-load: 5"
-    const m = line.match(/^\s+([\w-]+):\s*(.*)$/);
+    // RouterOS keys are lowercase; this skips headers such as "Flags:" and "Columns:"
+    const m = line.match(/^\s*([a-z][\w-]*):\s*(.*)$/);
     if (m) {
       row[m[1].toLowerCase().replace(/-/g, '_')] = m[2].trim();
     }
@@ -802,17 +803,25 @@ function parseRouterOSKeyValue(output) {
 // ========== SHARED DATA FETCHERS ==========
 // These are called by both REST handlers and the WebSocket broadcaster.
 
+// "845.6MiB", "16.0KiB", "1.2GiB" or plain bytes (API mode) → bytes
+function parseSize(v) {
+  const m = String(v || '').trim().match(/^([\d.]+)\s*([KMGT]i?B)?$/i);
+  if (!m) return 0;
+  const mult = { K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 }[(m[2] || '').charAt(0).toUpperCase()] || 1;
+  return Math.round(parseFloat(m[1]) * mult);
+}
+
 async function fetchSystemStats(conn, sessionId = null) {
   const output = await conn.execute('/system resource print');
   const kv = parseRouterOSKeyValue(output)[0] || {};
 
-  const totalMemory = parseInt(kv.total_memory) || 0;
-  const freeMemory = parseInt(kv.free_memory) || 0;
+  const totalMemory = parseSize(kv.total_memory);
+  const freeMemory = parseSize(kv.free_memory);
   const memoryUsed = totalMemory - freeMemory;
   const memoryPercent = totalMemory > 0 ? Math.round((memoryUsed / totalMemory) * 100) : 0;
 
-  const totalHdd = parseInt(kv.total_hdd_space) || 0;
-  const freeHdd = parseInt(kv.free_hdd_space) || 0;
+  const totalHdd = parseSize(kv.total_hdd_space);
+  const freeHdd = parseSize(kv.free_hdd_space);
   const hddUsed = totalHdd - freeHdd;
   const storagePercent = totalHdd > 0 ? Math.round((hddUsed / totalHdd) * 100) : 0;
 
@@ -1289,6 +1298,70 @@ async function fetchTraffic(sessionId, conn) {
   return { rx: hist.rx, tx: hist.tx, perIface: perIfaceOut };
 }
 
+// Turn low-level connection errors into advice a non-technical user can act on.
+function friendlyConnectError(err, { host, port, useApi }) {
+  const m = String(err && err.message || err);
+  const via = useApi ? `the RouterOS API (port ${port})` : `SSH (port ${port})`;
+  if (/authentication|auth fail|cannot log in|invalid user name or password|login failure/i.test(m)) return 'Wrong username or password.';
+  if (/ECONNREFUSED/i.test(m)) return `${host} refused the connection. Check that ${via} is enabled on the MikroTik (IP → Services).`;
+  if (/ETIMEDOUT|timed? ?out|EHOSTUNREACH|ENETUNREACH/i.test(m)) return `No answer from ${host}. Check the address and that this computer is on the same network as the MikroTik.`;
+  if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return `Cannot find "${host}". Use the router's IP address, e.g. 192.168.88.1.`;
+  if (/ECONNRESET|handshake|no matching/i.test(m)) return `${host} closed the connection during login. Check the port and that ${via} is enabled.`;
+  return `Connection failed: ${m}`;
+}
+
+// ---------- Router discovery (MNDP, the protocol WinBox "Neighbors" uses) ----------
+// Sends a discovery request to UDP 5678 and collects the MikroTik devices that answer.
+function discoverRouters(timeoutMs = 3000) {
+  const dgram = require('dgram');
+  return new Promise((resolve) => {
+    const found = new Map();
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    const finish = () => { try { sock.close(); } catch {} resolve([...found.values()]); };
+    sock.on('error', finish);
+    sock.on('message', (msg, rinfo) => {
+      if (msg.length < 8 || msg.length > 1500) return;
+      const dev = { ip: rinfo.address };
+      let i = 4;
+      while (i + 4 <= msg.length) {
+        const type = msg.readUInt16BE(i); const len = msg.readUInt16BE(i + 2); i += 4;
+        if (i + len > msg.length) break;
+        const v = msg.subarray(i, i + len); i += len;
+        if (type === 1 && len === 6) dev.mac = [...v].map(b => b.toString(16).padStart(2, '0')).join(':').toUpperCase();
+        else if (type === 5) dev.identity = v.toString('utf8');
+        else if (type === 7) dev.version = v.toString('utf8');
+        else if (type === 8) dev.platform = v.toString('utf8');
+        else if (type === 10 && len === 4) dev.uptimeSec = v.readUInt32LE(0);
+        else if (type === 12) dev.board = v.toString('utf8');
+        else if (type === 16) dev.interface = v.toString('utf8');
+        else if (type === 17 && len === 4) dev.address = [...v].join('.');
+      }
+      if (!dev.identity && !dev.mac) return; // not an MNDP announcement
+      const ip = dev.address || dev.ip;
+      found.set(dev.mac || ip, { ...dev, ip });
+    });
+    sock.bind(5678, () => {
+      try {
+        sock.setBroadcast(true);
+        sock.send(Buffer.alloc(4), 5678, '255.255.255.255');
+      } catch {}
+      setTimeout(finish, timeoutMs);
+    });
+  });
+}
+
+const discoverLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Please wait a moment before searching again.' } });
+
+app.get('/api/discover', discoverLimiter, async (req, res) => {
+  try {
+    const routers = await discoverRouters(3000);
+    routers.sort((a, b) => (a.identity || '').localeCompare(b.identity || ''));
+    res.json({ routers });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ========== AUTH ENDPOINTS ==========
 
 app.post('/api/login', loginLimiter, async (req, res) => {
@@ -1320,7 +1393,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
       await conn.execute('/system identity print'); // verify credentials work
     } catch (err) {
       try { conn.close(); } catch {}
-      return res.status(401).json({ error: `Connection failed: ${err.message}` });
+      return res.status(401).json({ error: friendlyConnectError(err, { host, port: useApi ? parsedApiPort : parsedPort, useApi }) });
     }
 
     const sessionId = newSecureId();
@@ -2189,8 +2262,77 @@ app.get('/api/top-talkers', async (req, res) => {
   }
 });
 
+const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return '0.0.0'; } })();
+
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', sessions: sessions.size, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', app: 'XploBox', version: APP_VERSION, timestamp: new Date().toISOString() });
+});
+
+// ========== ROUTEROS UPDATES ==========
+
+function parseVersion(v) {
+  const m = String(v || '').match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+  return m ? [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3] || '0', 10)] : null;
+}
+function versionNewer(a, b) { // is a newer than b?
+  const x = parseVersion(a), y = parseVersion(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
+async function readUpdateInfo(conn, { check = false } = {}) {
+  if (check) {
+    let out = await conn.execute('/system package update check-for-updates once');
+    if (rosError(out)) out = await conn.execute('/system package update check-for-updates');
+  }
+  const upd = parseRouterOSKeyValue(await conn.execute('/system package update print'))[0] || {};
+  const rb = parseRouterOSKeyValue(await conn.execute('/system routerboard print'))[0] || {};
+  const installed = upd.installed_version || '';
+  const latest = upd.latest_version || '';
+  return {
+    channel: upd.channel || 'stable',
+    installed,
+    latest,
+    status: upd.status || '',
+    updateAvailable: !!latest && versionNewer(latest, installed),
+    firmware: { current: rb.current_firmware || '', upgrade: rb.upgrade_firmware || '', upgradeAvailable: !!rb.upgrade_firmware && versionNewer(rb.upgrade_firmware, rb.current_firmware) },
+  };
+}
+
+app.get('/api/system/update', async (req, res) => {
+  try {
+    const sessionId = req.headers['x-session-id'];
+    if (!sessionId) return res.status(401).json({ error: 'No session' });
+    res.json(await readUpdateInfo(getConnection(sessionId), { check: req.query.check === '1' }));
+  } catch (err) {
+    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Download and install the latest RouterOS. The MikroTik reboots when done (about 2-5 minutes).
+app.post('/api/system/update/install', async (req, res) => {
+  try {
+    const sessionId = req.headers['x-session-id'];
+    if (!sessionId) return res.status(401).json({ error: 'No session' });
+    if (req.body.confirm !== true) return res.status(400).json({ error: 'Confirmation required' });
+    const conn = getConnection(sessionId);
+    const info = await readUpdateInfo(conn, { check: true });
+    if (!info.updateAvailable) return res.json({ success: false, message: `RouterOS ${info.installed} is already the latest (${info.channel} channel).` });
+
+    // Safety net first: a binary backup and a text export snapshot.
+    let backup = await conn.execute('/system backup save name=xplobox-before-update dont-encrypt=yes');
+    if (rosError(backup)) backup = await conn.execute('/system backup save name=xplobox-before-update');
+    try { await takeConfigSnapshot(conn, sessionId, `before RouterOS ${info.latest}`); } catch {}
+
+    // Install reboots the router, so don't wait for the command to return.
+    conn.execute('/system package update install').catch(() => {});
+    res.json({ success: true, message: `Installing RouterOS ${info.latest}. The MikroTik will reboot; reconnect in about 3 minutes.`, backupName: rosError(backup) ? null : 'xplobox-before-update.backup' });
+  } catch (err) {
+    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ========== INTERFACE TOGGLE ==========
@@ -3982,18 +4124,25 @@ app.get('/api/config/export', async (req, res) => {
   }
 });
 
+// Save a text export of the router config (used for Config Diff and as a safety net).
+async function takeConfigSnapshot(conn, sessionId, label) {
+  const out = await conn.execute('/export');
+  if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
+  const snaps = configSnapshots.get(sessionId) || [];
+  const snap = { id: Date.now().toString(), ts: new Date().toISOString(), size: out.length, text: out };
+  if (label) snap.label = label;
+  snaps.unshift(snap);
+  if (snaps.length > 10) snaps.pop();
+  configSnapshots.set(sessionId, snaps);
+  return snap;
+}
+
 app.post('/api/config/snapshot', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute('/export');
-    const snaps = configSnapshots.get(sessionId) || [];
-    const id = Date.now().toString();
-    snaps.unshift({ id, ts: new Date().toISOString(), size: out.length, text: out });
-    if (snaps.length > 10) snaps.pop();
-    configSnapshots.set(sessionId, snaps);
-    res.json({ id, ts: snaps[0].ts, size: out.length, lines: out.split('\n').length });
+    const snap = await takeConfigSnapshot(getConnection(sessionId), sessionId);
+    res.json({ id: snap.id, ts: snap.ts, size: snap.size, lines: snap.text.split('\n').length });
   } catch (err) {
     if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
     res.status(500).json({ error: err.message });
@@ -4410,13 +4559,7 @@ app.post('/api/setup/apply', setupGuard(async (req, res, conn, session, sessionI
   if (plan.errors.length) return res.status(400).json({ error: plan.errors[0], errors: plan.errors });
 
   // Keep a text copy of the config too, so the Backup → Config Diff tab can show what changed
-  try {
-    const exp = await conn.execute('/export');
-    const snaps = configSnapshots.get(sessionId) || [];
-    snaps.unshift({ id: Date.now().toString(), ts: new Date().toISOString(), size: exp.length, text: exp, label: 'Before Quick Setup' });
-    if (snaps.length > 10) snaps.pop();
-    configSnapshots.set(sessionId, snaps);
-  } catch {}
+  try { await takeConfigSnapshot(conn, sessionId, 'Before Quick Setup'); } catch {}
 
   const results = [];
   let failedStep = null;

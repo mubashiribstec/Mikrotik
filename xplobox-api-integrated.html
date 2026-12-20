@@ -7,16 +7,94 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" content="#0B1220" />
   <style>
+    :root, [data-theme="dark"] {
+      --bg: #0B1220;
+      --bg-layered: radial-gradient(120% 80% at 0% 0%, rgba(56,118,255,0.18), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.10), transparent 60%), #0B1220;
+      --ink: 255,255,255;
+      --surface: rgba(255,255,255,0.035);
+      --surface-strong: rgba(255,255,255,0.06);
+      --border: rgba(255,255,255,0.07);
+      --border-strong: rgba(255,255,255,0.12);
+      --text: #E6EAF2;
+      --text-dim: rgba(230,234,242,0.62);
+      --text-faint: rgba(230,234,242,0.42);
+      --text-muted: rgba(230,234,242,0.55);
+      --bad-text: #FCA5A5;
+      --good-text: #86EFAC;
+      --accent-text: #BFDBFE;
+      --warn-text: #FCD34D;
+      --bar: rgba(7,11,20,0.5);
+      --modal: #0F1825;
+      --page: #070c18;
+      --sidebar: rgba(7,11,20,0.35);
+      --sunken: rgba(0,0,0,0.25);
+      color-scheme: dark;
+    }
+    [data-theme="light"] {
+      --bg: #F3F5FA;
+      --bg-layered: radial-gradient(120% 80% at 0% 0%, rgba(59,130,246,0.10), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.07), transparent 60%), #F3F5FA;
+      --ink: 15,23,42;
+      --surface: rgba(255,255,255,0.85);
+      --surface-strong: #FFFFFF;
+      --border: rgba(15,23,42,0.10);
+      --border-strong: rgba(15,23,42,0.18);
+      --text: #0F172A;
+      --text-dim: rgba(15,23,42,0.70);
+      --text-faint: rgba(15,23,42,0.52);
+      --text-muted: rgba(15,23,42,0.60);
+      --bad-text: #B91C1C;
+      --good-text: #15803D;
+      --accent-text: #1D4ED8;
+      --warn-text: #B45309;
+      --bar: rgba(255,255,255,0.75);
+      --modal: #FFFFFF;
+      --page: #F3F5FA;
+      --sidebar: rgba(255,255,255,0.65);
+      --sunken: rgba(15,23,42,0.045);
+      color-scheme: light;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100%; height: 100%; background: #070c18; overflow: hidden; font-family: Inter, system-ui, sans-serif; }
+    html, body { width: 100%; height: 100%; background: var(--page); color: var(--text); overflow: hidden; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
     #root { width: 100%; height: 100%; }
-    *::-webkit-scrollbar { width: 0; height: 0; }
+    * { scrollbar-width: thin; scrollbar-color: rgba(var(--ink),0.18) transparent; }
+    *::-webkit-scrollbar { width: 8px; height: 8px; }
+    *::-webkit-scrollbar-thumb { background: rgba(var(--ink),0.16); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+    *::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--ink),0.28); }
+    *::-webkit-scrollbar-track { background: transparent; }
+    :focus-visible { outline: 2px solid #3B82F6; outline-offset: 2px; border-radius: 6px; }
+    input, select, textarea, button { font: inherit; color: inherit; }
+    select option { background: var(--modal); color: var(--text); }
+    input::placeholder, textarea::placeholder { color: var(--text-faint); }
     @keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
     @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
     @keyframes shimmer { 0% { opacity: 0.6; } 50% { opacity: 1; } 100% { opacity: 0.6; } }
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes drawerIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+
+    /* ---- Phones and small tablets ---- */
+    @media (max-width: 860px) {
+      .xb-main { overflow-y: auto !important; -webkit-overflow-scrolling: touch; }
+      .xb-main > * { flex: 0 0 auto !important; min-height: 100%; overflow: visible !important; }
+      .xb-main [style*="grid-template-columns"] { grid-template-columns: minmax(0, 1fr) !important; }
+      .xb-main [style*="min-width"] { min-width: 0 !important; }
+      .xb-main [style*="grid-column"] { grid-column: auto !important; }
+      .xb-main [style*="overflow: hidden"] { overflow: visible !important; }
+      .xb-main [style*="height: 100%"] { height: auto !important; }
+      .xb-main [style*="display: flex"][style*="gap"]:not([style*="column"]) { flex-wrap: wrap; }
+      .xb-main [style*="width: 196px"], .xb-main [style*="width: 196"], .xb-main [style*="width: 320px"], .xb-main [style*="width: 340px"], .xb-main [style*="width: 360px"] { width: 100% !important; }
+      .xb-main table { display: block; overflow-x: auto; max-width: 100%; }
+      .xb-main pre, .xb-main code { white-space: pre-wrap; word-break: break-word; }
+      .xb-login-grid { grid-template-columns: minmax(0, 1fr) !important; overflow-y: auto !important; }
+      .xb-login-side { order: 2; border-right: none !important; border-top: 1px solid var(--border); padding: 20px 16px !important; overflow: visible !important; }
+      .xb-login-form { padding: 20px 16px !important; overflow: visible !important; }
+      .xb-hide-mobile { display: none !important; }
+      input, select, textarea { font-size: 16px !important; } /* stop iOS zooming into fields */
+    }
   </style>
   <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
@@ -43,6 +121,124 @@
   } catch (e) { /* storage unavailable (private mode) */ }
 })();
 
+// ========== THEME ==========
+// 'dark' (default), 'light' or 'system'. Applied before first render to avoid a flash.
+const Theme = {
+  get() { try { return localStorage.getItem('xplobox_theme') || 'dark'; } catch (e) { return 'dark'; } },
+  resolve(pref) {
+    if (pref !== 'system') return pref === 'light' ? 'light' : 'dark';
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  },
+  apply(pref) {
+    const t = Theme.resolve(pref);
+    document.documentElement.setAttribute('data-theme', t);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#F3F5FA' : '#0B1220');
+  },
+  set(pref) {
+    try { localStorage.setItem('xplobox_theme', pref); } catch (e) {}
+    Theme.apply(pref);
+    window.dispatchEvent(new CustomEvent('xplobox:theme', { detail: pref }));
+  },
+};
+Theme.apply(Theme.get());
+try {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (Theme.get() === 'system') Theme.apply('system'); });
+} catch (e) {}
+
+const useIsMobile = (breakpoint = 860) => {
+  const query = `(max-width: ${breakpoint}px)`;
+  const [mobile, setMobile] = React.useState(() => !!(window.matchMedia && window.matchMedia(query).matches));
+  React.useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia(query);
+    const onChange = () => setMobile(mq.matches);
+    mq.addEventListener ? mq.addEventListener('change', onChange) : mq.addListener(onChange);
+    onChange();
+    return () => { mq.removeEventListener ? mq.removeEventListener('change', onChange) : mq.removeListener(onChange); };
+  }, [query]);
+  return mobile;
+};
+
+// ========== DIALOGS & TOASTS ==========
+// UI.toast('Saved', 'good')            — short message at the bottom of the screen
+// await UI.confirm('Remove it?', {...}) — modal yes/no, resolves true/false
+const CANCELLED = 'Cancelled';
+const Prefs = {
+  get(key, fallback) { try { const v = localStorage.getItem('xplobox_pref_' + key); return v === null ? fallback : JSON.parse(v); } catch (e) { return fallback; } },
+  set(key, value) { try { localStorage.setItem('xplobox_pref_' + key, JSON.stringify(value)); } catch (e) {} },
+};
+const UI = {
+  toast(message, tone = 'info') {
+    if (!message || message === CANCELLED) return;
+    window.dispatchEvent(new CustomEvent('xplobox:toast', { detail: { message: String(message), tone } }));
+  },
+  confirm(message, opts = {}) {
+    if (opts.destructive !== false && Prefs.get('confirmDestructive', true) === false) return Promise.resolve(true);
+    return new Promise(resolve => {
+      window.dispatchEvent(new CustomEvent('xplobox:confirm', { detail: { message, title: opts.title, okLabel: opts.okLabel, danger: opts.danger !== false, resolve } }));
+    });
+  },
+};
+
+const DialogHost = () => {
+  const [toasts, setToasts] = React.useState([]);
+  const [dialog, setDialog] = React.useState(null);
+  const okRef = React.useRef(null);
+  React.useEffect(() => {
+    let seq = 0;
+    const onToast = (e) => {
+      const id = ++seq;
+      setToasts(t => [...t.slice(-3), { id, ...e.detail }]);
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), e.detail.tone === 'bad' ? 6500 : 4000);
+    };
+    const onConfirm = (e) => setDialog(e.detail);
+    window.addEventListener('xplobox:toast', onToast);
+    window.addEventListener('xplobox:confirm', onConfirm);
+    return () => { window.removeEventListener('xplobox:toast', onToast); window.removeEventListener('xplobox:confirm', onConfirm); };
+  }, []);
+  React.useEffect(() => {
+    if (!dialog) return;
+    setTimeout(() => okRef.current && okRef.current.focus(), 0);
+    const onKey = (e) => { if (e.key === 'Escape') close(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialog]);
+  const close = (answer) => { if (dialog) dialog.resolve(answer); setDialog(null); };
+  const toneColor = { good: A.good, bad: A.bad, warn: A.warn, info: A.accent };
+  return (
+    <>
+      <div aria-live="polite" style={{ position: 'fixed', left: '50%', bottom: 20, transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', gap: 8, zIndex: 10001, width: 'min(440px, calc(100vw - 32px))', pointerEvents: 'none' }}>
+        {toasts.map(t => (
+          <div key={t.id} role={t.tone === 'bad' ? 'alert' : 'status'} style={{ pointerEvents: 'auto', display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 14px', borderRadius: 10, background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderLeft: `3px solid ${toneColor[t.tone] || A.accent}`, boxShadow: '0 10px 30px rgba(0,0,0,0.35)', fontSize: 13, lineHeight: 1.45, animation: 'slideIn 0.2s ease' }}>
+            <span style={{ flex: 1, wordBreak: 'break-word' }}>{t.message}</span>
+            <button aria-label="Dismiss" onClick={() => setToasts(x => x.filter(y => y.id !== t.id))} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>×</button>
+          </div>
+        ))}
+      </div>
+      {dialog && (
+        <div onClick={() => close(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000, padding: 16, animation: 'fadeIn 0.15s ease' }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="xb-dlg-title" onClick={e => e.stopPropagation()} style={{ width: 'min(420px, 100%)', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 20, boxShadow: '0 24px 60px rgba(0,0,0,0.45)' }}>
+            <div id="xb-dlg-title" style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>{dialog.title || 'Are you sure?'}</div>
+            <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.5, marginBottom: 18, whiteSpace: 'pre-wrap' }}>{dialog.message}</div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <ABtn kind="secondary" onClick={() => close(false)}>Cancel</ABtn>
+              <button ref={okRef} onClick={() => close(true)} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: '#fff', background: dialog.danger ? A.bad : A.accent }}>{dialog.okLabel || (dialog.danger ? 'Remove' : 'OK')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+// Destructive API calls ask for confirmation in one place, for every screen.
+const CONFIRM_RULES = [
+  { re: /\/interfaces\/reset-mac$/, title: 'Reset MAC address?', msg: 'The interface gets its factory MAC address back. Devices that rely on the current MAC (for example your ISP) may need to relearn it.', ok: 'Reset' },
+  { re: /\/access\/remove$/,        title: 'Remove all access rules?', msg: 'All router services become reachable from every address that the firewall allows.', ok: 'Remove all' },
+  { re: /\/remove(-recipe)?$/,      title: 'Remove from the router?', msg: 'This deletes it from your MikroTik. A backup can bring it back.', ok: 'Remove' },
+];
+
 // ========== CONTEXT ==========
 const NavCtx = React.createContext({ page: 'Login', setPage: () => {} });
 const AuthCtx = React.createContext({
@@ -65,24 +261,25 @@ const AlertCtx = React.createContext({
 
 // ========== DESIGN TOKENS ==========
 const A = {
-  bg: '#0B1220',
-  bgLayered: 'radial-gradient(120% 80% at 0% 0%, rgba(56,118,255,0.18), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.10), transparent 60%), #0B1220',
-  surface: 'rgba(255,255,255,0.035)',
-  surfaceStrong: 'rgba(255,255,255,0.06)',
-  border: 'rgba(255,255,255,0.07)',
-  borderStrong: 'rgba(255,255,255,0.12)',
-  text: '#E6EAF2',
-  textDim: 'rgba(230,234,242,0.62)',
-  textFaint: 'rgba(230,234,242,0.42)',
-  textMuted: 'rgba(230,234,242,0.55)',
-  input: 'rgba(255,255,255,0.035)',
+  // Surfaces and text follow the theme (CSS variables, see <style>); status colours are fixed.
+  bg: 'var(--bg)',
+  bgLayered: 'var(--bg-layered)',
+  surface: 'var(--surface)',
+  surfaceStrong: 'var(--surface-strong)',
+  border: 'var(--border)',
+  borderStrong: 'var(--border-strong)',
+  text: 'var(--text)',
+  textDim: 'var(--text-dim)',
+  textFaint: 'var(--text-faint)',
+  textMuted: 'var(--text-muted)',
+  input: 'var(--surface)',
   accent: '#3B82F6',
   accentSoft: 'rgba(59,130,246,0.16)',
   good: '#22C55E',
   warn: '#F59E0B',
   bad: '#EF4444',
-  mono: '"JetBrains Mono", ui-monospace, monospace',
-  ui: 'Inter, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif',
+  mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  ui: 'Inter, "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif',
 };
 
 // ========== WEBSOCKET MANAGER ==========
@@ -205,6 +402,17 @@ const API = {
       throw new Error('No session. Please login first.');
     }
 
+    const method = (options.method || 'GET').toUpperCase();
+    if (method !== 'GET' && !options.skipConfirm) {
+      const rule = CONFIRM_RULES.find(r => r.re.test(endpoint.split('?')[0]));
+      if (rule) {
+        let label = '';
+        try { const b = JSON.parse(options.body || '{}'); label = b.name || b.address || b.domain || ''; } catch (e) {}
+        const ok = await UI.confirm(label ? `“${label}” — ${rule.msg}` : rule.msg, { title: rule.title, okLabel: rule.ok });
+        if (!ok) throw new Error(CANCELLED);
+      }
+    }
+
     const url = `${this.baseUrl}${endpoint}`;
     const headers = {
       'Content-Type': 'application/json',
@@ -215,7 +423,15 @@ const API = {
       headers['x-session-id'] = sessionId;
     }
 
-    const response = await fetch(url, { ...options, headers });
+    let response;
+    try {
+      response = await fetch(url, { ...options, headers });
+    } catch (e) {
+      // The XploBox server itself is unreachable (stopped, or this device left the network)
+      window.dispatchEvent(new CustomEvent('xplobox:offline'));
+      throw new Error('Cannot reach the XploBox server. Is it still running?');
+    }
+    window.dispatchEvent(new CustomEvent('xplobox:online'));
 
     if (response.status === 401) {
       window.dispatchEvent(new CustomEvent('xplobox:session-expired'));
@@ -309,6 +525,21 @@ const API = {
 
   async qr(sessionId, text) {
     return this.call(sessionId, '/api/qr', { method: 'POST', body: JSON.stringify({ text }) });
+  },
+
+  async discover() {
+    const r = await fetch(`${this.baseUrl}/api/discover`);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || r.statusText);
+    return body.routers || [];
+  },
+
+  async getUpdateInfo(sessionId, check = false) {
+    return this.call(sessionId, `/api/system/update${check ? '?check=1' : ''}`);
+  },
+
+  async installUpdate(sessionId) {
+    return this.call(sessionId, '/api/system/update/install', { method: 'POST', body: JSON.stringify({ confirm: true }) });
   },
 
   async testDomain(sessionId, domain) {
@@ -662,12 +893,12 @@ const ABase = ({ children }) => (
 
 const APill = ({ children, tone = 'dim', mono = false }) => {
   const tones = {
-    dim:    { bg: 'rgba(255,255,255,0.05)',  fg: A.textDim,  dot: A.textFaint },
-    good:   { bg: 'rgba(34,197,94,0.12)',    fg: '#86EFAC',  dot: A.good },
-    warn:   { bg: 'rgba(245,158,11,0.12)',   fg: '#FCD34D',  dot: A.warn },
-    bad:    { bg: 'rgba(239,68,68,0.12)',    fg: '#FCA5A5',  dot: A.bad },
-    accent: { bg: 'rgba(59,130,246,0.16)',   fg: '#BFDBFE',  dot: A.accent },
-  }[tone] || { bg: 'rgba(255,255,255,0.05)', fg: A.textDim, dot: A.textFaint };
+    dim:    { bg: 'rgba(var(--ink),0.05)',  fg: A.textDim,  dot: A.textFaint },
+    good:   { bg: 'rgba(34,197,94,0.12)',    fg: 'var(--good-text)',  dot: A.good },
+    warn:   { bg: 'rgba(245,158,11,0.12)',   fg: 'var(--warn-text)',  dot: A.warn },
+    bad:    { bg: 'rgba(239,68,68,0.12)',    fg: 'var(--bad-text)',  dot: A.bad },
+    accent: { bg: 'rgba(59,130,246,0.16)',   fg: 'var(--accent-text)',  dot: A.accent },
+  }[tone] || { bg: 'rgba(var(--ink),0.05)', fg: A.textDim, dot: A.textFaint };
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px 3px 8px', borderRadius: 999, background: tones.bg, fontFamily: mono ? A.mono : A.ui, fontSize: 11, color: tones.fg, fontWeight: 500, flexShrink: 0 }}>
       <span style={{ width: 6, height: 6, borderRadius: 999, background: tones.dot, flexShrink: 0 }} />
@@ -685,10 +916,10 @@ const ACard = ({ children, pad = 12, style, onClick }) => (
 const ABtn = ({ children, kind, variant, icon, onClick, disabled = false, full = false, style: styleProp }) => {
   const k = kind || variant || 'ghost';
   const s = {
-    primary:   { bg: A.accent,        fg: '#fff',    border: 'transparent',  shadow: '0 1px 0 rgba(255,255,255,0.15) inset, 0 4px 14px rgba(59,130,246,0.35)' },
-    secondary: { bg: 'rgba(255,255,255,0.06)', fg: A.text, border: 'rgba(255,255,255,0.12)', shadow: 'none' },
+    primary:   { bg: A.accent,        fg: '#fff',    border: 'transparent',  shadow: '0 1px 0 rgba(var(--ink),0.15) inset, 0 4px 14px rgba(59,130,246,0.35)' },
+    secondary: { bg: 'rgba(var(--ink),0.06)', fg: A.text, border: 'rgba(var(--ink),0.12)', shadow: 'none' },
     ghost:     { bg: 'transparent',   fg: A.textDim, border: 'transparent',  shadow: 'none' },
-    danger:    { bg: 'rgba(239,68,68,0.15)', fg: '#FCA5A5', border: 'rgba(239,68,68,0.3)', shadow: 'none' },
+    danger:    { bg: 'rgba(239,68,68,0.15)', fg: 'var(--bad-text)', border: 'rgba(239,68,68,0.3)', shadow: 'none' },
   }[k] || { bg: 'transparent', fg: A.textDim, border: 'transparent', shadow: 'none' };
   return (
     <button onClick={onClick} disabled={disabled} style={{
@@ -728,13 +959,13 @@ const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = fals
       value={value}
       onChange={onChange}
       style={{
-        padding: '9px 11px', background: A.surface, border: `1px solid rgba(255,255,255,0.12)`,
+        padding: '9px 11px', background: A.surface, border: `1px solid rgba(var(--ink),0.12)`,
         borderRadius: 9, fontFamily: mono || type === 'password' ? A.mono : A.ui,
         fontSize: 13, color: A.text, outline: 'none', width: '100%', boxSizing: 'border-box',
         transition: 'border-color 0.15s',
       }}
       onFocus={e => e.target.style.borderColor = A.accent}
-      onBlur={e => e.target.style.borderColor = 'rgba(255,255,255,0.12)'}
+      onBlur={e => e.target.style.borderColor = 'rgba(var(--ink),0.12)'}
     />
   </label>
 );
@@ -782,7 +1013,7 @@ const AToggleRow = ({ label, sub, on, onChange }) => (
       <div style={{ fontSize: 12.5, fontWeight: 500 }}>{label}</div>
       <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{sub}</div>
     </div>
-    <div style={{ width: 32, height: 18, borderRadius: 999, background: on ? A.accent : 'rgba(255,255,255,0.1)', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}>
+    <div style={{ width: 32, height: 18, borderRadius: 999, background: on ? A.accent : 'rgba(var(--ink),0.1)', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}>
       <div style={{ width: 14, height: 14, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.2s' }} />
     </div>
   </div>
@@ -800,23 +1031,28 @@ const AInput = ({ label, type = 'text', placeholder, value, onChange, disabled =
   </div>
 );
 
-const AAlert = ({ children, tone = 'error' }) => {
-  const tones = {
-    error: { bg: 'rgba(239,68,68,0.1)', fg: '#FCA5A5', border: 'rgba(239,68,68,0.3)' },
-    success: { bg: 'rgba(34,197,94,0.1)', fg: '#86EFAC', border: 'rgba(34,197,94,0.3)' },
-  }[tone];
+const AAlert = ({ children, tone = 'error', title }) => {
+  const palette = {
+    error:   { bg: 'rgba(239,68,68,0.1)',  fg: 'var(--bad-text)',    border: 'rgba(239,68,68,0.3)' },
+    success: { bg: 'rgba(34,197,94,0.1)',  fg: 'var(--good-text)',   border: 'rgba(34,197,94,0.3)' },
+    warn:    { bg: 'rgba(245,158,11,0.1)', fg: 'var(--warn-text)',   border: 'rgba(245,158,11,0.3)' },
+    info:    { bg: 'rgba(59,130,246,0.1)', fg: 'var(--accent-text)', border: 'rgba(59,130,246,0.3)' },
+  };
+  palette.bad = palette.error; palette.good = palette.success;
+  const tones = palette[tone] || palette.info;
   return (
-    <div style={{
+    <div role={tone === 'error' || tone === 'bad' ? 'alert' : 'status'} style={{
       background: tones.bg, border: `1px solid ${tones.border}`, borderRadius: 8, padding: 12,
-      color: tones.fg, fontSize: 12, marginBottom: 12, animation: 'slideIn 0.3s ease-out'
+      color: tones.fg, fontSize: 12, marginBottom: 12, lineHeight: 1.5, animation: 'slideIn 0.3s ease-out'
     }}>
+      {title && <div style={{ fontWeight: 600, marginBottom: 2 }}>{title}</div>}
       {children}
     </div>
   );
 };
 
-const ASkeleton = () => (
-  <div style={{ background: A.surface, borderRadius: 12, padding: 12, height: 80, animation: 'shimmer 2s infinite' }} />
+const ASkeleton = ({ height = 80 }) => (
+  <div style={{ background: A.surface, borderRadius: 12, padding: 12, height, animation: 'shimmer 2s infinite' }} />
 );
 
 // ========== CHART HELPERS ==========
@@ -843,7 +1079,7 @@ const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) =>
 // ========== LAYOUT COMPONENTS ==========
 
 const ATitleBar = ({ title }) => (
-  <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)' }}>
+  <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'var(--bar)' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', color: A.textDim, fontSize: 12 }}>
       <XploBoxMark size={14} color={A.accent} />
       <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
@@ -894,7 +1130,7 @@ const NAV_ITEMS = [
 ];
 
 const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode, onToggleMode }) => (
-  <aside style={{ width: 232, flex: '0 0 232px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', background: 'rgba(7,11,20,0.35)', overflow: 'hidden' }}>
+  <aside style={{ width: 232, flex: '0 0 232px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', background: 'var(--sidebar)', overflow: 'hidden' }}>
     {/* Device info card */}
     <div style={{ padding: '14px 14px 10px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '6px 8px', borderRadius: 9, background: A.surface, border: `1px solid ${A.border}` }}>
@@ -910,8 +1146,8 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
 
     {/* Search bar */}
     <div style={{ padding: '0 8px 6px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.025)', border: `1px solid ${A.border}` }}>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke={A.textFaint} strokeWidth="1.5" strokeLinecap="round"><circle cx="7" cy="7" r="4"/><path d="M11 11l3 3"/></svg>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(var(--ink),0.025)', border: `1px solid ${A.border}` }}>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: A.textFaint, flexShrink: 0 }} strokeWidth="1.5" strokeLinecap="round"><circle cx="7" cy="7" r="4"/><path d="M11 11l3 3"/></svg>
         <span style={{ fontSize: 12, color: A.textFaint, flex: 1 }}>Search or run command</span>
         <span style={{ fontSize: 10, color: A.textFaint, fontFamily: A.mono, border: `1px solid ${A.border}`, borderRadius: 4, padding: '1px 5px' }}>Ctrl K</span>
       </div>
@@ -919,12 +1155,12 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
 
     {/* Simple / Expert switch */}
     <div style={{ padding: '2px 8px 8px' }}>
-      <div role="tablist" aria-label="Menu mode" style={{ display: 'flex', padding: 3, borderRadius: 9, background: 'rgba(255,255,255,0.03)', border: `1px solid ${A.border}` }}>
+      <div role="tablist" aria-label="Menu mode" style={{ display: 'flex', padding: 3, borderRadius: 9, background: 'rgba(var(--ink),0.03)', border: `1px solid ${A.border}` }}>
         {[[true, 'Simple'], [false, 'Expert']].map(([val, lbl]) => (
           <button key={lbl} role="tab" aria-selected={simpleMode === val} onClick={() => onToggleMode && onToggleMode(val)}
             title={val ? 'Only the everyday features, in plain language' : 'Every RouterOS feature'}
             style={{ flex: 1, padding: '5px 0', borderRadius: 7, border: 'none', cursor: 'pointer', fontFamily: A.ui, fontSize: 11.5, fontWeight: 600,
-              background: simpleMode === val ? A.accentSoft : 'transparent', color: simpleMode === val ? '#BFDBFE' : A.textFaint }}>{lbl}</button>
+              background: simpleMode === val ? A.accentSoft : 'transparent', color: simpleMode === val ? 'var(--accent-text)' : A.textFaint }}>{lbl}</button>
         ))}
       </div>
     </div>
@@ -936,12 +1172,12 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
         const label = simpleMode && item.simple ? item.simple[0] : item.label;
         const sub   = simpleMode && item.simple ? item.simple[1] : item.sub;
         return (
-          <div key={item.page} onClick={() => onNavigate(item.page)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke={isActive ? A.accent : A.textFaint} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+          <div key={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isActive ? A.accent : A.textFaint }}>
               <path d={item.icon} />
             </svg>
             <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15, minWidth: 0 }}>
-              <span style={{ fontSize: 12.5, fontWeight: isActive ? 600 : 500, color: isActive ? '#fff' : A.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+              <span style={{ fontSize: 12.5, fontWeight: isActive ? 600 : 500, color: A.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
               <span style={{ fontSize: 10.5, color: A.textFaint, fontFamily: simpleMode ? A.ui : A.mono }}>{sub}</span>
             </span>
           </div>
@@ -1041,7 +1277,7 @@ const Toast = ({ alert, onDismiss }) => {
 
   return (
     <div style={{
-      background: 'rgba(11,18,32,0.95)',
+      background: 'var(--modal)',
       border: `1px solid ${toneColors[alert.severity]}`,
       borderRadius: 8,
       padding: 12,
@@ -1251,6 +1487,22 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
   const [activeIdx, setActiveIdx] = React.useState(null);
   const [connType, setConnType] = React.useState('ssh'); // 'ssh' | 'api'
   const [apiPort, setApiPort] = React.useState('8728');
+  const [discovering, setDiscovering] = React.useState(false);
+  const [found, setFound] = React.useState(null); // null = not searched yet
+
+  const discover = async () => {
+    setDiscovering(true); setError(null);
+    try { setFound(await API.discover()); }
+    catch (e) { setFound([]); setError(e.message); }
+    finally { setDiscovering(false); }
+  };
+  const pickFound = (d) => {
+    setHost(d.ip); setActiveIdx(null); setError(null);
+    if (connType === 'ssh') setPort('22');
+  };
+  const onFormKey = (e) => {
+    if (e.key === 'Enter' && !loading && host && username) { e.preventDefault(); handleLogin(); }
+  };
 
   // Load recent connections on mount
   React.useEffect(() => {
@@ -1326,7 +1578,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       }
       setSessionId(sid);
       setRouter({ host, port: connPort, username, connectionType: connType });
-      setPage('Dashboard');
+      setPage(Prefs.get('startPage', 'Dashboard'));
     } catch (err) {
       setError(err.message || 'Connection failed');
     } finally {
@@ -1356,7 +1608,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
     <div style={{ width: '100%', height: '100%', background: A.bgLayered, color: A.text, fontFamily: A.ui, fontSize: 13, lineHeight: 1.45, letterSpacing: '-0.005em', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
       {/* Title bar */}
-      <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)', padding: '0 12px' }}>
+      <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'var(--bar)', padding: '0 12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: 12 }}>
           <XploBoxMark size={14} color={A.accent} />
           <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
@@ -1366,10 +1618,10 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       </div>
 
       {/* Two-column body */}
-      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', overflow: 'hidden' }}>
+      <div className="xb-login-grid" style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', overflow: 'hidden' }}>
 
         {/* ── Left: recent connections ── */}
-        <div style={{ padding: '32px 28px 24px 36px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div className="xb-login-side" style={{ padding: '32px 28px 24px 36px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
           {/* Logo */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 28 }}>
@@ -1393,10 +1645,10 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             ) : recents.map((r, i) => (
               <div key={i} onClick={() => selectRecent(r, i)} style={{
                 display: 'flex', alignItems: 'center', gap: 12, padding: '11px 12px', borderRadius: 10, cursor: 'pointer',
-                background: activeIdx === i ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.035)',
-                border: `1px solid ${activeIdx === i ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.07)'}`,
+                background: activeIdx === i ? 'rgba(var(--ink),0.06)' : 'rgba(var(--ink),0.035)',
+                border: `1px solid ${activeIdx === i ? 'rgba(var(--ink),0.12)' : 'rgba(var(--ink),0.07)'}`,
               }}>
-                <div style={{ width: 30, height: 30, borderRadius: 7, background: 'rgba(59,130,246,0.10)', border: `1px solid rgba(255,255,255,0.07)`, display: 'grid', placeItems: 'center', color: A.accent, flexShrink: 0 }}>
+                <div style={{ width: 30, height: 30, borderRadius: 7, background: 'rgba(59,130,246,0.10)', border: `1px solid rgba(var(--ink),0.07)`, display: 'grid', placeItems: 'center', color: A.accent, flexShrink: 0 }}>
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="3" width="14" height="10" rx="2"/><path d="M5 13v-2M8 13v-2M11 13v-2"/></svg>
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -1408,13 +1660,30 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             ))}
           </div>
 
+          {found !== null && (
+            <div style={{ marginTop: 14, flexShrink: 0 }}>
+              <div style={{ fontSize: 11, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600, marginBottom: 8 }}>Found on your network</div>
+              {found.length === 0 ? (
+                <div style={{ fontSize: 12, color: A.textFaint, lineHeight: 1.5 }}>No MikroTik answered. Make sure this computer is plugged into (or on the Wi-Fi of) the MikroTik's network. Running XploBox in Docker? Discovery needs host networking.</div>
+              ) : found.map(d => (
+                <div key={d.mac || d.ip} onClick={() => pickFound(d)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') pickFound(d); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 10, cursor: 'pointer', background: host === d.ip ? A.accentSoft : A.surface, border: `1px solid ${host === d.ip ? A.accent : A.border}`, marginBottom: 6 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>{d.identity || 'MikroTik'} <span style={{ color: A.textFaint, fontWeight: 400 }}>{d.board || d.platform || ''}</span></div>
+                    <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{d.ip}{d.version ? ` · RouterOS ${d.version.split(' ')[0]}` : ''}</div>
+                  </div>
+                  <APill tone="good" mono>use</APill>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div style={{ marginTop: 14, display: 'flex', gap: 8, flexShrink: 0 }}>
-            <ABtn kind="secondary" disabled title="Not yet implemented">Discover on LAN</ABtn>
+            <ABtn kind="secondary" onClick={discover} disabled={discovering} title="Find MikroTik devices on this network (like WinBox Neighbors)">{discovering ? 'Searching…' : 'Find my MikroTik'}</ABtn>
           </div>
         </div>
 
         {/* ── Right: connection form ── */}
-        <div style={{ padding: '32px 36px 24px 28px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div className="xb-login-form" onKeyDown={onFormKey} style={{ padding: '32px 36px 24px 28px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
           <div style={{ fontSize: 11, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Connect to</div>
           <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4, marginBottom: 24, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{deviceLabel}</div>
@@ -1428,7 +1697,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                 {[['ssh','SSH (port 22)','Secure Shell — standard, widely supported'],['api','RouterOS API (8728)','Native API — faster live data, no SSH needed']].map(([v, label, sub]) => (
                   <div key={v} onClick={() => setConnType(v)} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(59,130,246,0.1)' : 'transparent' }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: connType === v ? '#93C5FD' : A.text }}>{label}</div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: connType === v ? 'var(--accent-text)' : A.text }}>{label}</div>
                     <div style={{ fontSize: 10, color: A.textFaint, marginTop: 2 }}>{sub}</div>
                   </div>
                 ))}
@@ -1444,12 +1713,12 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             </div>
             <ALabeledField label="Password" sub="router password" value={password} onChange={e => setPassword(e.target.value)} type="password" mono />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <AToggleRow label="Save credentials" sub="stored locally" on={saveCredentials} onChange={setSaveCredentials} />
+              <AToggleRow label="Remember this router" sub="address & username only" on={saveCredentials} onChange={setSaveCredentials} />
             </div>
           </div>
 
           {error && (
-            <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500, background: isOk ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)', color: isOk ? '#86EFAC' : '#FCA5A5', border: `1px solid ${isOk ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}` }}>
+            <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500, background: isOk ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)', color: isOk ? 'var(--good-text)' : 'var(--bad-text)', border: `1px solid ${isOk ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}` }}>
               {error}
             </div>
           )}
@@ -1526,14 +1795,14 @@ const OneClickActions = ({ sessionId }) => {
               border: `1px solid ${isActive ? A.accent : A.border}`,
               borderRadius: 9, cursor: isBusy ? 'wait' : 'pointer', opacity: isBusy ? 0.7 : 1, transition: 'all 0.15s',
             }}>
-              <div style={{ width: 28, height: 28, borderRadius: 7, display: 'grid', placeItems: 'center', background: isActive ? A.accentSoft : 'rgba(255,255,255,0.04)', color: isActive ? '#BFDBFE' : A.accent, flexShrink: 0 }}>
+              <div style={{ width: 28, height: 28, borderRadius: 7, display: 'grid', placeItems: 'center', background: isActive ? A.accentSoft : 'rgba(var(--ink),0.04)', color: isActive ? 'var(--accent-text)' : A.accent, flexShrink: 0 }}>
                 {isBusy
                   ? <div style={{ width: 12, height: 12, borderRadius: 999, border: `2px solid ${A.accent}`, borderTopColor: 'transparent', animation: 'spin 0.7s linear infinite' }} />
                   : <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={a.icon}/></svg>
                 }
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: isActive ? '#BFDBFE' : A.text }}>{a.title}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: isActive ? 'var(--accent-text)' : A.text }}>{a.title}</div>
                 <div style={{ fontSize: 10.5, color: m ? (m.ok ? A.good : A.bad) : A.textFaint, fontFamily: A.mono }}>{m ? m.msg : (isActive ? 'active — click to disable' : a.sub)}</div>
               </div>
             </div>
@@ -1655,7 +1924,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
             <button onClick={hideSetup} aria-label="Hide this tip" style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', fontSize: 16, padding: 4 }}>×</button>
           </div>
         )}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 14, minWidth: 900 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 14 }}>
 
           {/* ── KPI cards ── */}
           {[
@@ -1701,7 +1970,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                     padding: '3px 9px', borderRadius: 6, fontSize: 11, fontFamily: A.mono,
                     border: `1px solid ${timeRange === r ? A.accent : A.border}`,
                     background: timeRange === r ? A.accentSoft : 'transparent',
-                    color: timeRange === r ? '#BFDBFE' : A.textFaint,
+                    color: timeRange === r ? 'var(--accent-text)' : A.textFaint,
                     cursor: 'pointer',
                   }}>{r}</button>
                 ))}
@@ -1749,7 +2018,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                     <div style={{ fontSize: 12.5, fontWeight: 500 }}>{w.name}</div>
                     <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{w.ip || '—'}</div>
                   </div>
-                  <div style={{ flex: 1, height: 6, borderRadius: 4, background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                  <div style={{ flex: 1, height: 6, borderRadius: 4, background: 'rgba(var(--ink),0.06)', overflow: 'hidden' }}>
                     <div style={{ width: `${Math.min(100, w.util || 0)}%`, height: '100%', background: w.status === 'down' ? A.bad : A.accent, transition: 'width 0.5s' }} />
                   </div>
                   <div style={{ fontFamily: A.mono, fontSize: 11.5, minWidth: 60, textAlign: 'right', color: A.text }}>{w.util || 0}%</div>
@@ -1868,10 +2137,10 @@ const InterfacesScreen = ({ sessionId }) => {
                 <div key={i} onClick={() => setSelected(isActive ? null : i)} style={{
                   display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px',
                   padding: '10px 16px', borderBottom: i < interfaces.length - 1 ? `1px solid ${A.border}` : 'none',
-                  background: isActive ? 'rgba(59,130,246,0.08)' : i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent',
+                  background: isActive ? 'rgba(59,130,246,0.08)' : i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent',
                   cursor: 'pointer', alignItems: 'center', transition: 'background 0.1s',
                 }}>
-                  <div style={{ width: 8, height: 8, borderRadius: 999, background: up ? A.good : 'rgba(255,255,255,0.15)', boxShadow: up ? `0 0 6px ${A.good}` : 'none' }} />
+                  <div style={{ width: 8, height: 8, borderRadius: 999, background: up ? A.good : 'rgba(var(--ink),0.15)', boxShadow: up ? `0 0 6px ${A.good}` : 'none' }} />
                   <span style={{ fontSize: 12, fontWeight: 500, color: A.text, fontFamily: A.mono }}>{iface.name}</span>
                   <APill tone={up ? 'good' : 'dim'}>{up ? 'running' : 'down'}</APill>
                   <span style={{ fontSize: 11, color: A.textDim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{iface.comment || iface.type || '—'}</span>
@@ -1890,7 +2159,7 @@ const InterfacesScreen = ({ sessionId }) => {
           <div style={{ width: 268, flexShrink: 0, marginLeft: 12, display: 'flex', flexDirection: 'column', gap: 12, overflow: 'auto' }}>
             <ACard pad={16}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                <div style={{ width: 10, height: 10, borderRadius: 999, background: (sel.status === 'up' || sel.running) ? A.good : 'rgba(255,255,255,0.2)' }} />
+                <div style={{ width: 10, height: 10, borderRadius: 999, background: (sel.status === 'up' || sel.running) ? A.good : 'rgba(var(--ink),0.2)' }} />
                 <span style={{ fontSize: 13, fontWeight: 600, color: A.text, fontFamily: A.mono }}>{sel.name}</span>
               </div>
               {[
@@ -1919,7 +2188,7 @@ const InterfacesScreen = ({ sessionId }) => {
               <div style={{ display: 'flex', gap: 6 }}>
                 <input value={renameVal} onChange={e => setRenameVal(e.target.value)}
                   placeholder={sel?.name || 'new-name'}
-                  style={{ flex: 1, padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
+                  style={{ flex: 1, padding: '6px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
                 <ABtn kind="primary" onClick={async () => {
                   if (!renameVal.trim()) return;
                   setRenameMsg('Renaming…');
@@ -2140,11 +2409,11 @@ const WANScreen = ({ sessionId }) => {
                   {/* drag handle */}
                   <span style={{ fontSize: 14, color: A.textFaint, flexShrink: 0, cursor: 'grab', userSelect: 'none' }}>≡</span>
                   {/* checkbox */}
-                  <div style={{ width: 16, height: 16, borderRadius: 3, border: `2px solid ${selected ? A.accent : 'rgba(255,255,255,0.25)'}`, background: selected ? A.accent : 'transparent', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s' }}>
+                  <div style={{ width: 16, height: 16, borderRadius: 3, border: `2px solid ${selected ? A.accent : 'rgba(var(--ink),0.25)'}`, background: selected ? A.accent : 'transparent', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s' }}>
                     {selected && <div style={{ width: 8, height: 8, borderRadius: 1, background: '#fff' }} />}
                   </div>
                   {/* status dot */}
-                  <div style={{ width: 9, height: 9, borderRadius: 999, background: up ? A.good : 'rgba(255,255,255,0.15)', boxShadow: up ? `0 0 6px ${A.good}` : 'none', flexShrink: 0 }} />
+                  <div style={{ width: 9, height: 9, borderRadius: 999, background: up ? A.good : 'rgba(var(--ink),0.15)', boxShadow: up ? `0 0 6px ${A.good}` : 'none', flexShrink: 0 }} />
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: 12, fontWeight: 600, color: A.text, fontFamily: A.mono }}>{wan.name}</span>
@@ -2159,14 +2428,14 @@ const WANScreen = ({ sessionId }) => {
                   {lbMethod !== 'failover' && (
                     <div style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
                       {[1,2,3].map(w => (
-                        <button key={w} onClick={() => setWanWeight(wan.name, w)} style={{ width: 26, height: 22, borderRadius: 5, border: `1px solid ${cfg.weight === w ? A.accent : A.border}`, background: cfg.weight === w ? A.accentSoft : 'transparent', color: cfg.weight === w ? '#BFDBFE' : A.textFaint, fontSize: 11, cursor: 'pointer', fontFamily: A.mono }}>{w}x</button>
+                        <button key={w} onClick={() => setWanWeight(wan.name, w)} style={{ width: 26, height: 22, borderRadius: 5, border: `1px solid ${cfg.weight === w ? A.accent : A.border}`, background: cfg.weight === w ? A.accentSoft : 'transparent', color: cfg.weight === w ? 'var(--accent-text)' : A.textFaint, fontSize: 11, cursor: 'pointer', fontFamily: A.mono }}>{w}x</button>
                       ))}
                     </div>
                   )}
                   {/* usage mini bar */}
                   <div style={{ width: 60 }}>
-                    <div style={{ height: 4, background: 'rgba(255,255,255,0.08)', borderRadius: 2, overflow: 'hidden' }}>
-                      <div style={{ width: `${wan.util || 0}%`, height: '100%', background: up ? A.accent : 'rgba(255,255,255,0.1)' }} />
+                    <div style={{ height: 4, background: 'rgba(var(--ink),0.08)', borderRadius: 2, overflow: 'hidden' }}>
+                      <div style={{ width: `${wan.util || 0}%`, height: '100%', background: up ? A.accent : 'rgba(var(--ink),0.1)' }} />
                     </div>
                     <div style={{ fontSize: 9, color: A.textFaint, marginTop: 3, textAlign: 'right', fontFamily: A.mono }}>{wan.util || 0}%</div>
                   </div>
@@ -2182,7 +2451,7 @@ const WANScreen = ({ sessionId }) => {
               {LB_METHODS.map(m => (
                 <div key={m.id} onClick={() => setLbMethod(m.id)} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', borderRadius: 9, border: `1px solid ${lbMethod === m.id ? A.accent : A.border}`, background: lbMethod === m.id ? A.accentSoft : A.surface, cursor: 'pointer', transition: 'all 0.15s' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div style={{ width: 15, height: 15, borderRadius: 999, border: `2px solid ${lbMethod === m.id ? A.accent : 'rgba(255,255,255,0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <div style={{ width: 15, height: 15, borderRadius: 999, border: `2px solid ${lbMethod === m.id ? A.accent : 'rgba(var(--ink),0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       {lbMethod === m.id && <div style={{ width: 7, height: 7, borderRadius: 999, background: A.accent }} />}
                     </div>
                     <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>{m.label}</span>
@@ -2251,7 +2520,7 @@ const WANScreen = ({ sessionId }) => {
               <span style={{ fontSize: 11, fontWeight: 600, color: A.text }}>RouterOS preview</span>
               <button onClick={() => navigator.clipboard?.writeText(routerOsPreview())} style={{ fontSize: 10, color: A.textDim, background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: A.ui }}>Copy</button>
             </div>
-            <div style={{ padding: 14, fontFamily: A.mono, fontSize: 10, color: '#86EFAC', lineHeight: 1.7, whiteSpace: 'pre-wrap', background: 'rgba(0,0,0,0.2)', borderRadius: '0 0 12px 12px', minHeight: 160 }}>
+            <div style={{ padding: 14, fontFamily: A.mono, fontSize: 10, color: 'var(--good-text)', lineHeight: 1.7, whiteSpace: 'pre-wrap', background: 'var(--sunken)', borderRadius: '0 0 12px 12px', minHeight: 160 }}>
               {routerOsPreview()}
             </div>
           </ACard>
@@ -2462,12 +2731,12 @@ const FirewallScreen = ({ sessionId }) => {
                         padding: '3px 7px', borderRadius: 5, fontSize: 10, fontFamily: A.mono,
                         border: `1px solid ${blockMethods[svc.id] === m ? A.accent : A.border}`,
                         background: blockMethods[svc.id] === m ? A.accentSoft : 'transparent',
-                        color: blockMethods[svc.id] === m ? '#BFDBFE' : A.textFaint,
+                        color: blockMethods[svc.id] === m ? 'var(--accent-text)' : A.textFaint,
                         cursor: 'pointer', transition: 'all 0.15s',
                       }}>{m === 'comprehensive' ? 'all' : m}</button>
                     ))}
                   </div>
-                  <div style={{ width: 36, height: 20, borderRadius: 999, background: isBlocked ? A.bad : 'rgba(255,255,255,0.1)', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}>
+                  <div style={{ width: 36, height: 20, borderRadius: 999, background: isBlocked ? A.bad : 'rgba(var(--ink),0.1)', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}>
                     <div style={{ width: 16, height: 16, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: isBlocked ? 18 : 2, transition: 'left 0.2s' }} />
                   </div>
                 </div>
@@ -2486,7 +2755,7 @@ const FirewallScreen = ({ sessionId }) => {
                   border: `1px solid ${applyTo === opt.id ? A.accent : A.border}`,
                   borderRadius: 8, cursor: 'pointer', transition: 'all 0.15s',
                 }}>
-                  <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${applyTo === opt.id ? A.accent : 'rgba(255,255,255,0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${applyTo === opt.id ? A.accent : 'rgba(var(--ink),0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     {applyTo === opt.id && <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent }} />}
                   </div>
                   <div>
@@ -2512,7 +2781,7 @@ const FirewallScreen = ({ sessionId }) => {
                 {['DNS','L7','IP-list'].map(t => (
                   <button key={t} onClick={() => setRuleType(t)} style={{
                     flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${ruleType === t ? A.accent : A.border}`,
-                    background: ruleType === t ? A.accentSoft : 'transparent', color: ruleType === t ? '#BFDBFE' : A.textDim,
+                    background: ruleType === t ? A.accentSoft : 'transparent', color: ruleType === t ? 'var(--accent-text)' : A.textDim,
                     fontFamily: A.mono, fontSize: 11, cursor: 'pointer', transition: 'all 0.15s',
                   }}>{t}</button>
                 ))}
@@ -2521,7 +2790,7 @@ const FirewallScreen = ({ sessionId }) => {
 
             <div style={{ marginTop: 14, marginBottom: 14 }}>
               <div style={{ fontSize: 10, color: A.textFaint, marginBottom: 6 }}>RouterOS preview</div>
-              <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: 8, padding: '10px 12px', fontFamily: A.mono, fontSize: 10, color: '#86EFAC', whiteSpace: 'pre-wrap', lineHeight: 1.6, border: `1px solid ${A.border}` }}>
+              <div style={{ background: 'var(--sunken)', borderRadius: 8, padding: '10px 12px', fontFamily: A.mono, fontSize: 10, color: 'var(--good-text)', whiteSpace: 'pre-wrap', lineHeight: 1.6, border: `1px solid ${A.border}` }}>
                 {routerOsPreview()}
               </div>
             </div>
@@ -2531,7 +2800,7 @@ const FirewallScreen = ({ sessionId }) => {
                 {testResult.error ? `Could not check: ${testResult.error}` : `Checking ${testResult.domain} on the router…`}
               </div>
             ) : (
-              <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: testResult.reachable ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.1)', border: `1px solid ${testResult.reachable ? A.bad : A.good}`, fontSize: 11, color: testResult.reachable ? '#FCA5A5' : '#86EFAC', fontFamily: A.mono, lineHeight: 1.6 }}>
+              <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: testResult.reachable ? 'rgba(239,68,68,0.1)' : 'rgba(34,197,94,0.1)', border: `1px solid ${testResult.reachable ? A.bad : A.good}`, fontSize: 11, color: testResult.reachable ? 'var(--bad-text)' : 'var(--good-text)', fontFamily: A.mono, lineHeight: 1.6 }}>
                 <div>{testResult.domain}: {testResult.reachable ? '⚠ Not blocked — devices can still open it' : '✓ Blocked on the router'}</div>
                 {(testResult.details || []).map((d, i) => <div key={i} style={{ opacity: 0.85 }}>• {d}</div>)}
                 {testResult.resolvedTo && <div style={{ opacity: 0.85 }}>Router DNS answers: {testResult.resolvedTo}</div>}
@@ -2647,7 +2916,7 @@ const BandwidthScreen = ({ sessionId }) => {
                 <div key={i} style={{
                   display: 'grid', gridTemplateColumns: '150px 140px 80px 80px 80px 1fr 70px 60px',
                   padding: '11px 16px', borderBottom: i < queues.length - 1 ? `1px solid ${A.border}` : 'none',
-                  background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+                  background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
                 }}>
                   <span style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{q.name}</span>
                   <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{q.target || '—'}</span>
@@ -2658,8 +2927,8 @@ const BandwidthScreen = ({ sessionId }) => {
                   <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accent }}>{fmtB(q.txBytes)}</span>
                   <button onClick={async () => {
                     if (!window.confirm(`Remove queue "${q.name}"?`)) return;
-                    try { await API.removeBandwidthQueue(sessionId, q.name); const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { alert(e.message); }
-                  }} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
+                    try { await API.removeBandwidthQueue(sessionId, q.name); const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.toast(e.message, 'bad'); }
+                  }} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
                 </div>
               );
             })}
@@ -2679,7 +2948,7 @@ const BandwidthScreen = ({ sessionId }) => {
                   <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Download <span style={{ color: A.textFaint, fontFamily: A.mono }}>max-limit/rx</span></div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {BW_DOWN_PRESETS.map(p => (
-                      <button key={p} onClick={() => setQDown(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qDown === p ? A.accent : A.border}`, background: qDown === p ? A.accentSoft : 'transparent', color: qDown === p ? '#BFDBFE' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
+                      <button key={p} onClick={() => setQDown(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qDown === p ? A.accent : A.border}`, background: qDown === p ? A.accentSoft : 'transparent', color: qDown === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
                     ))}
                   </div>
                 </div>
@@ -2688,7 +2957,7 @@ const BandwidthScreen = ({ sessionId }) => {
                   <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Upload <span style={{ color: A.textFaint, fontFamily: A.mono }}>max-limit/tx</span></div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {BW_UP_PRESETS.map(p => (
-                      <button key={p} onClick={() => setQUp(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qUp === p ? A.accent : A.border}`, background: qUp === p ? A.accentSoft : 'transparent', color: qUp === p ? '#BFDBFE' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
+                      <button key={p} onClick={() => setQUp(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qUp === p ? A.accent : A.border}`, background: qUp === p ? A.accentSoft : 'transparent', color: qUp === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
                     ))}
                   </div>
                 </div>
@@ -2697,7 +2966,7 @@ const BandwidthScreen = ({ sessionId }) => {
                   <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Priority</div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {BW_PRIO_OPTS.map(p => (
-                      <button key={p} onClick={() => setQPrio(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qPrio === p ? A.accent : A.border}`, background: qPrio === p ? A.accentSoft : 'transparent', color: qPrio === p ? '#BFDBFE' : A.textDim, fontFamily: A.ui, fontSize: 11, cursor: 'pointer' }}>{p}</button>
+                      <button key={p} onClick={() => setQPrio(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qPrio === p ? A.accent : A.border}`, background: qPrio === p ? A.accentSoft : 'transparent', color: qPrio === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.ui, fontSize: 11, cursor: 'pointer' }}>{p}</button>
                     ))}
                   </div>
                 </div>
@@ -2811,7 +3080,7 @@ const ClientsScreen = ({ sessionId }) => {
               style={{
                 display: 'grid', gridTemplateColumns: '160px 130px 150px 70px 70px 70px 70px',
                 padding: '10px 16px', borderBottom: i < filtered.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center', position: 'relative',
+                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center', position: 'relative',
               }}>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{c.hostname || c.host || 'unknown'}</div>
@@ -2826,7 +3095,7 @@ const ClientsScreen = ({ sessionId }) => {
               <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{c.lease || c['expires-after'] || '—'}</span>
               <span style={{ fontSize: 11, fontFamily: A.mono, color: A.good }}>{fmtBytes(c.rx || c.rxBytes)}</span>
               <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accent }}>{fmtBytes(c.tx || c.txBytes)}</span>
-              <button className="reserve-btn" onClick={() => openReserve(c)} style={{ position: 'absolute', right: 12, background: A.accentSoft, border: `1px solid ${A.accent}`, borderRadius: 6, color: '#BFDBFE', fontSize: 10, padding: '3px 8px', cursor: 'pointer', opacity: 0, transition: 'opacity 0.15s' }}>Reserve IP</button>
+              <button className="reserve-btn" onClick={() => openReserve(c)} style={{ position: 'absolute', right: 12, background: A.accentSoft, border: `1px solid ${A.accent}`, borderRadius: 6, color: 'var(--accent-text)', fontSize: 10, padding: '3px 8px', cursor: 'pointer', opacity: 0, transition: 'opacity 0.15s' }}>Reserve IP</button>
             </div>
           ))}
         </div>
@@ -2835,7 +3104,7 @@ const ClientsScreen = ({ sessionId }) => {
       {/* Reserve IP modal overlay */}
       {reserveRow && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200 }} onClick={() => setReserveRow(null)}>
-          <div style={{ background: '#0F1825', border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 24, width: 320, boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }} onClick={e => e.stopPropagation()}>
+          <div style={{ background: 'var(--modal)', border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 24, width: 320, boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }} onClick={e => e.stopPropagation()}>
             <div style={{ fontSize: 14, fontWeight: 600, color: A.text, marginBottom: 4 }}>Reserve IP</div>
             <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 16, fontFamily: A.mono }}>{reserveRow.mac}</div>
             <div style={{ marginBottom: 14 }}>
@@ -2907,7 +3176,7 @@ const HotspotScreen = ({ sessionId }) => {
         body: JSON.stringify({ id: user.id, type: user.type || 'hotspot' }),
       });
       await loadUsers();
-    } catch (e) { alert(e.message); }
+    } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const handleCreate = async () => {
@@ -2962,7 +3231,7 @@ const HotspotScreen = ({ sessionId }) => {
           <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
             padding: '6px 14px', borderRadius: 7, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 500,
             background: activeTab === tab.id ? A.accentSoft : 'transparent',
-            color: activeTab === tab.id ? '#BFDBFE' : A.textDim,
+            color: activeTab === tab.id ? 'var(--accent-text)' : A.textDim,
             transition: 'all 0.15s',
           }}>{tab.label}</button>
         ))}
@@ -2984,7 +3253,7 @@ const HotspotScreen = ({ sessionId }) => {
               <div key={u.id || i} style={{
                 display: 'grid', gridTemplateColumns: '180px 80px 100px 120px 80px 90px 80px 50px',
                 padding: '10px 16px', borderBottom: i < filtered.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
                 <span style={COL.name}>{u.name || u.username || '—'}</span>
                 <APill tone={u.type === 'pppoe' ? 'accent' : 'dim'}>{u.type || 'hotspot'}</APill>
@@ -2993,7 +3262,7 @@ const HotspotScreen = ({ sessionId }) => {
                 <span style={COL.time}>{u.uptime || '—'}</span>
                 <span style={COL.time}>{u.bytesIn ? `${(u.bytesIn/1e6).toFixed(1)} MB` : '—'}</span>
                 <APill tone={u.disabled ? 'dim' : 'good'}>{u.disabled ? 'Offline' : 'Online'}</APill>
-                <button onClick={() => handleRemove(u)} style={{ background: 'rgba(239,68,68,0.15)', border: 'none', borderRadius: 5, color: '#FCA5A5', fontSize: 10, padding: '3px 7px', cursor: 'pointer' }}>Del</button>
+                <button onClick={() => handleRemove(u)} style={{ background: 'rgba(239,68,68,0.15)', border: 'none', borderRadius: 5, color: 'var(--bad-text)', fontSize: 10, padding: '3px 7px', cursor: 'pointer' }}>Del</button>
               </div>
             ))}
           </div>
@@ -3009,14 +3278,14 @@ const HotspotScreen = ({ sessionId }) => {
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 500, color: A.text, marginBottom: 6 }}>Password</div>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <input type="text" value={newPass} onChange={e => setNewPass(e.target.value)} style={{ flex: 1, padding: '9px 11px', background: A.surface, border: `1px solid rgba(255,255,255,0.12)`, borderRadius: 9, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
+                    <input type="text" value={newPass} onChange={e => setNewPass(e.target.value)} style={{ flex: 1, padding: '9px 11px', background: A.surface, border: `1px solid rgba(var(--ink),0.12)`, borderRadius: 9, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
                     <button onClick={() => setNewPass(genPassword())} style={{ padding: '0 10px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 8, color: A.textDim, fontSize: 11, cursor: 'pointer', flexShrink: 0 }}>Auto</button>
                   </div>
                 </div>
 
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 500, color: A.text, marginBottom: 6 }}>Profile</div>
-                  <select value={newPlan} onChange={e => setNewPlan(e.target.value)} style={{ width: '100%', padding: '9px 11px', background: A.surface, border: `1px solid rgba(255,255,255,0.12)`, borderRadius: 9, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box', cursor: 'pointer' }}>
+                  <select value={newPlan} onChange={e => setNewPlan(e.target.value)} style={{ width: '100%', padding: '9px 11px', background: A.surface, border: `1px solid rgba(var(--ink),0.12)`, borderRadius: 9, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box', cursor: 'pointer' }}>
                     {profiles.map(p => <option key={p} value={p}>{p}</option>)}
                   </select>
                 </div>
@@ -3458,7 +3727,7 @@ const VpnScreen = ({ sessionId }) => {
   };
 
   const handleRemovePppSecret = async (name) => {
-    try { await API.removePppSecret(sessionId, name); await load(); } catch (e) { alert(e.message); }
+    try { await API.removePppSecret(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const protoStats = {
@@ -3553,7 +3822,7 @@ const VpnScreen = ({ sessionId }) => {
                   {activePeers.length === 0 ? (
                     <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No WireGuard peers configured</div>
                   ) : activePeers.map((p, i) => (
-                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 150px 70px 70px 60px 110px', padding: '10px 16px', borderBottom: i < activePeers.length - 1 ? `1px solid ${A.border}` : 'none', background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center' }}>
+                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 150px 70px 70px 60px 110px', padding: '10px 16px', borderBottom: i < activePeers.length - 1 ? `1px solid ${A.border}` : 'none', background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center' }}>
                       <span style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{p.name || '—'}</span>
                       <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textDim, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.allowedAddress || '—'}</span>
                       <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{p.lastHandshake || 'never'}</span>
@@ -3578,7 +3847,7 @@ const VpnScreen = ({ sessionId }) => {
                       <ALabeledField label="Allowed IPs" sub="tunnel address (e.g. 10.0.0.2/32)" value={peerIp} onChange={e => setPeerIp(e.target.value)} mono />
                       <ABtn kind="secondary" onClick={handleGenKeys}>Generate Keys</ABtn>
                       {genKeys && (
-                        <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 8, padding: '8px 10px', fontSize: 10, fontFamily: A.mono }}>
+                        <div style={{ background: 'var(--sunken)', borderRadius: 8, padding: '8px 10px', fontSize: 10, fontFamily: A.mono }}>
                           <div style={{ color: A.textFaint, marginBottom: 3 }}>Public key (paste into router):</div>
                           <div style={{ color: A.good, wordBreak: 'break-all' }}>{genKeys.publicKey}</div>
                           <div style={{ color: A.textFaint, marginTop: 6, marginBottom: 3 }}>Private key (for client config — keep secret):</div>
@@ -3632,7 +3901,7 @@ const VpnScreen = ({ sessionId }) => {
                       <span style={{ fontFamily: A.mono }}>{s.name}</span>
                       <APill tone="dim">{s.service || 'any'}</APill>
                       <span style={{ fontSize: 11, color: A.textDim }}>{s.profile || '—'}</span>
-                      <button onClick={() => handleRemovePppSecret(s.name)} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 10 }}>Del</button>
+                      <button onClick={() => handleRemovePppSecret(s.name)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 10 }}>Del</button>
                     </div>
                   ))}
                 </div>
@@ -3688,7 +3957,7 @@ const VpnScreen = ({ sessionId }) => {
                       <span style={{ fontFamily: A.mono }}>{s.name}</span>
                       <APill tone="dim">{s.service || 'any'}</APill>
                       <span style={{ fontSize: 11, color: A.textDim }}>{s.profile || '—'}</span>
-                      <button onClick={() => handleRemovePppSecret(s.name)} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 10 }}>Del</button>
+                      <button onClick={() => handleRemovePppSecret(s.name)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 10 }}>Del</button>
                     </div>
                   ))}
                 </div>
@@ -3798,12 +4067,12 @@ const LogsScreen = ({ sessionId }) => {
             <div style={{ padding: '10px 14px 8px', borderBottom: `1px solid ${A.border}`, fontSize: 11, fontWeight: 600, color: A.textDim, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Topics</div>
             <div style={{ overflow: 'auto', maxHeight: 260 }}>
               <div onClick={() => setActiveTopic(null)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 14px', cursor: 'pointer', background: !activeTopic ? A.accentSoft : 'transparent' }}>
-                <span style={{ fontSize: 12, color: !activeTopic ? '#BFDBFE' : A.textDim }}>All topics</span>
+                <span style={{ fontSize: 12, color: !activeTopic ? 'var(--accent-text)' : A.textDim }}>All topics</span>
                 <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{logs.length}</span>
               </div>
               {topics.map(t => (
                 <div key={t} onClick={() => setActiveTopic(activeTopic === t ? null : t)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 14px', cursor: 'pointer', background: activeTopic === t ? A.accentSoft : 'transparent' }}>
-                  <span style={{ fontSize: 12, color: activeTopic === t ? '#BFDBFE' : A.textDim, fontFamily: A.mono }}>{t}</span>
+                  <span style={{ fontSize: 12, color: activeTopic === t ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono }}>{t}</span>
                   <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{topicCounts[t]}</span>
                 </div>
               ))}
@@ -3816,7 +4085,7 @@ const LogsScreen = ({ sessionId }) => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {LOG_SEVERITIES.map(s => (
                 <div key={s} onClick={() => toggleSev(s)} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', opacity: activeSevs.has(s) ? 1 : 0.4 }}>
-                  <div style={{ width: 14, height: 14, borderRadius: 3, border: `2px solid ${activeSevs.has(s) ? A.accent : 'rgba(255,255,255,0.2)'}`, background: activeSevs.has(s) ? A.accentSoft : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <div style={{ width: 14, height: 14, borderRadius: 3, border: `2px solid ${activeSevs.has(s) ? A.accent : 'rgba(var(--ink),0.2)'}`, background: activeSevs.has(s) ? A.accentSoft : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     {activeSevs.has(s) && <div style={{ width: 6, height: 6, borderRadius: 1, background: A.accent }} />}
                   </div>
                   <APill tone={LOG_SEV_TONE[s]}>{s}</APill>
@@ -3830,7 +4099,7 @@ const LogsScreen = ({ sessionId }) => {
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
           {/* search bar */}
           <div style={{ padding: '10px 14px', borderBottom: `1px solid ${A.border}`, flexShrink: 0 }}>
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search logs…" style={{ width: '100%', padding: '7px 12px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 8, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search logs…" style={{ width: '100%', padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
           </div>
           {/* header */}
           <div style={{ display: 'grid', gridTemplateColumns: '140px 100px 110px 1fr', padding: '8px 14px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
@@ -3845,13 +4114,13 @@ const LogsScreen = ({ sessionId }) => {
               return (
                 <div key={i} style={{
                   display: 'grid', gridTemplateColumns: '140px 100px 110px 1fr',
-                  padding: '8px 14px', borderBottom: i < filtered.length - 1 ? `1px solid rgba(255,255,255,0.04)` : 'none',
-                  background: i % 2 === 1 ? 'rgba(255,255,255,0.01)' : 'transparent', alignItems: 'baseline',
+                  padding: '8px 14px', borderBottom: i < filtered.length - 1 ? `1px solid rgba(var(--ink),0.04)` : 'none',
+                  background: i % 2 === 1 ? 'rgba(var(--ink),0.01)' : 'transparent', alignItems: 'baseline',
                 }}>
                   <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{log.time || '—'}</span>
                   <APill tone={LOG_SEV_TONE[sev]}>{log.topic || 'system'}</APill>
                   <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{log.source || '—'}</span>
-                  <span style={{ fontSize: 12, color: sev === 'error' ? '#FCA5A5' : sev === 'warning' ? '#FCD34D' : A.text }}>{log.msg || ''}</span>
+                  <span style={{ fontSize: 12, color: sev === 'error' ? 'var(--bad-text)' : sev === 'warning' ? 'var(--warn-text)' : A.text }}>{log.msg || ''}</span>
                 </div>
               );
             })}
@@ -3961,7 +4230,7 @@ const ScriptsScreen = ({ sessionId }) => {
       await API.removeScript(sessionId, name);
       const d = await API.getScripts(sessionId); setScripts(d);
       setSelected(null);
-    } catch (e) { alert(e.message); }
+    } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const sel = selected !== null ? allScripts[selected] : null;
@@ -3999,7 +4268,7 @@ const ScriptsScreen = ({ sessionId }) => {
                 <div style={{ fontSize: 10, color: A.textFaint, marginBottom: 6 }}>{script.description || '—'}</div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{script.lastRun || 'never'} · {script.schedule || 'manual'}</span>
-                  <button onClick={e => { e.stopPropagation(); handleRun(script.name, script.status === 'template', script.source); }} disabled={executing !== null} style={{ padding: '3px 10px', background: executing === script.name ? A.accentSoft : 'rgba(255,255,255,0.06)', border: `1px solid ${A.border}`, borderRadius: 6, color: executing === script.name ? '#BFDBFE' : A.textDim, fontSize: 10, cursor: 'pointer' }}>
+                  <button onClick={e => { e.stopPropagation(); handleRun(script.name, script.status === 'template', script.source); }} disabled={executing !== null} style={{ padding: '3px 10px', background: executing === script.name ? A.accentSoft : 'rgba(var(--ink),0.06)', border: `1px solid ${A.border}`, borderRadius: 6, color: executing === script.name ? 'var(--accent-text)' : A.textDim, fontSize: 10, cursor: 'pointer' }}>
                     {executing === script.name ? '▌ …' : script.status === 'template' ? '⬆ Deploy' : '▶ Run'}
                   </button>
                 </div>
@@ -4014,13 +4283,13 @@ const ScriptsScreen = ({ sessionId }) => {
             <ACard pad={0} style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
               <div style={{ padding: '10px 16px', borderBottom: `1px solid ${A.border}`, display: 'flex', alignItems: 'center', gap: 10 }}>
                 <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="script-name"
-                  style={{ flex: 1, padding: '5px 10px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
+                  style={{ flex: 1, padding: '5px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
                 <ABtn kind="secondary" onClick={() => setShowNew(false)}>Cancel</ABtn>
                 <ABtn kind="primary" onClick={handleAddScript}>Save to router</ABtn>
                 {newMsg && <span style={{ fontSize: 11, color: newMsg.includes('✓') ? A.good : A.bad, fontFamily: A.mono }}>{newMsg}</span>}
               </div>
               <textarea value={newSource} onChange={e => setNewSource(e.target.value)}
-                style={{ flex: 1, resize: 'none', padding: 16, background: 'rgba(0,0,0,0.25)', border: 'none', outline: 'none', fontFamily: A.mono, fontSize: 11, color: '#86EFAC', lineHeight: 1.7 }} />
+                style={{ flex: 1, resize: 'none', padding: 16, background: 'var(--sunken)', border: 'none', outline: 'none', fontFamily: A.mono, fontSize: 11, color: 'var(--good-text)', lineHeight: 1.7 }} />
             </ACard>
           ) : sel ? (<>
             {/* code panel */}
@@ -4034,7 +4303,7 @@ const ScriptsScreen = ({ sessionId }) => {
                   )}
                 </div>
               </div>
-              <div style={{ flex: 1, overflow: 'auto', padding: 16, background: 'rgba(0,0,0,0.25)', fontFamily: A.mono, fontSize: 11, color: '#86EFAC', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+              <div style={{ flex: 1, overflow: 'auto', padding: 16, background: 'var(--sunken)', fontFamily: A.mono, fontSize: 11, color: 'var(--good-text)', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
                 {sel.source || `# RouterOS script: ${sel.name}\n# description: ${sel.description || 'No description'}\n\n/log info "${sel.name} executed by XploBox"`}
               </div>
             </ACard>
@@ -4045,7 +4314,7 @@ const ScriptsScreen = ({ sessionId }) => {
                 <div style={{ fontSize: 11, fontWeight: 600, color: A.text, marginBottom: 10 }}>Schedule</div>
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                   {SCHED_OPTS.map(opt => (
-                    <button key={opt.id} onClick={() => setSchedule(opt.id)} style={{ padding: '5px 10px', borderRadius: 7, border: `1px solid ${schedule === opt.id ? A.accent : A.border}`, background: schedule === opt.id ? A.accentSoft : 'transparent', color: schedule === opt.id ? '#BFDBFE' : A.textDim, fontSize: 11, fontFamily: A.ui, cursor: 'pointer' }}>{opt.label}</button>
+                    <button key={opt.id} onClick={() => setSchedule(opt.id)} style={{ padding: '5px 10px', borderRadius: 7, border: `1px solid ${schedule === opt.id ? A.accent : A.border}`, background: schedule === opt.id ? A.accentSoft : 'transparent', color: schedule === opt.id ? 'var(--accent-text)' : A.textDim, fontSize: 11, fontFamily: A.ui, cursor: 'pointer' }}>{opt.label}</button>
                   ))}
                 </div>
               </ACard>
@@ -4174,7 +4443,7 @@ const BackupScreen = ({ sessionId }) => {
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {backupMsg && <span style={{ fontSize: 11, color: backupMsg.includes('✓') ? A.good : A.textDim, fontFamily: A.mono }}>{backupMsg}</span>}
-          <ABtn kind="secondary" onClick={() => alert('To restore: upload the .backup file via Winbox or /file upload, then run /system backup load.')}>Restore from file…</ABtn>
+          <ABtn kind="secondary" onClick={() => UI.toast('To restore: upload the .backup file to the router (Files menu in WinBox, or /file upload), then run /system backup load. The router reboots afterwards.', 'info')}>Restore from file…</ABtn>
           <ABtn kind="primary" onClick={handleBackupNow} disabled={backingUp}>{backingUp ? 'Saving…' : 'Backup now'}</ABtn>
         </div>
       </div>
@@ -4281,7 +4550,7 @@ const BackupScreen = ({ sessionId }) => {
             <div key={b.filename || i} style={{
               display: 'grid', gridTemplateColumns: '1fr 140px 70px 80px 80px 80px',
               padding: '11px 16px', borderBottom: i < backups.length - 1 ? `1px solid ${A.border}` : 'none',
-              background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+              background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
             }}>
               <span style={{ fontSize: 11, fontFamily: A.mono, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.filename || '—'}</span>
               <span style={{ fontSize: 10, color: A.textFaint }}>configuration snapshot</span>
@@ -4301,7 +4570,7 @@ const BackupScreen = ({ sessionId }) => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
               {BACKUP_SCHED_OPTS.map(opt => (
                 <div key={opt.id} onClick={() => setSchedMode(opt.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 8, border: `1px solid ${schedMode === opt.id ? A.accent : A.border}`, background: schedMode === opt.id ? A.accentSoft : A.surface, cursor: 'pointer', transition: 'all 0.15s' }}>
-                  <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${schedMode === opt.id ? A.accent : 'rgba(255,255,255,0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${schedMode === opt.id ? A.accent : 'rgba(var(--ink),0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     {schedMode === opt.id && <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent }} />}
                   </div>
                   <div>
@@ -4465,7 +4734,7 @@ const AutomationScreen = ({ sessionId }) => {
 
   const handleRemoveTask = async (name) => {
     if (!window.confirm(`Remove scheduled task "${name}"?`)) return;
-    try { await API.removeScheduler(sessionId, name); await load(); } catch (e) { alert(e.message); }
+    try { await API.removeScheduler(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const handleAddCustom = async () => {
@@ -4481,7 +4750,7 @@ const AutomationScreen = ({ sessionId }) => {
     setTimeout(() => setCMsg(''), 3000);
   };
 
-  const toneBg = { good: 'rgba(34,197,94,0.08)', accent: 'rgba(59,130,246,0.08)', warn: 'rgba(245,158,11,0.08)', bad: 'rgba(239,68,68,0.08)', dim: 'rgba(255,255,255,0.03)' };
+  const toneBg = { good: 'rgba(34,197,94,0.08)', accent: 'rgba(59,130,246,0.08)', warn: 'rgba(245,158,11,0.08)', bad: 'rgba(239,68,68,0.08)', dim: 'rgba(var(--ink),0.03)' };
   const toneColor = { good: A.good, accent: A.accent, warn: A.warn, bad: A.bad, dim: A.textDim };
 
   return (
@@ -4499,7 +4768,7 @@ const AutomationScreen = ({ sessionId }) => {
       {/* tabs */}
       <div style={{ padding: '0 20px 10px', display: 'flex', gap: 6, flexShrink: 0 }}>
         {[{id:'recipes', label:'One-click recipes'}, {id:'tasks', label:`Active tasks (${tasks.length})`}].map(t => (
-          <button key={t.id} onClick={() => setActiveTab(t.id)} style={{ padding: '6px 14px', borderRadius: 8, border: `1px solid ${activeTab===t.id?A.accent:A.border}`, background: activeTab===t.id ? A.accentSoft : 'transparent', color: activeTab===t.id ? '#BFDBFE' : A.textDim, fontSize: 12, cursor: 'pointer' }}>{t.label}</button>
+          <button key={t.id} onClick={() => setActiveTab(t.id)} style={{ padding: '6px 14px', borderRadius: 8, border: `1px solid ${activeTab===t.id?A.accent:A.border}`, background: activeTab===t.id ? A.accentSoft : 'transparent', color: activeTab===t.id ? 'var(--accent-text)' : A.textDim, fontSize: 12, cursor: 'pointer' }}>{t.label}</button>
         ))}
       </div>
 
@@ -4518,8 +4787,8 @@ const AutomationScreen = ({ sessionId }) => {
                 return (
                   <ACard key={recipe.id} pad={16} style={{ border: `1px solid ${deployed ? toneColor[recipe.tone] : A.border}`, background: deployed ? toneBg[recipe.tone] : A.surface }}>
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 10 }}>
-                      <div style={{ width: 34, height: 34, borderRadius: 9, display: 'grid', placeItems: 'center', background: deployed ? toneBg[recipe.tone] : 'rgba(255,255,255,0.04)', flexShrink: 0 }}>
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke={deployed ? toneColor[recipe.tone] : A.textDim} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={recipe.icon}/></svg>
+                      <div style={{ width: 34, height: 34, borderRadius: 9, display: 'grid', placeItems: 'center', background: deployed ? toneBg[recipe.tone] : 'rgba(var(--ink),0.04)', flexShrink: 0 }}>
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: deployed ? toneColor[recipe.tone] : A.textDim }} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={recipe.icon}/></svg>
                       </div>
                       <div style={{ flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -4546,7 +4815,7 @@ const AutomationScreen = ({ sessionId }) => {
                   <div>
                     <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 4 }}>RouterOS script</div>
                     <textarea value={cScript} onChange={e => setCScript(e.target.value)} rows={4}
-                      style={{ width: '100%', resize: 'vertical', padding: 10, background: 'rgba(0,0,0,0.25)', border: `1px solid ${A.border}`, borderRadius: 8, color: '#86EFAC', fontFamily: A.mono, fontSize: 11, outline: 'none', boxSizing: 'border-box' }}
+                      style={{ width: '100%', resize: 'vertical', padding: 10, background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, color: 'var(--good-text)', fontFamily: A.mono, fontSize: 11, outline: 'none', boxSizing: 'border-box' }}
                       placeholder="/log info &quot;hello from XploBox&quot;;" />
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -4575,7 +4844,7 @@ const AutomationScreen = ({ sessionId }) => {
               <div key={t.name} style={{
                 display: 'grid', gridTemplateColumns: '160px 90px 90px 1fr 80px 80px',
                 padding: '10px 16px', borderBottom: i < tasks.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
                 opacity: t.disabled ? 0.5 : 1,
               }}>
                 <span style={{ fontSize: 11, fontWeight: 500, fontFamily: A.mono, color: A.text }}>{t.name}</span>
@@ -4585,7 +4854,7 @@ const AutomationScreen = ({ sessionId }) => {
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{t.runCount}</span>
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button onClick={() => handleToggleTask(t)} style={{ padding: '3px 8px', borderRadius: 5, border: `1px solid ${A.border}`, background: 'transparent', color: t.disabled ? A.good : A.warn, fontSize: 10, cursor: 'pointer' }}>{t.disabled ? 'Enable' : 'Pause'}</button>
-                  <button onClick={() => handleRemoveTask(t.name)} style={{ padding: '3px 6px', borderRadius: 5, border: 'none', background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', fontSize: 10, cursor: 'pointer' }}>✕</button>
+                  <button onClick={() => handleRemoveTask(t.name)} style={{ padding: '3px 6px', borderRadius: 5, border: 'none', background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', fontSize: 10, cursor: 'pointer' }}>✕</button>
                 </div>
               </div>
             ))}
@@ -4674,7 +4943,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
       {/* tabs */}
       <div style={{ padding: '0 20px 10px', display: 'flex', gap: 6, flexShrink: 0 }}>
         {[{id:'ping', label:'Ping / Latency'}, {id:'traceroute', label:'Traceroute'}, {id:'netwatch', label:`Netwatch (${netwatch.length})`}].map(t => (
-          <button key={t.id} onClick={() => setActiveTab(t.id)} style={{ padding: '6px 14px', borderRadius: 8, border: `1px solid ${activeTab===t.id?A.accent:A.border}`, background: activeTab===t.id ? A.accentSoft : 'transparent', color: activeTab===t.id ? '#BFDBFE' : A.textDim, fontSize: 12, cursor: 'pointer' }}>{t.label}</button>
+          <button key={t.id} onClick={() => setActiveTab(t.id)} style={{ padding: '6px 14px', borderRadius: 8, border: `1px solid ${activeTab===t.id?A.accent:A.border}`, background: activeTab===t.id ? A.accentSoft : 'transparent', color: activeTab===t.id ? 'var(--accent-text)' : A.textDim, fontSize: 12, cursor: 'pointer' }}>{t.label}</button>
         ))}
       </div>
 
@@ -4684,7 +4953,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
           {/* quick ping */}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input value={customHost} onChange={e => setCustomHost(e.target.value)} placeholder="Custom host (e.g. your-isp-gateway)"
-              style={{ flex: 1, padding: '7px 12px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }}
+              style={{ flex: 1, padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }}
               onKeyDown={e => e.key === 'Enter' && customHost && runPing(customHost)} />
             <ABtn kind="primary" onClick={runAll}>Ping all</ABtn>
           </div>
@@ -4728,7 +4997,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
         {activeTab === 'traceroute' && (<>
           <div style={{ display: 'flex', gap: 8 }}>
             <input value={traceHost} onChange={e => setTraceHost(e.target.value)} placeholder="Target host (e.g. 8.8.8.8 or google.com)"
-              style={{ flex: 1, padding: '7px 12px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }}
+              style={{ flex: 1, padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }}
               onKeyDown={e => e.key === 'Enter' && !tracing && runTrace()} />
             <ABtn kind="primary" onClick={runTrace} disabled={tracing || !traceHost.trim()}>{tracing ? 'Tracing…' : 'Trace route'}</ABtn>
           </div>
@@ -4741,11 +5010,11 @@ const NetworkHealthScreen = ({ sessionId }) => {
                 <div style={{ padding: 16, color: A.bad, fontSize: 11 }}>{traceResult.error}</div>
               ) : traceResult.hops?.length > 0 ? (
                 traceResult.hops.map((h, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 16, padding: '8px 16px', borderBottom: i < traceResult.hops.length - 1 ? `1px solid rgba(255,255,255,0.04)` : 'none', alignItems: 'center' }}>
+                  <div key={i} style={{ display: 'flex', gap: 16, padding: '8px 16px', borderBottom: i < traceResult.hops.length - 1 ? `1px solid rgba(var(--ink),0.04)` : 'none', alignItems: 'center' }}>
                     <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textFaint, minWidth: 24, textAlign: 'right' }}>{h.hop}</span>
                     <span style={{ fontSize: 11, fontFamily: A.mono, color: A.text, minWidth: 130 }}>{h.address}</span>
                     <span style={{ fontSize: 11, fontFamily: A.mono, color: h.rtt > 100 ? A.warn : A.good }}>{h.rtt} ms</span>
-                    <div style={{ flex: 1, height: 4, background: 'rgba(255,255,255,0.06)', borderRadius: 2, overflow: 'hidden' }}>
+                    <div style={{ flex: 1, height: 4, background: 'rgba(var(--ink),0.06)', borderRadius: 2, overflow: 'hidden' }}>
                       <div style={{ width: `${Math.min(100, h.rtt / 3)}%`, height: '100%', background: h.rtt > 100 ? A.warn : A.good }} />
                     </div>
                   </div>
@@ -4760,8 +5029,8 @@ const NetworkHealthScreen = ({ sessionId }) => {
         {activeTab === 'netwatch' && (<>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input value={nwHost} onChange={e => setNwHost(e.target.value)} placeholder="Host to monitor (e.g. ISP gateway 192.168.1.1)"
-              style={{ flex: 1, padding: '7px 12px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
-            <select value={nwInterval} onChange={e => setNwInterval(e.target.value)} style={{ padding: '7px 10px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontSize: 12 }}>
+              style={{ flex: 1, padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
+            <select value={nwInterval} onChange={e => setNwInterval(e.target.value)} style={{ padding: '7px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontSize: 12 }}>
               {['5s','10s','30s','1m','5m'].map(v => <option key={v} value={v}>{v}</option>)}
             </select>
             <ABtn kind="primary" onClick={handleAddNetwatch}>Add monitor</ABtn>
@@ -4778,13 +5047,13 @@ const NetworkHealthScreen = ({ sessionId }) => {
               <div key={w.id} style={{
                 display: 'grid', gridTemplateColumns: '160px 60px 80px 1fr 80px',
                 padding: '10px 16px', borderBottom: i < netwatch.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: A.text }}>{w.host}</span>
                 <APill tone={w.status === 'up' ? 'good' : w.status === 'down' ? 'bad' : 'dim'}>{w.status || '?'}</APill>
                 <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textDim }}>{w.interval}</span>
                 <span style={{ fontSize: 10, color: A.textFaint }}>{w.comment || '—'}</span>
-                <button onClick={() => API.removeNetwatch(sessionId, w.id).then(loadNetwatch)} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
+                <button onClick={() => API.removeNetwatch(sessionId, w.id).then(loadNetwatch)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
               </div>
             ))}
           </div>
@@ -4893,7 +5162,7 @@ const PortForwardScreen = ({ sessionId }) => {
                 <button key={p.label} onClick={() => selectPreset(p)} style={{
                   padding: '8px 6px', borderRadius: 8, border: `1px solid ${preset === p.label ? A.accent : A.border}`,
                   background: preset === p.label ? A.accentSoft : 'transparent',
-                  color: preset === p.label ? '#BFDBFE' : A.textDim, fontSize: 10, cursor: 'pointer', textAlign: 'center', lineHeight: 1.4,
+                  color: preset === p.label ? 'var(--accent-text)' : A.textDim, fontSize: 10, cursor: 'pointer', textAlign: 'center', lineHeight: 1.4,
                 }}>
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block', margin: '0 auto 4px' }}><path d={p.icon}/></svg>
                   {p.label}
@@ -4916,7 +5185,7 @@ const PortForwardScreen = ({ sessionId }) => {
                 <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 6 }}>Protocol</div>
                 <div style={{ display: 'flex', gap: 5 }}>
                   {['tcp', 'udp', 'tcp+udp'].map(p => (
-                    <button key={p} onClick={() => setProto(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${proto === p ? A.accent : A.border}`, background: proto === p ? A.accentSoft : 'transparent', color: proto === p ? '#BFDBFE' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
+                    <button key={p} onClick={() => setProto(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${proto === p ? A.accent : A.border}`, background: proto === p ? A.accentSoft : 'transparent', color: proto === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
                   ))}
                 </div>
               </div>
@@ -4942,7 +5211,7 @@ const PortForwardScreen = ({ sessionId }) => {
                   </div>
                 </div>
                 <APill tone={r.disabled ? 'dim' : 'good'}>{r.disabled ? 'off' : 'active'}</APill>
-                <button onClick={() => API.removeNat(sessionId, r.id).then(loadRules)} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
+                <button onClick={() => API.removeNat(sessionId, r.id).then(loadRules)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
               </div>
             ))}
           </div>
@@ -4999,8 +5268,7 @@ const AccessControlScreen = ({ sessionId }) => {
   };
 
   const handleRemove = async () => {
-    if (!confirm('Remove all access control rules? All ports will be open to everyone.')) return;
-    setApplying(true); setMsg(null);
+        setApplying(true); setMsg(null);
     try {
       await API.removeAccessControl(sessionId);
       setMsg({ ok: true, text: 'Access control rules removed' });
@@ -5049,7 +5317,7 @@ const AccessControlScreen = ({ sessionId }) => {
           <div style={{ display: 'flex', gap: 8 }}>
             {isActive && (
               <button onClick={handleRemove} disabled={applying}
-                style={{ padding: '7px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: '#FCA5A5', cursor: 'pointer' }}>
+                style={{ padding: '7px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--bad-text)', cursor: 'pointer' }}>
                 {applying ? '…' : 'Disable'}
               </button>
             )}
@@ -5061,13 +5329,13 @@ const AccessControlScreen = ({ sessionId }) => {
         </div>
 
         {msg && (
-          <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 7, fontSize: 12, background: msg.ok ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)', color: msg.ok ? '#86EFAC' : '#FCA5A5', border: `1px solid ${msg.ok ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}` }}>
+          <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 7, fontSize: 12, background: msg.ok ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)', color: msg.ok ? 'var(--good-text)' : 'var(--bad-text)', border: `1px solid ${msg.ok ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}` }}>
             {msg.text}
           </div>
         )}
 
         {/* Safety warning */}
-        <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 11, color: '#FCD34D' }}>
+        <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 11, color: 'var(--warn-text)' }}>
           ⚠ Make sure your current IP or subnet is in the Allowed IPs list before applying, or you will be locked out of the router.
         </div>
       </ACard>
@@ -5083,12 +5351,12 @@ const AccessControlScreen = ({ sessionId }) => {
               const on = selPorts.includes(p.port);
               return (
                 <div key={p.port} onClick={() => togglePort(p.port)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: on ? 'rgba(59,130,246,0.1)' : 'rgba(255,255,255,0.02)', border: `1px solid ${on ? A.accent : A.border}` }}>
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: on ? 'rgba(59,130,246,0.1)' : 'rgba(var(--ink),0.02)', border: `1px solid ${on ? A.accent : A.border}` }}>
                   <div style={{ width: 16, height: 16, borderRadius: 4, background: on ? A.accent : 'transparent', border: `2px solid ${on ? A.accent : A.border}`, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
                     {on && <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5L8 2.5" stroke="#fff" strokeWidth="1.5" fill="none" strokeLinecap="round"/></svg>}
                   </div>
                   <div style={{ flex: 1 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, fontFamily: A.mono, color: on ? '#93C5FD' : A.text }}>{p.port}</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, fontFamily: A.mono, color: on ? 'var(--accent-text)' : A.text }}>{p.port}</span>
                     <span style={{ fontSize: 12, color: A.textFaint, marginLeft: 8 }}>{p.name}</span>
                   </div>
                   <span style={{ fontSize: 10, color: A.textFaint }}>{p.desc}</span>
@@ -5100,8 +5368,8 @@ const AccessControlScreen = ({ sessionId }) => {
           {/* Brute force toggle */}
           <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${A.border}` }}>
             <div onClick={() => setBruteForce(v => !v)}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: bruteForce ? 'rgba(59,130,246,0.1)' : 'rgba(255,255,255,0.02)', border: `1px solid ${bruteForce ? A.accent : A.border}` }}>
-              <div style={{ width: 32, height: 18, borderRadius: 999, background: bruteForce ? A.accent : 'rgba(255,255,255,0.1)', position: 'relative', flexShrink: 0 }}>
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: bruteForce ? 'rgba(59,130,246,0.1)' : 'rgba(var(--ink),0.02)', border: `1px solid ${bruteForce ? A.accent : A.border}` }}>
+              <div style={{ width: 32, height: 18, borderRadius: 999, background: bruteForce ? A.accent : 'rgba(var(--ink),0.1)', position: 'relative', flexShrink: 0 }}>
                 <div style={{ width: 14, height: 14, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: bruteForce ? 16 : 2, transition: 'left 0.2s' }} />
               </div>
               <div>
@@ -5129,7 +5397,7 @@ const AccessControlScreen = ({ sessionId }) => {
               + Add
             </button>
           </div>
-          {addMsg && <div style={{ fontSize: 11, color: addMsg.ok ? '#86EFAC' : '#FCA5A5', marginBottom: 8 }}>{addMsg.text}</div>}
+          {addMsg && <div style={{ fontSize: 11, color: addMsg.ok ? 'var(--good-text)' : 'var(--bad-text)', marginBottom: 8 }}>{addMsg.text}</div>}
 
           {/* Allowed list */}
           {loading ? (
@@ -5139,12 +5407,12 @@ const AccessControlScreen = ({ sessionId }) => {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 320, overflowY: 'auto' }}>
               {(status.allowedIps || []).map(ip => (
-                <div key={ip.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 7, background: 'rgba(255,255,255,0.02)', border: `1px solid ${A.border}` }}>
+                <div key={ip.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 7, background: 'rgba(var(--ink),0.02)', border: `1px solid ${A.border}` }}>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#22C55E" strokeWidth="1.5" strokeLinecap="round"><circle cx="8" cy="8" r="6"/><path d="M5 8l2 2 4-4"/></svg>
                   <span style={{ flex: 1, fontFamily: A.mono, fontSize: 12 }}>{ip.address}</span>
                   {ip.comment && <span style={{ fontSize: 11, color: A.textFaint }}>{ip.comment}</span>}
                   <button onClick={() => handleRemoveIp(ip.id)}
-                    style={{ background: 'rgba(239,68,68,0.12)', color: '#FCA5A5', border: 'none', borderRadius: 5, padding: '3px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
+                    style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--bad-text)', border: 'none', borderRadius: 5, padding: '3px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
                 </div>
               ))}
             </div>
@@ -5177,12 +5445,12 @@ const AccessControlScreen = ({ sessionId }) => {
               <tbody>
                 {(status.blockedIps || []).map(ip => (
                   <tr key={ip.id} style={{ borderBottom: `1px solid ${A.border}` }}>
-                    <td style={{ padding: '7px 10px', fontFamily: A.mono, color: '#FCA5A5' }}>{ip.address}</td>
+                    <td style={{ padding: '7px 10px', fontFamily: A.mono, color: 'var(--bad-text)' }}>{ip.address}</td>
                     <td style={{ padding: '7px 10px', color: A.textFaint, fontFamily: A.mono, fontSize: 11 }}>{ip.list}</td>
                     <td style={{ padding: '7px 10px', color: A.textFaint }}>{ip.timeout || '—'}</td>
                     <td style={{ padding: '7px 10px' }}>
                       <button onClick={() => handleUnblock(ip.id)}
-                        style={{ background: 'rgba(34,197,94,0.1)', color: '#86EFAC', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 6, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
+                        style={{ background: 'rgba(34,197,94,0.1)', color: 'var(--good-text)', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 6, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
                         Unblock
                       </button>
                     </td>
@@ -5198,7 +5466,7 @@ const AccessControlScreen = ({ sessionId }) => {
       <ACard>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Generated RouterOS Script</div>
         <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 10 }}>Equivalent commands that will be applied to the router</div>
-        <pre style={{ background: 'rgba(0,0,0,0.3)', border: `1px solid ${A.border}`, borderRadius: 8, padding: 12, fontSize: 10.5, fontFamily: A.mono, color: '#93C5FD', overflowX: 'auto', lineHeight: 1.6 }}>{
+        <pre style={{ background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, padding: 12, fontSize: 10.5, fontFamily: A.mono, color: 'var(--accent-text)', overflowX: 'auto', lineHeight: 1.6 }}>{
 `/ip firewall address-list
 ${(status?.allowedIps || []).map(ip => `add list=allowed_ips address=${ip.address}${ip.comment ? ` comment="${ip.comment}"` : ''}`).join('\n') || '# (add IPs above)'}
 
@@ -5278,7 +5546,7 @@ const TerminalScreen = ({ sessionId }) => {
 
   const colorFor = (type) => {
     if (type === 'input')  return '#60A5FA';
-    if (type === 'error')  return '#FCA5A5';
+    if (type === 'error')  return 'var(--bad-text)';
     if (type === 'system') return '#6B7280';
     return '#D1FAE5';
   };
@@ -5293,7 +5561,7 @@ const TerminalScreen = ({ sessionId }) => {
         <ABtn kind="secondary" onClick={() => setHistory([])}>Clear</ABtn>
       </div>
 
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', margin: '0 20px 20px', background: '#0A0F1A', border: `1px solid ${A.border}`, borderRadius: 12, fontFamily: A.mono }} onClick={() => inputRef.current?.focus()}>
+      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', margin: '0 20px 20px', background: '#0A0F1A', colorScheme: 'dark', border: `1px solid ${A.border}`, borderRadius: 12, fontFamily: A.mono }} onClick={() => inputRef.current?.focus()}>
         {/* output area */}
         <div style={{ flex: 1, overflow: 'auto', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {history.map((h, i) => (
@@ -5307,7 +5575,7 @@ const TerminalScreen = ({ sessionId }) => {
         </div>
 
         {/* input row */}
-        <div style={{ borderTop: `1px solid rgba(255,255,255,0.07)`, padding: '10px 16px', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+        <div style={{ borderTop: `1px solid rgba(var(--ink),0.07)`, padding: '10px 16px', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
           <span style={{ color: '#4ADE80', fontSize: 12, flexShrink: 0 }}>[admin@MikroTik] &gt;</span>
           <input
             ref={inputRef}
@@ -5319,7 +5587,7 @@ const TerminalScreen = ({ sessionId }) => {
             autoFocus
             style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: '#F0F9FF', fontSize: 12, fontFamily: A.mono, caretColor: '#4ADE80' }}
           />
-          <button onClick={() => run(input)} disabled={busy || !input.trim()} style={{ background: 'rgba(59,130,246,0.2)', color: '#93C5FD', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 6, padding: '4px 12px', fontSize: 11, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy || !input.trim() ? 0.5 : 1 }}>Run</button>
+          <button onClick={() => run(input)} disabled={busy || !input.trim()} style={{ background: 'rgba(59,130,246,0.2)', color: 'var(--accent-text)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: 6, padding: '4px 12px', fontSize: 11, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy || !input.trim() ? 0.5 : 1 }}>Run</button>
         </div>
       </div>
     </div>
@@ -5363,7 +5631,7 @@ const UsersScreen = ({ sessionId }) => {
 
   const handleRemove = async (name) => {
     if (!window.confirm(`Remove user "${name}"? This cannot be undone.`)) return;
-    try { await API.removeUser(sessionId, name); await load(); } catch (e) { alert(e.message); }
+    try { await API.removeUser(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
@@ -5390,13 +5658,13 @@ const UsersScreen = ({ sessionId }) => {
               <div key={u.name} style={{
                 display: 'grid', gridTemplateColumns: '150px 100px 130px 1fr 80px',
                 padding: '11px 16px', borderBottom: i < users.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
                 <span style={{ fontSize: 12, fontWeight: 500, fontFamily: A.mono, color: u.disabled ? A.textFaint : A.text }}>{u.name}</span>
                 <APill tone={u.group === 'full' ? 'bad' : u.group === 'write' ? 'warn' : 'dim'}>{u.group}</APill>
                 <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{u.lastLogin || 'never'}</span>
                 <span style={{ fontSize: 11, color: A.textDim }}>{u.comment || '—'}</span>
-                <button onClick={() => handleRemove(u.name)} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
+                <button onClick={() => handleRemove(u.name)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
               </div>
             ))}
           </div>
@@ -5413,7 +5681,7 @@ const UsersScreen = ({ sessionId }) => {
                   <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 6 }}>Access group</div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {['read','write','full'].map(g => (
-                      <button key={g} onClick={() => setUGroup(g)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${uGroup === g ? A.accent : A.border}`, background: uGroup === g ? A.accentSoft : 'transparent', color: uGroup === g ? '#BFDBFE' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{g}</button>
+                      <button key={g} onClick={() => setUGroup(g)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${uGroup === g ? A.accent : A.border}`, background: uGroup === g ? A.accentSoft : 'transparent', color: uGroup === g ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{g}</button>
                     ))}
                   </div>
                 </div>
@@ -5433,15 +5701,12 @@ const UsersScreen = ({ sessionId }) => {
 };
 
 const SETTINGS_NAV = [
-  { id: 'general',    label: 'General',    sub: 'UI & behavior',   icon: 'M8 5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1.5 14s-.5-4 6.5-4 6.5 4 6.5 4' },
-  { id: 'connection', label: 'Connection', sub: 'SSH & auth',      icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
-  { id: 'alerts',     label: 'Alerts',     sub: 'Thresholds',      icon: 'M8 2l1.5 3 3.5.5-2.5 2.5.5 3.5L8 10l-3 1.5.5-3.5L3 5.5 6.5 5z' },
-  { id: 'display',    label: 'Display',    sub: 'Theme & layout',  icon: 'M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z' },
-  { id: 'backup',     label: 'Backup',     sub: 'Auto-save',       icon: 'M8 1v10M4 7l4 4 4-4M2 14h12' },
-  { id: 'security',   label: 'Security',   sub: 'Access control',  icon: 'M8 1l6 3v4c0 3.5-2.7 6.7-6 7-3.3-.3-6-3.5-6-7V4z' },
-  { id: 'updates',    label: 'Updates',    sub: 'Firmware',        icon: 'M8 3v6M5 6l3 3 3-3M3 13h10' },
+  { id: 'general',    label: 'General',    sub: 'Start screen · safety', icon: 'M8 5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1.5 14s-.5-4 6.5-4 6.5 4 6.5 4' },
+  { id: 'display',    label: 'Display',    sub: 'Theme · simple mode',   icon: 'M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z' },
+  { id: 'connection', label: 'Connection', sub: 'SSH & auth',            icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
+  { id: 'updates',    label: 'Updates',    sub: 'RouterOS version',      icon: 'M8 3v6M5 6l3 3 3-3M3 13h10' },
   { id: 'notifications', label: 'Notifications', sub: 'Telegram · Webhook', icon: 'M8 2a5 5 0 0 1 5 5v2l1 3H2l1-3V7a5 5 0 0 1 5-5zM6 13a2 2 0 0 0 4 0' },
-  { id: 'about',      label: 'About',      sub: 'XploBox v2',     icon: 'M8 7v2M8 5v.5M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
+  { id: 'about',      label: 'About',      sub: 'XploBox',               icon: 'M8 7v2M8 5v.5M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
 ];
 
 // ========== NOTIFICATIONS PANEL ==========
@@ -5593,8 +5858,7 @@ const VlanScreen = ({ sessionId }) => {
   };
 
   const handleRemove = async (name) => {
-    if (!confirm(`Remove VLAN "${name}"?`)) return;
-    try { await API.removeVlan(sessionId, name); load(); }
+        try { await API.removeVlan(sessionId, name); load(); }
     catch (e) { setMsg(e.message); }
   };
 
@@ -5685,13 +5949,89 @@ const VlanScreen = ({ sessionId }) => {
   );
 };
 
-const SettingsScreen = ({ sessionId, router }) => {
+const START_PAGES = [
+  { id: 'Dashboard', label: 'Home / Dashboard' },
+  { id: 'Clients',   label: 'Connected devices' },
+  { id: 'Interfaces', label: 'Interfaces' },
+  { id: 'Logs',      label: 'Logs' },
+];
+
+const ChoiceList = ({ options, value, onChange }) => (
+  <div role="radiogroup" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    {options.map(opt => {
+      const on = value === opt.id;
+      return (
+        <div key={opt.id} role="radio" aria-checked={on} tabIndex={0} onClick={() => onChange(opt.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onChange(opt.id); } }}
+          style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 8, border: `1px solid ${on ? A.accent : A.border}`, background: on ? A.accentSoft : A.surface, cursor: 'pointer', transition: 'all 0.15s' }}>
+          <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${on ? A.accent : 'rgba(var(--ink),0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            {on && <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent }} />}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 500, color: A.text }}>{opt.label}</div>
+            {opt.sub && <div style={{ fontSize: 11, color: A.textFaint, marginTop: 1 }}>{opt.sub}</div>}
+          </div>
+        </div>
+      );
+    })}
+  </div>
+);
+
+const UpdatesPanel = ({ sessionId }) => {
+  const [info, setInfo] = React.useState(null);
+  const [busy, setBusy] = React.useState('');
+  const [msg, setMsg] = React.useState('');
+  const load = async (check) => {
+    setBusy(check ? 'check' : 'load'); setMsg('');
+    try { setInfo(await API.getUpdateInfo(sessionId, check)); }
+    catch (e) { setMsg(e.message); }
+    finally { setBusy(''); }
+  };
+  React.useEffect(() => { load(false); }, [sessionId]);
+  const install = async () => {
+    const ok = await UI.confirm(`Install RouterOS ${info.latest}? XploBox first saves a backup on the MikroTik. The device then downloads the update and reboots, so the internet will be down for about 3 minutes.`, { title: 'Update RouterOS?', okLabel: 'Update now', danger: false, destructive: false });
+    if (!ok) return;
+    setBusy('install');
+    try { const r = await API.installUpdate(sessionId); setMsg(r.message); UI.toast(r.message, r.success ? 'good' : 'info'); }
+    catch (e) { setMsg(e.message); }
+    finally { setBusy(''); }
+  };
+  return (
+    <ACard pad={16}>
+      <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 4 }}>RouterOS on your MikroTik</div>
+      <div style={{ fontSize: 11.5, color: A.textFaint, marginBottom: 14 }}>XploBox asks the MikroTik to check MikroTik's update server. Nothing is installed without your confirmation.</div>
+      {!info && busy && <ASkeleton height={60} />}
+      {info && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 14 }}>
+          {[['Installed', info.installed || '—'], ['Latest available', info.latest || 'press “Check now”'], ['Channel', info.channel], ['Firmware', info.firmware?.current ? `${info.firmware.current}${info.firmware.upgradeAvailable ? ` → ${info.firmware.upgrade}` : ''}` : '—']].map(([k, v]) => (
+            <div key={k} style={{ padding: '10px 12px', borderRadius: 9, background: A.surface, border: `1px solid ${A.border}` }}>
+              <div style={{ fontSize: 10.5, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{k}</div>
+              <div style={{ fontSize: 14, fontWeight: 600, marginTop: 3, fontFamily: A.mono }}>{v}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {info && (info.updateAvailable
+        ? <AAlert tone="warn" title={`RouterOS ${info.latest} is available`}>Updates bring security fixes. Install when a few minutes without internet are acceptable.</AAlert>
+        : info.latest ? <AAlert tone="good" title="Up to date">Your MikroTik runs the latest {info.channel} RouterOS.</AAlert> : null)}
+      {msg && <div style={{ marginTop: 10, fontSize: 12, color: A.textDim }}>{msg}</div>}
+      <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+        <ABtn kind="secondary" onClick={() => load(true)} disabled={!!busy}>{busy === 'check' ? 'Checking…' : 'Check now'}</ABtn>
+        {info?.updateAvailable && <ABtn kind="primary" onClick={install} disabled={!!busy}>{busy === 'install' ? 'Starting…' : `Update to ${info.latest}`}</ABtn>}
+      </div>
+    </ACard>
+  );
+};
+
+const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
   const [activeSection, setActiveSection] = React.useState('general');
-  const [defaultMode, setDefaultMode]     = React.useState('dashboard');
-  const [confirmDel, setConfirmDel]       = React.useState(true);
-  const [confirmReboot, setConfirmReboot] = React.useState(true);
-  const [telemetry, setTelemetry]         = React.useState(false);
-  const [autoRefresh, setAutoRefresh]     = React.useState(true);
+  const [startPage, setStartPageState]    = React.useState(() => Prefs.get('startPage', 'Dashboard'));
+  const [confirmDel, setConfirmDelState]  = React.useState(() => Prefs.get('confirmDestructive', true));
+  const [themePref, setThemePref]         = React.useState(Theme.get());
+  const [appVersion, setAppVersion]       = React.useState('');
+  const setStartPage = (v) => { setStartPageState(v); Prefs.set('startPage', v); };
+  const setConfirmDel = (v) => { setConfirmDelState(v); Prefs.set('confirmDestructive', v); };
+  const setTheme = (v) => { setThemePref(v); Theme.set(v); };
+  React.useEffect(() => { fetch('/api/health').then(r => r.json()).then(d => setAppVersion(d.version || '')).catch(() => {}); }, []);
   // connection fields
   const [host, setHost]         = React.useState(router?.host || '');
   const [port, setPort]         = React.useState(router?.port || 22);
@@ -5714,27 +6054,25 @@ const SettingsScreen = ({ sessionId, router }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      {/* top bar */}
       <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
         <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Settings</div>
-        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Configure XploBox preferences</div>
+        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>XploBox preferences are stored in this browser. Router settings live on the MikroTik.</div>
       </div>
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', padding: '0 20px 20px', gap: 12 }}>
-        {/* left nav */}
         <div style={{ width: 196, flexShrink: 0 }}>
           <ACard pad={6}>
             {SETTINGS_NAV.map(item => (
-              <div key={item.id} onClick={() => setActiveSection(item.id)} style={{
+              <div key={item.id} role="button" tabIndex={0} onClick={() => setActiveSection(item.id)} onKeyDown={e => { if (e.key === 'Enter') setActiveSection(item.id); }} style={{
                 display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 8,
                 cursor: 'pointer', background: activeSection === item.id ? A.accentSoft : 'transparent',
-                marginBottom: 2, transition: 'background 0.15s',
+                transition: 'background 0.15s',
               }}>
-                <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke={activeSection === item.id ? A.accent : A.textFaint} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: activeSection === item.id ? A.accent : A.textFaint, flexShrink: 0 }} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
                   <path d={item.icon} />
                 </svg>
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: activeSection === item.id ? '#BFDBFE' : A.text }}>{item.label}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: activeSection === item.id ? 'var(--accent-text)' : A.text }}>{item.label}</div>
                   <div style={{ fontSize: 10, color: A.textFaint }}>{item.sub}</div>
                 </div>
               </div>
@@ -5742,54 +6080,42 @@ const SettingsScreen = ({ sessionId, router }) => {
           </ACard>
         </div>
 
-        {/* right content */}
-        <div style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           {activeSection === 'general' && <>
             <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Default start screen</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {[{id:'dashboard',label:'Dashboard'},{id:'interfaces',label:'Interfaces'},{id:'logs',label:'Logs'}].map(opt => (
-                  <div key={opt.id} onClick={() => setDefaultMode(opt.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 8, border: `1px solid ${defaultMode === opt.id ? A.accent : A.border}`, background: defaultMode === opt.id ? A.accentSoft : A.surface, cursor: 'pointer', transition: 'all 0.15s' }}>
-                    <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${defaultMode === opt.id ? A.accent : 'rgba(255,255,255,0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      {defaultMode === opt.id && <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent }} />}
-                    </div>
-                    <span style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{opt.label}</span>
-                  </div>
-                ))}
-              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Open this screen after login</div>
+              <ChoiceList options={START_PAGES} value={startPage} onChange={setStartPage} />
             </ACard>
-
             <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Confirmations</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <AToggleRow label="Confirm destructive actions" sub="Delete rules, remove users" on={confirmDel} onChange={setConfirmDel} />
-                <AToggleRow label="Confirm reboot / shutdown"  sub="Router power actions"     on={confirmReboot} onChange={setConfirmReboot} />
-                <AToggleRow label="Auto-refresh data"          sub="Every 5 seconds"           on={autoRefresh} onChange={setAutoRefresh} />
-              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Safety</div>
+              <AToggleRow label="Ask before removing things" sub="Rules, users, addresses, queues, VLANs…" on={confirmDel} onChange={setConfirmDel} />
             </ACard>
+          </>}
 
+          {activeSection === 'display' && <>
             <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Telemetry</div>
-              <AToggleRow label="Send anonymous usage data" sub="Helps improve XploBox" on={telemetry} onChange={setTelemetry} />
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Theme</div>
+              <ChoiceList value={themePref} onChange={setTheme} options={[
+                { id: 'dark', label: 'Dark' }, { id: 'light', label: 'Light' }, { id: 'system', label: 'Same as this device', sub: 'Follows your phone or computer setting' },
+              ]} />
             </ACard>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <APill tone="good">changes saved automatically</APill>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <ABtn kind="secondary" onClick={() => { setDefaultMode('dashboard'); setConfirmDel(true); setConfirmReboot(true); setAutoRefresh(true); setTelemetry(false); }}>Reset to defaults</ABtn>
-                <ABtn kind="primary" onClick={() => {}}>Done</ABtn>
-              </div>
-            </div>
+            <ACard pad={16}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Menu</div>
+              <ChoiceList value={simpleMode ? 'simple' : 'expert'} onChange={v => onToggleMode && onToggleMode(v === 'simple')} options={[
+                { id: 'simple', label: 'Simple', sub: 'Everyday tasks in plain language' },
+                { id: 'expert', label: 'Expert', sub: 'Every RouterOS feature XploBox supports' },
+              ]} />
+            </ACard>
           </>}
 
           {activeSection === 'connection' && <>
             <ACard pad={16}>
               <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Current connection</div>
               {[
-                { label: 'Host',     val: router?.host     || 'N/A', mono: true },
+                { label: 'MikroTik', val: router?.host     || 'N/A', mono: true },
                 { label: 'Port',     val: router?.port     || 'N/A' },
                 { label: 'Username', val: router?.username || 'N/A' },
-                { label: 'Session',  val: sessionId ? sessionId.substring(0, 8) + '…' : 'N/A', mono: true },
+                { label: 'Method',   val: router?.connectionType === 'api' ? 'RouterOS API' : 'SSH' },
               ].map(row => (
                 <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '7px 0', borderBottom: `1px solid ${A.border}` }}>
                   <span style={{ fontSize: 11, color: A.textFaint }}>{row.label}</span>
@@ -5799,7 +6125,7 @@ const SettingsScreen = ({ sessionId, router }) => {
             </ACard>
 
             <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Reconnect to router</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Reconnect to a MikroTik</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <ALabeledField label="Host / IP" value={host}     onChange={e => setHost(e.target.value)} mono />
                 <ALabeledField label="SSH Port"  value={port}     onChange={e => setPort(e.target.value)} type="number" />
@@ -5811,12 +6137,24 @@ const SettingsScreen = ({ sessionId, router }) => {
             </ACard>
           </>}
 
+          {activeSection === 'updates' && <UpdatesPanel sessionId={sessionId} />}
+
           {activeSection === 'notifications' && <NotificationsPanel sessionId={sessionId} />}
 
-          {!['general','connection','notifications'].includes(activeSection) && (
-            <ACard pad={32}>
-              <div style={{ textAlign: 'center', color: A.textFaint, fontSize: 13 }}>
-                {SETTINGS_NAV.find(n => n.id === activeSection)?.label} settings coming soon
+          {activeSection === 'about' && (
+            <ACard pad={20}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 11, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center' }}><XploBoxMark size={22} color="#fff" /></div>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 600 }}>XploBox {appVersion && <span style={{ fontSize: 12, color: A.textFaint, fontFamily: A.mono }}>v{appVersion}</span>}</div>
+                  <div style={{ fontSize: 12, color: A.textDim }}>Easy MikroTik Manager</div>
+                </div>
+              </div>
+              <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.6 }}>
+                XploBox is a management tool for MikroTik devices running RouterOS, like WinBox but easy. It talks to your MikroTik over SSH or the RouterOS API and changes its configuration for you. XploBox does not route any traffic itself; your MikroTik does.
+              </div>
+              <div style={{ fontSize: 12, color: A.textFaint, lineHeight: 1.6, marginTop: 12 }}>
+                Your router password is only used to open the connection and is never stored on disk. XploBox runs on your own computer and does not send data anywhere else.
               </div>
             </ACard>
           )}
@@ -5937,7 +6275,7 @@ const IpAddressesScreen = ({ sessionId }) => {
             <div style={{ display: 'flex', gap: 8 }}>
               {ip.disabled && <APill tone="dim">Disabled</APill>}
               <button onClick={() => handleRemove(ip.id)} style={{
-                background: 'rgba(239,68,68,0.2)', color: '#FCA5A5', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500
+                background: 'rgba(239,68,68,0.2)', color: 'var(--bad-text)', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500
               }}>Remove</button>
             </div>
           </div>
@@ -6064,7 +6402,7 @@ const RoutesScreen = ({ sessionId }) => {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <APill tone={route.disabled ? 'dim' : 'good'}>{route.distance}</APill>
                       <button onClick={() => handleDelete(route.id)} style={{
-                        background: 'rgba(239,68,68,0.2)', color: '#FCA5A5', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500, minWidth: 60
+                        background: 'rgba(239,68,68,0.2)', color: 'var(--bad-text)', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500, minWidth: 60
                       }}>Delete</button>
                     </div>
                   </div>
@@ -6152,7 +6490,7 @@ const DnsScreen = ({ sessionId }) => {
   };
 
   const handleRemoveStatic = async (id) => {
-    try { await API.removeDnsStatic(sessionId, id); await load(); } catch (e) { alert(e.message); }
+    try { await API.removeDnsStatic(sessionId, id); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
@@ -6177,9 +6515,9 @@ const DnsScreen = ({ sessionId }) => {
             <div style={{ padding: '12px 16px', borderBottom: `1px solid ${A.border}`, background: 'rgba(59,130,246,0.04)' }}>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                 <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="hostname or domain (e.g. youtube.com)"
-                  style={{ flex: 2, padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
+                  style={{ flex: 2, padding: '6px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
                 <input value={newAddr} onChange={e => setNewAddr(e.target.value)} placeholder="0.0.0.0 or IP"
-                  style={{ flex: 1, padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
+                  style={{ flex: 1, padding: '6px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 11, color: A.textDim }}>
@@ -6205,12 +6543,12 @@ const DnsScreen = ({ sessionId }) => {
               <div key={s.id || i} style={{
                 display: 'grid', gridTemplateColumns: '1fr 130px 80px 90px',
                 padding: '10px 16px', borderBottom: i < statics.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent', alignItems: 'center',
+                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
                 <span style={{ fontSize: 12, fontFamily: A.mono, color: s.disabled ? A.textFaint : A.text }}>{s.name}</span>
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: s.address === '0.0.0.0' ? A.bad : A.good }}>{s.address || '—'}</span>
                 <APill tone={s.matchSubdomain ? 'accent' : 'dim'}>{s.matchSubdomain ? 'yes' : 'no'}</APill>
-                <button onClick={() => handleRemoveStatic(s.id)} style={{ background: 'rgba(239,68,68,0.15)', color: '#FCA5A5', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
+                <button onClick={() => handleRemoveStatic(s.id)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
               </div>
             ))}
           </div>
@@ -6222,7 +6560,7 @@ const DnsScreen = ({ sessionId }) => {
             <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>DNS Servers</div>
             <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
               <input value={newServer} onChange={e => setNewServer(e.target.value)} placeholder="8.8.8.8"
-                style={{ flex: 1, padding: '6px 10px', background: 'rgba(0,0,0,0.2)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
+                style={{ flex: 1, padding: '6px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
               <ABtn kind="secondary" onClick={() => {
                 if (newServer && /^\d+\.\d+\.\d+\.\d+$/.test(newServer.trim())) {
                   setServers(p => [...p, newServer.trim()]);
@@ -6231,7 +6569,7 @@ const DnsScreen = ({ sessionId }) => {
               }}>Add</ABtn>
             </div>
             {servers.map(ip => (
-              <div key={ip} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', background: 'rgba(0,0,0,0.15)', borderRadius: 6, marginBottom: 5 }}>
+              <div key={ip} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', background: 'var(--sunken)', borderRadius: 6, marginBottom: 5 }}>
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: A.text }}>{ip}</span>
                 <button onClick={() => setServers(p => p.filter(s => s !== ip))} style={{ background: 'none', border: 'none', color: A.bad, cursor: 'pointer', fontSize: 14, lineHeight: 1 }}>×</button>
               </div>
@@ -6291,7 +6629,7 @@ const NatScreen = ({ sessionId }) => {
       const data = await API.getNat(sessionId);
       setRules(data);
     } catch (err) {
-      alert('Error: ' + err.message);
+      UI.toast(err.message, 'bad');
     }
   };
 
@@ -6302,7 +6640,7 @@ const NatScreen = ({ sessionId }) => {
       const data = await API.getNat(sessionId);
       setRules(data);
     } catch (err) {
-      alert('Error: ' + err.message);
+      UI.toast(err.message, 'bad');
     }
   };
 
@@ -6365,7 +6703,7 @@ const NatScreen = ({ sessionId }) => {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <APill tone={rule.disabled ? 'dim' : 'good'}>{rule.srcAddress || 'all'}</APill>
                       <button onClick={() => handleDelete(rule.id)} style={{
-                        background: 'rgba(239,68,68,0.2)', color: '#FCA5A5', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500, minWidth: 60
+                        background: 'rgba(239,68,68,0.2)', color: 'var(--bad-text)', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500, minWidth: 60
                       }}>Delete</button>
                     </div>
                   </div>
@@ -6403,7 +6741,7 @@ const QS_LAN_PRESETS = ['192.168.88.1/24', '192.168.1.1/24', '192.168.0.1/24', '
 const QS_ROLE = {
   wan:  { label: 'INTERNET',  color: '#F59E0B', bg: 'rgba(245,158,11,0.16)', text: 'Cable from your modem / ISP' },
   lan:  { label: 'HOME',      color: '#3B82F6', bg: 'rgba(59,130,246,0.16)', text: 'Computers, Wi-Fi access points, switches' },
-  keep: { label: 'UNCHANGED', color: 'rgba(230,234,242,0.42)', bg: 'rgba(255,255,255,0.04)', text: 'Leave this port as it is' },
+  keep: { label: 'UNCHANGED', color: 'rgba(230,234,242,0.42)', bg: 'rgba(var(--ink),0.04)', text: 'Leave this port as it is' },
 };
 
 const qsIpToInt = (ip) => ip.split('.').reduce((a, o) => ((a << 8) + parseInt(o, 10)) >>> 0, 0);
@@ -6458,7 +6796,7 @@ const QsChoice = ({ active, title, desc, badge, onClick }) => (
 );
 
 const QsHint = ({ children, tone = 'info' }) => {
-  const t = { info: ['rgba(59,130,246,0.08)', 'rgba(59,130,246,0.25)', '#BFDBFE'], warn: ['rgba(245,158,11,0.08)', 'rgba(245,158,11,0.3)', '#FCD34D'], bad: ['rgba(239,68,68,0.08)', 'rgba(239,68,68,0.3)', '#FCA5A5'], good: ['rgba(34,197,94,0.08)', 'rgba(34,197,94,0.3)', '#86EFAC'] }[tone];
+  const t = { info: ['rgba(59,130,246,0.08)', 'rgba(59,130,246,0.25)', 'var(--accent-text)'], warn: ['rgba(245,158,11,0.08)', 'rgba(245,158,11,0.3)', 'var(--warn-text)'], bad: ['rgba(239,68,68,0.08)', 'rgba(239,68,68,0.3)', 'var(--bad-text)'], good: ['rgba(34,197,94,0.08)', 'rgba(34,197,94,0.3)', 'var(--good-text)'] }[tone];
   return <div style={{ padding: '10px 14px', borderRadius: 10, background: t[0], border: `1px solid ${t[1]}`, color: t[2], fontSize: 12.5, lineHeight: 1.55 }}>{children}</div>;
 };
 
@@ -6477,7 +6815,7 @@ const QsRouterPanel = ({ ports, roles, onCycle, model }) => (
             <button key={p.name} onClick={() => onCycle(p.name)} title={`${p.name}${p.label ? ' — ' + p.label : ''}`}
               aria-label={`Port ${qsPortShort(p.name)}: ${r.label}. Click to change.`}
               style={{ width: isSfp ? 74 : 58, padding: '8px 4px 6px', borderRadius: 9, border: `1.5px solid ${r.color}`, background: r.bg, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, fontFamily: A.ui }}>
-              <div style={{ width: isSfp ? 46 : 30, height: 22, borderRadius: 3, background: '#0a0e16', border: '1px solid rgba(255,255,255,0.15)', position: 'relative' }}>
+              <div style={{ width: isSfp ? 46 : 30, height: 22, borderRadius: 3, background: '#0a0e16', border: '1px solid rgba(var(--ink),0.15)', position: 'relative' }}>
                 {p.running && <span style={{ position: 'absolute', top: 3, right: 3, width: 5, height: 5, borderRadius: 999, background: A.good }} />}
               </div>
               <span style={{ fontSize: 12, fontWeight: 700, color: A.text }}>{qsPortShort(p.name)}</span>
@@ -6668,7 +7006,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
                     {s.deferred && <APill tone="dim">finishing in background</APill>}
                   </div>
                   {s.cmds && s.cmds.filter(c => !c.ok).map((c, j) => (
-                    <div key={j} style={{ marginLeft: 30, marginTop: 6, fontSize: 11.5, fontFamily: A.mono, color: c.optional ? A.textFaint : '#FCA5A5' }}>
+                    <div key={j} style={{ marginLeft: 30, marginTop: 6, fontSize: 11.5, fontFamily: A.mono, color: c.optional ? A.textFaint : 'var(--bad-text)' }}>
                       {c.optional ? 'skipped (not supported on this router): ' : 'router said: '}{c.out}
                     </div>
                   ))}
@@ -6756,7 +7094,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
             <div key={s} onClick={() => { if (i < step && !applying) setStep(i); }}
               style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: i === step ? A.text : i < step ? A.textDim : A.textFaint, cursor: i < step ? 'pointer' : 'default' }}>
               <span style={{ width: 20, height: 20, borderRadius: 999, display: 'grid', placeItems: 'center', fontSize: 10.5, fontWeight: 700,
-                background: i < step ? 'rgba(34,197,94,0.15)' : i === step ? A.accent : 'rgba(255,255,255,0.06)',
+                background: i < step ? 'rgba(34,197,94,0.15)' : i === step ? A.accent : 'rgba(var(--ink),0.06)',
                 color: i < step ? A.good : i === step ? '#fff' : A.textFaint }}>{i < step ? '✓' : i + 1}</span>
               {s}
               {i < QS_STEPS.length - 1 && <span style={{ width: 18, height: 1, background: A.border, marginLeft: 2 }} />}
@@ -6880,7 +7218,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
               {newPw && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div style={{ flex: 1, display: 'flex', gap: 4 }}>
-                    {[0, 1, 2, 3].map(i => <div key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i < pwScore ? [A.bad, A.warn, A.warn, A.good][pwScore - 1] : 'rgba(255,255,255,0.08)' }} />)}
+                    {[0, 1, 2, 3].map(i => <div key={i} style={{ flex: 1, height: 4, borderRadius: 2, background: i < pwScore ? [A.bad, A.warn, A.warn, A.good][pwScore - 1] : 'rgba(var(--ink),0.08)' }} />)}
                   </div>
                   <span style={{ fontSize: 11.5, color: A.textDim, width: 70 }}>{['Too weak', 'Weak', 'OK', 'Good', 'Strong'][pwScore]}</span>
                 </div>
@@ -6920,7 +7258,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
                 {showCmds && preview.steps.map(s => (
                   <div key={s.id} style={{ padding: '10px 16px', borderTop: `1px solid ${A.border}` }}>
                     <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{s.title}</div>
-                    <pre style={{ margin: 0, fontSize: 11, fontFamily: A.mono, color: '#86EFAC', whiteSpace: 'pre-wrap', wordBreak: 'break-all', lineHeight: 1.6 }}>{s.cmds.join('\n')}</pre>
+                    <pre style={{ margin: 0, fontSize: 11, fontFamily: A.mono, color: 'var(--good-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', lineHeight: 1.6 }}>{s.cmds.join('\n')}</pre>
                   </div>
                 ))}
               </ACard>
@@ -6974,10 +7312,32 @@ const App = () => {
   const [page, setPage] = React.useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('xplobox_session') || 'null');
-      if (saved?.sessionId && Date.now() - saved.ts < 6 * 3600 * 1000) return 'Dashboard';
+      if (saved?.sessionId && Date.now() - saved.ts < 6 * 3600 * 1000) return Prefs.get('startPage', 'Dashboard');
     } catch {}
     return 'Login';
   });
+  const isMobile = useIsMobile();
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [serverDown, setServerDown] = React.useState(false);
+  const [themePref, setThemePref] = React.useState(Theme.get());
+  React.useEffect(() => {
+    const down = () => setServerDown(true);
+    const up = () => setServerDown(false);
+    const theme = (e) => setThemePref(e.detail);
+    window.addEventListener('xplobox:offline', down);
+    window.addEventListener('xplobox:online', up);
+    window.addEventListener('xplobox:theme', theme);
+    return () => { window.removeEventListener('xplobox:offline', down); window.removeEventListener('xplobox:online', up); window.removeEventListener('xplobox:theme', theme); };
+  }, []);
+  // While the server is unreachable, keep probing so the banner clears by itself.
+  React.useEffect(() => {
+    if (!serverDown) return;
+    const t = setInterval(() => { fetch('/api/health').then(r => { if (r.ok) setServerDown(false); }).catch(() => {}); }, 4000);
+    return () => clearInterval(t);
+  }, [serverDown]);
+  const navigate = (p) => { setPage(p); setDrawerOpen(false); };
+  const cycleTheme = () => Theme.set(Theme.resolve(themePref) === 'dark' ? 'light' : 'dark');
+
   const [alerts, setAlerts] = React.useState([]);
   const [history, setHistory] = React.useState(() => AlertUtils.loadHistory());
   const [showHistory, setShowHistory] = React.useState(false);
@@ -7056,8 +7416,8 @@ const App = () => {
     if (!sessionId && page !== 'Login') return null;
     switch (page) {
       case 'Login':       return <LoginScreen setPage={setPage} setSessionId={setSessionId} setRouter={setRouter} />;
-      case 'QuickSetup':  return <QuickSetupScreen sessionId={sessionId} onNavigate={setPage} />;
-      case 'Dashboard':   return <DashboardScreen sessionId={sessionId} router={router} onNavigate={setPage} />;
+      case 'QuickSetup':  return <QuickSetupScreen sessionId={sessionId} onNavigate={navigate} />;
+      case 'Dashboard':   return <DashboardScreen sessionId={sessionId} router={router} onNavigate={navigate} />;
       case 'Interfaces':  return <InterfacesScreen sessionId={sessionId} />;
       case 'IP Addresses':return <IpAddressesScreen sessionId={sessionId} />;
       case 'Routes':      return <RoutesScreen sessionId={sessionId} />;
@@ -7080,12 +7440,12 @@ const App = () => {
       case 'AccessControl': return <AccessControlScreen sessionId={sessionId} />;
       case 'Terminal':      return <TerminalScreen sessionId={sessionId} />;
       case 'VLANs':         return <VlanScreen sessionId={sessionId} />;
-      case 'Settings':      return <SettingsScreen sessionId={sessionId} router={router} />;
+      case 'Settings':      return <SettingsScreen sessionId={sessionId} router={router} simpleMode={simpleMode} onToggleMode={toggleMode} />;
       default:            return null;
     }
   };
 
-  if (page === 'Login') return renderScreen();
+  if (page === 'Login') return <>{renderScreen()}<DialogHost /></>;
 
   const pageLabelMap = Object.fromEntries(NAV_ITEMS.map(i => [i.page, simpleMode && i.simple ? i.simple[0] : i.label]));
   const pageLabel = pageLabelMap[page] || page;
@@ -7095,38 +7455,63 @@ const App = () => {
       <div style={{ width: '100%', height: '100%', background: A.bgLayered, color: A.text, display: 'flex', flexDirection: 'column', fontFamily: A.ui, fontSize: 13, letterSpacing: '-0.005em', overflow: 'hidden' }}>
 
         {/* ── Title bar ── */}
-        <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'rgba(7,11,20,0.5)', padding: '0 12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: 12 }}>
+        <div style={{ height: isMobile ? 48 : 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'var(--bar)', padding: '0 12px', gap: 6 }}>
+          {isMobile && (
+            <button aria-label="Open menu" onClick={() => setDrawerOpen(true)} style={{ width: 36, height: 36, display: 'grid', placeItems: 'center', background: 'none', border: 'none', color: A.text, cursor: 'pointer', borderRadius: 8 }}>
+              <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
+            </button>
+          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: isMobile ? 14 : 12, minWidth: 0 }}>
             <XploBoxMark size={14} color={A.accent} />
             <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
             <span style={{ color: A.textFaint }}>·</span>
             <span>{pageLabel}</span>
           </div>
           <div style={{ flex: 1 }} />
-          <button onClick={() => setShowHistory(!showHistory)} style={{ background: 'none', border: 'none', color: alerts.length > 0 ? A.warn : A.textFaint, cursor: 'pointer', fontSize: 11, padding: '2px 8px', borderRadius: 6, fontFamily: A.ui, position: 'relative' }}>
+          <button aria-label={Theme.resolve(themePref) === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title="Light / dark theme" onClick={cycleTheme} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', padding: isMobile ? 8 : '2px 8px', borderRadius: 6, display: 'grid', placeItems: 'center' }}>
+            {Theme.resolve(themePref) === 'dark'
+              ? <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/></svg>
+              : <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7z"/></svg>}
+          </button>
+          <button aria-label="Alert history" onClick={() => setShowHistory(!showHistory)} style={{ background: 'none', border: 'none', color: alerts.length > 0 ? A.warn : A.textFaint, cursor: 'pointer', fontSize: 11, padding: '2px 8px', borderRadius: 6, fontFamily: A.ui, position: 'relative' }}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M8 1a5 5 0 0 1 5 5v2l1 2H2l1-2V6a5 5 0 0 1 5-5zM6 13a2 2 0 0 0 4 0"/></svg>
-            {alerts.length > 0 && <span style={{ position: 'absolute', top: 0, right: 4, width: 7, height: 7, borderRadius: 999, background: A.warn, border: `2px solid rgba(7,11,20,0.9)` }} />}
+            {alerts.length > 0 && <span style={{ position: 'absolute', top: 0, right: 4, width: 7, height: 7, borderRadius: 999, background: A.warn, border: `2px solid var(--modal)` }} />}
           </button>
         </div>
 
+        {serverDown && (
+          <div role="alert" style={{ flex: '0 0 auto', padding: '8px 14px', background: 'rgba(245,158,11,0.14)', borderBottom: '1px solid rgba(245,158,11,0.35)', color: 'var(--warn-text)', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: A.warn, animation: 'pulse 1.2s infinite' }} />
+            Lost contact with the XploBox server. Reconnecting automatically…
+          </div>
+        )}
+
         {/* ── Main layout ── */}
-        <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-          <ASidebar
-            active={page}
-            router={router}
-            onNavigate={setPage}
-            onLogout={handleLogout}
-            alertCount={alerts.length}
-            simpleMode={simpleMode}
-            onToggleMode={toggleMode}
-          />
-          <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
+          {(!isMobile || drawerOpen) && (
+            <>
+              {isMobile && <div onClick={() => setDrawerOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 900, animation: 'fadeIn 0.15s ease' }} />}
+              <div style={isMobile ? { position: 'fixed', top: 0, bottom: 0, left: 0, zIndex: 901, display: 'flex', background: A.bg, boxShadow: '0 0 40px rgba(0,0,0,0.5)', animation: 'drawerIn 0.2s ease', maxWidth: '86vw' } : { display: 'flex' }}>
+                <ASidebar
+                  active={page}
+                  router={router}
+                  onNavigate={navigate}
+                  onLogout={handleLogout}
+                  alertCount={alerts.length}
+                  simpleMode={simpleMode}
+                  onToggleMode={toggleMode}
+                />
+              </div>
+            </>
+          )}
+          <main className="xb-main" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
             {renderScreen()}
           </main>
         </div>
 
         {/* Toast Container */}
         <ToastContainer alerts={alerts} onDismiss={dismissAlert} />
+        <DialogHost />
 
         {/* Alert History Panel */}
         {showHistory && (
