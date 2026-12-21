@@ -90,7 +90,10 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/access/apply` | ports → known list, bruteForce → bool, confirm → must equal `RESTRICT` | 409 unless XploBox's own address is allowed; rules placed before the first filter rule; 3-minute undo timer on the router, cancelled after a liveness check; rollback on failure |
 | `POST /api/access/unblock-ip` | id → id, address → addrOrRange | id+address check |
 | `POST /api/access/remove` | — | checked remove |
-| Backups | see item 16 | |
+| `GET /api/backups` | — | real sizes (bytes), kind binary/export, automatic flag |
+| `POST /api/backup/create` | name → `[A-Za-z0-9._-]` ≤64, password → secret (8+) unless `unencrypted: true` | 409 if the name exists (unless overwrite); router refusal → 500; file must appear in `/file` |
+| `GET /api/backup/download?file=` | file → existing `.backup`/`.rsc` name | SFTP over the SSH session; 404 if missing; API mode → 400 |
+| `POST /api/backup/restore` | filename → existing `.backup`, password → secret, confirm → must equal `RESTORE` | text snapshot first; answers RouterOS's y/N prompt; wrong password → 500 with the router's line |
 | `GET /api/notifications/settings` | — | token shown as `***`, webhook URL shortened to scheme://host/…, `canEdit` |
 | `POST /api/notifications/settings` | type → oneOf, telegram token/chat id → format checks, webhook → http(s) URL without credentials, not loopback/link-local/multicast; thresholds → int 50–100 | 403 unless the router user has full rights; write failure → 500 |
 | `POST /api/notifications/test` | — | 403 unless full rights; remote non-2xx or refused address → 502; the resolved address is checked on every send |

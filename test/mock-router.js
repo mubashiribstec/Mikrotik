@@ -18,12 +18,34 @@
  */
 'use strict';
 
-const { Server } = require('ssh2');
+const { Server, utils: { sftp: { STATUS_CODE, OPEN_MODE } } } = require('ssh2');
 const crypto = require('crypto');
 const fs = require('fs');
 
 const USER = 'admin';
 const PASS = 'test';
+
+// Read-only SFTP over the files in config['/file'] that have content (backups).
+function serveSftp(sftp, config) {
+  const handles = new Map(); let next = 1;
+  const fileFor = (p) => (config['/file'] || []).find(f => f._content && (f.name === p || '/' + f.name === p));
+  const attrsOf = (f) => ({ mode: 0o100644, uid: 0, gid: 0, size: f._content.length, atime: 0, mtime: 0 });
+  sftp.on('STAT', (id, p) => { const f = fileFor(p); f ? sftp.attrs(id, attrsOf(f)) : sftp.status(id, STATUS_CODE.NO_SUCH_FILE); });
+  sftp.on('LSTAT', (id, p) => { const f = fileFor(p); f ? sftp.attrs(id, attrsOf(f)) : sftp.status(id, STATUS_CODE.NO_SUCH_FILE); });
+  sftp.on('OPEN', (id, p, flags) => {
+    const f = fileFor(p);
+    if (!f || (flags & OPEN_MODE.WRITE)) return sftp.status(id, f ? STATUS_CODE.PERMISSION_DENIED : STATUS_CODE.NO_SUCH_FILE);
+    const h = Buffer.alloc(4); h.writeUInt32BE(next, 0); handles.set(next++, f); sftp.handle(id, h);
+  });
+  const fileOf = (h) => handles.get(h.length === 4 ? h.readUInt32BE(0) : -1);
+  sftp.on('FSTAT', (id, h) => { const f = fileOf(h); f ? sftp.attrs(id, attrsOf(f)) : sftp.status(id, STATUS_CODE.FAILURE); });
+  sftp.on('READ', (id, h, offset, len) => {
+    const f = fileOf(h); if (!f) return sftp.status(id, STATUS_CODE.FAILURE);
+    if (offset >= f._content.length) return sftp.status(id, STATUS_CODE.EOF);
+    sftp.data(id, f._content.subarray(offset, Math.min(f._content.length, offset + len)));
+  });
+  sftp.on('CLOSE', (id, h) => { if (h.length === 4) handles.delete(h.readUInt32BE(0)); sftp.status(id, STATUS_CODE.OK); });
+}
 
 function defaultConfig() {
   const ports = ['ether1', 'ether2', 'ether3', 'ether4', 'ether5', 'ether6', 'ether7', 'ether8', 'sfp-sfpplus1'];
@@ -236,8 +258,15 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
     if (c === '/system resource print' && config._version) return SPECIAL[c].replace('7.16.1', config._version);
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
-    const bk = c.match(/^\/system backup save name=(\S+)/);
-    if (bk) { config['/file'].push({ name: `${bk[1]}.backup`, type: 'backup', size: '345.1KiB' }); return 'Configuration backup saved\n'; }
+    // /system backup save name="x" [password="y"]  → a file whose content records the password
+    const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)")?$/);
+    if (bk) {
+      const name = `${bk[1]}.backup`;
+      config['/file'] = config['/file'].filter(f => f.name !== name);
+      config['/file'].push({ name, type: 'backup', size: '345.1KiB', _password: bk[2] || '', _content: Buffer.from(`MOCK-BACKUP ${name} ${bk[2] ? 'encrypted' : 'plain'}\n` + 'x'.repeat(70000)) });
+      return 'Configuration backup saved\n';
+    }
+    if (/^\/system backup save/.test(c)) return 'failure: mock does not know these backup options\n';
     if (/^\/tool ping/.test(c)) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
     const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
     if (res) {
@@ -338,6 +367,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   }
 
   const clients = new Set();
+  const restored = [];
   const server = new Server({ hostKeys: [privateKey] }, (client) => {
     clients.add(client); client.on('close', () => clients.delete(client));
     client.on('authentication', (ctx) => {
@@ -346,10 +376,25 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     });
     client.on('ready', () => client.on('session', (accept) => {
       const session = accept();
+      session.on('sftp', (acc) => serveSftp(acc(), config));
       session.on('exec', (acc, rej, info) => {
         const stream = acc();
         log.push(info.command);
         if (logFile) fs.appendFileSync(logFile, info.command + '\n');
+        // /system backup load asks "Restore and reboot? [y/N]:" and waits for an answer.
+        const ld = info.command.match(/^\/system backup load name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)")?$/);
+        if (ld && !failOn.some(re => re.test(info.command))) {
+          const file = config['/file'].find(f => f.name === ld[1]);
+          if (!file) { stream.write('failure: no such file\n'); stream.exit(0); stream.end(); return; }
+          if ((file._password || '') !== (ld[2] || '')) { stream.write('failure: wrong password\n'); stream.exit(0); stream.end(); return; }
+          stream.write('Restore and reboot? [y/N]: ');
+          stream.once('data', (d) => {
+            if (/^y/i.test(String(d))) { restored.push(ld[1]); stream.write('\nRestoring system configuration\nSystem configuration restored, rebooting now\n'); }
+            else stream.write('\naction cancelled\n');
+            stream.exit(0); stream.end();
+          });
+          return;
+        }
         let out = '';
         try { out = run(info.command); } catch (e) { out = `failure: mock error ${e.message}\n`; }
         stream.write(out);
@@ -366,7 +411,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, failOn, user: USER, password: PASS, hostKey: privateKey,
+        port: actual, host, log, config, failOn, restored, user: USER, password: PASS, hostKey: privateKey,
         close: () => new Promise(r => { server.close(() => r()); for (const c of clients) { try { c.end(); } catch {} } }),
       });
     });

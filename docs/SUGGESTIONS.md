@@ -57,3 +57,6 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 12 | Automation recipe scripts (netwatch up/down, office-hours L7 + time matcher) on RouterOS 6 and 7; traceroute `count=1` |
 | 14 | The address the router sees XploBox on is the socket's local address: behind NAT between XploBox and the router it differs, and the allowed-list check would check the wrong address (the liveness check and undo timer still apply) |
 | 14 | `/system scheduler add interval=3m` with no start-time first runs ~3 minutes after it's added (the undo timer depends on it) |
+| 16 | `/system backup load` over a non-interactive SSH exec reads its "[y/N]" answer from stdin (XploBox sends `y`); the API path has no prompt |
+| 16 | Download uses SFTP on the router's SSH service; on models whose files live under `flash/` the listed path is used as-is |
+| 16 | `password=` on `/system backup save` encrypts on RouterOS 6.43+ and 7 (aes-sha256); older 6.x used RC4 |

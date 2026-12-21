@@ -387,7 +387,7 @@ class RouterConnection {
 
   async execute(command) { return legacyAwareExecute(this, command); }
 
-  async _executeRaw(command) {
+  async _executeRaw(command, { answer } = {}) {
     if (!this.isConnected) {
       await this.connect();
     }
@@ -403,10 +403,13 @@ class RouterConnection {
           return reject(err);
         }
 
+        // Never put the command in the message: it can hold a password.
         const timeout = setTimeout(() => {
           stream.destroy();
-          reject(new Error(`Command timed out: ${command}`));
+          reject(new Error('The router did not answer within 25 s'));
         }, 25000);
+        // A command that asks "[y/N]" (backup load) gets its answer on stdin.
+        if (answer) { try { stream.write(answer); } catch {} }
 
         stream.on('close', () => {
           clearTimeout(timeout);
@@ -416,6 +419,25 @@ class RouterConnection {
 
         stream.on('data', (data) => { stdout += data.toString(); });
         stream.stderr.on('data', (data) => { stderr += data.toString(); });
+      });
+    });
+  }
+
+  // Run a command that asks for confirmation on the console (e.g. /system backup load).
+  async executeConfirmed(command) { return this._executeRaw(command, { answer: 'y\n' }); }
+
+  // Read a file from the router over SFTP (part of RouterOS's SSH service).
+  async readFile(remotePath, maxBytes = 64 * 1024 * 1024) {
+    if (!this.isConnected) await this.connect();
+    return new Promise((resolve, reject) => {
+      this.conn.sftp((err, sftp) => {
+        if (err) return reject(new Error('The router refused the file transfer (SFTP over SSH)'));
+        const done = (e, v) => { try { sftp.end(); } catch {} e ? reject(e) : resolve(v); };
+        sftp.stat(remotePath, (e1, st) => {
+          if (e1) return done(new Error('The file is not on the router'));
+          if (st.size > maxBytes) return done(new Error('The file is too large to download here'));
+          sftp.readFile(remotePath, (e2, buf) => done(e2 ? new Error('Reading the file from the router failed') : null, buf));
+        });
       });
     });
   }
@@ -699,6 +721,8 @@ class RouterAPIConnection {
   }
 
   async execute(cmd) { return legacyAwareExecute(this, cmd); }
+  async executeConfirmed(cmd) { return this._executeRaw(cmd); }
+  async readFile() { throw badInput('Downloading a file needs an SSH connection. Log in with SSH to download backups.'); }
 
   async _executeRaw(cmd) {
     if (!this.isConnected) await this.connect();
@@ -1863,42 +1887,7 @@ app.get('/api/scripts', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/backups', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const conn = getConnection(sessionId);
-    const output = await conn.execute('/file print');
-    const files = parseRouterOSOutput(output);
-
-    const backupFiles = files.filter(f =>
-      f.name && (f.name.endsWith('.backup') || f.name.endsWith('.bin'))
-    );
-
-    const data = backupFiles.slice(0, 10).map(file => {
-      let sizeStr = '0 MB';
-      const sizeBytes = parseInt(file.size);
-      if (!isNaN(sizeBytes)) {
-        sizeStr = (sizeBytes / (1024 * 1024)).toFixed(1) + ' MB';
-      }
-
-      let trigger = 'Manual';
-      if (file.name && (file.name.includes('scheduled') || file.name.includes('auto') || file.name.includes('daily'))) {
-        trigger = 'Scheduled';
-      }
-
-      return {
-        filename: file.name || 'unknown.backup',
-        size: sizeStr,
-        timestamp: file.creation_time || file.modification_time || new Date().toLocaleString(),
-        trigger,
-      };
-    });
-
-    res.json(data);
-  } catch (err) { sendError(res, err); }
-});
+// /api/backups: see BACKUPS (item 16) below.
 
 // ========== IP ADDRESSES ==========
 
@@ -2398,13 +2387,12 @@ app.post('/api/system/update/install', async (req, res) => {
     if (!info.updateAvailable) return res.json({ success: false, message: `RouterOS ${info.installed} is already the latest (${info.channel} channel).` });
 
     // Safety net first: a binary backup and a text export snapshot.
-    let backup = await conn.execute('/system backup save name=xplobox-before-update dont-encrypt=yes');
-    if (rosError(backup)) backup = await conn.execute('/system backup save name=xplobox-before-update');
+    const backup = await runSafetyBackup(conn, 'xplobox-before-update');
     try { await takeConfigSnapshot(conn, sessionId, `before RouterOS ${info.latest}`); } catch {}
 
     // Install reboots the router, so don't wait for the command to return.
     conn.execute('/system package update install').catch(() => {});
-    res.json({ success: true, message: `Installing RouterOS ${info.latest}. The MikroTik will reboot; reconnect in about 3 minutes.`, backupName: rosError(backup) ? null : 'xplobox-before-update.backup' });
+    res.json({ success: true, message: `Installing RouterOS ${info.latest}. The MikroTik will reboot; reconnect in about 3 minutes.`, backupName: backup.ok ? backup.name : null, backupEncrypted: backup.ok ? backup.encrypted : null });
   } catch (err) { sendError(res, err); }
 });
 
@@ -3367,22 +3355,105 @@ app.post('/api/vpn/ppp-secret/remove', setupGuard(async (req, res, conn) => {
   res.json({ success: true });
 }));
 
-// ========== BACKUP — CREATE ==========
+// ========== BACKUPS (item 16) ==========
+// Backups you make yourself need a password (RouterOS encrypts with it) unless you
+// explicitly choose an unencrypted one. Automatic safety backups (before setup, guest
+// network, RouterOS update, health fix) use the router password of the session that made
+// them — no prompt, still encrypted. With an empty router password they are unencrypted
+// and say so. `dont-encrypt=yes` is never used.
+const BACKUP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const backupStamp = () => new Date().toISOString().replace(/\.\d+Z$/, '').replace(/[-:]/g, '').replace('T', '-');
 
-app.post('/api/backup/create', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+function backupSaveCmd(name, password) {
+  if (!BACKUP_NAME_RE.test(name)) throw badInput('Backup name: letters, digits, dot, dash, underscore (up to 64)');
+  return password
+    ? `/system backup save name="${name}" password=${V.secret(password, 'Backup password', { min: 1, max: 128 })}`
+    : `/system backup save name="${name}"`;
+}
 
-    const conn = getConnection(sessionId);
-    const date = new Date().toISOString().replace(/[T:]/g, '-').substring(0, 16);
-    const name = `xplobox-${date}`;
+// A plan item for runSetupCmd: the real command (with the password) is built only when it runs.
+function safetyBackupItem(base) {
+  return { safetyBackup: base, show: `/system backup save name=${base} password=<your router password>`, optional: true };
+}
+async function runSafetyBackup(conn, base) {
+  const pw = conn.config && conn.config.password;
+  let out;
+  try { out = await conn.execute(backupSaveCmd(base, pw)); } catch (e) { out = `failure: ${e.message}`; }
+  return { ok: !rosError(out), encrypted: !!pw, name: `${base}.backup`, out: rosError(out) ? rosErrorLine(out) : '' };
+}
 
-    // Save binary backup
-    await conn.execute(`/system backup save name="${name}"`);
-    res.json({ success: true, message: `Backup saved as ${name}.backup` });
-  } catch (err) { sendError(res, err); }
-});
+async function listBackupFiles(conn) {
+  const rows = await rosPrintWithIds(conn, '/file');
+  return rows.filter(f => /\.(backup|rsc)$/i.test(f.name || '')).map(f => ({
+    id: f.id || '',
+    filename: f.name,
+    kind: /\.backup$/i.test(f.name) ? 'binary' : 'export',
+    bytes: parseSize(f.size),
+    size: f.size || '',
+    created: f.creation_time || f.last_modified || '',
+    automatic: /^(flash\/)?xplobox-(before-|daily-)/.test(f.name),
+  }));
+}
+
+app.get('/api/backups', setupGuard(async (req, res, conn) => {
+  res.json(await listBackupFiles(conn));
+}));
+
+app.post('/api/backup/create', setupGuard(async (req, res, conn) => {
+  const name = req.body.name ? String(req.body.name).trim() : `xplobox-${backupStamp()}`;
+  const password = req.body.password ? String(req.body.password) : '';
+  if (!password && req.body.unencrypted !== true) throw badInput('Enter a password for the backup, or choose an unencrypted backup');
+  if (password && password.length < 8) throw badInput('Backup password: at least 8 characters');
+  const cmd = backupSaveCmd(name, password);
+  const files = await listBackupFiles(conn);
+  if (files.some(f => f.filename.replace(/^flash\//, '') === `${name}.backup`) && req.body.overwrite !== true) {
+    throw conflict(`A backup called ${name}.backup already exists`);
+  }
+  await rosRun(conn, cmd, 'Save backup');
+  // The router answers before the file shows up on some models: look for it briefly.
+  let found = false;
+  for (let i = 0; i < 5 && !found; i++) {
+    found = (await listBackupFiles(conn)).some(f => f.filename.replace(/^flash\//, '') === `${name}.backup`);
+    if (!found) await new Promise(r => setTimeout(r, 400));
+  }
+  if (!found) throw new RouterError(`The router said it saved ${name}.backup, but the file isn't listed`);
+  res.json({ success: true, filename: `${name}.backup`, encrypted: !!password,
+    message: `Backup saved as ${name}.backup${password ? ' (encrypted)' : ' (NOT encrypted)'}` });
+}));
+
+async function findBackupFile(conn, filename) {
+  const f = String(filename || '');
+  if (!/^(flash\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(backup|rsc)$/.test(f)) throw badInput('Unknown backup file');
+  const file = (await listBackupFiles(conn)).find(x => x.filename === f);
+  if (!file) { const e = new Error('That backup is no longer on the router. Reload the list.'); e.status = 404; throw e; }
+  return file;
+}
+
+// Download a backup through XploBox (SFTP over the SSH session).
+app.get('/api/backup/download', setupGuard(async (req, res, conn) => {
+  const file = await findBackupFile(conn, req.query.file);
+  if (typeof conn.readFile !== 'function') throw badInput('Downloading needs an SSH connection');
+  const buf = await conn.readFile(file.filename);
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename.replace(/^flash\//, '')}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(buf);
+}));
+
+const RESTORE_CONFIRM_WORD = 'RESTORE';
+app.post('/api/backup/restore', setupGuard(async (req, res, conn, session, sessionId) => {
+  if (req.body.confirm !== RESTORE_CONFIRM_WORD) throw badInput(`Type ${RESTORE_CONFIRM_WORD} to confirm. The router's settings are replaced and it restarts.`);
+  const file = await findBackupFile(conn, req.body.filename);
+  if (file.kind !== 'binary') throw badInput('Only .backup files can be restored here (.rsc exports are imported, not restored)');
+  const pw = req.body.password ? ` password=${V.secret(req.body.password, 'Backup password', { min: 1, max: 128 })}` : '';
+  // Safety net: a text export of the current settings, kept in XploBox.
+  try { await takeConfigSnapshot(conn, sessionId, `before restoring ${file.filename}`); } catch {}
+  let out = '';
+  try { out = await conn.executeConfirmed(`/system backup load name="${file.filename}"${pw}`); }
+  catch (e) { if (!/did not answer|closed|ECONNRESET/i.test(e.message)) throw e; } // the router reboots
+  if (rosError(out)) throw new RouterError(`The router refused the restore: ${rosErrorLine(out)}`);
+  res.json({ success: true, message: `Restoring ${file.filename}. The router restarts; log in again in about 2 minutes.` });
+}));
 
 // ========== DHCP — MAKE LEASE STATIC (RESERVE IP) ==========
 
@@ -4601,7 +4672,7 @@ function buildSetupPlan(input, det) {
   const steps = [];
 
   steps.push({ id: 'backup', title: 'Save a backup of the current settings', cmds: [
-    c('/system backup save name=xplobox-before-setup dont-encrypt=yes', { optional: true, fallback: '/system backup save name=xplobox-before-setup' }),
+    safetyBackupItem('xplobox-before-setup'),
   ]});
 
   if (identity) steps.push({ id: 'identity', title: `Name the router "${identity}"`, cmds: [
@@ -4706,6 +4777,10 @@ function buildSetupPlan(input, det) {
 }
 
 async function runSetupCmd(conn, item) {
+  if (item.safetyBackup) {
+    const b = await runSafetyBackup(conn, item.safetyBackup);
+    return { show: item.show, ok: b.ok, optional: !!item.optional, out: b.out, backup: b };
+  }
   let out = '';
   try { out = await conn.execute(item.cmd); } catch (e) { out = `failure: ${e.message}`; }
   let failed = rosError(out) && !(item.okIf && item.okIf.test(out));
@@ -4753,7 +4828,8 @@ app.post('/api/setup/apply', setupGuard(async (req, res, conn, session, sessionI
   const backupOk = results[0] && results[0].id === 'backup' && results[0].cmds.every(c => c.ok);
   const deferred = failedStep ? [] : plan.steps.filter(s => s.deferred);
   for (const s of deferred) results.push({ id: s.id, title: s.title, ok: true, deferred: true, cmds: [] });
-  res.json({ success: !failedStep, failedStep, steps: results, backupName: backupOk ? 'xplobox-before-setup.backup' : null, reconnectAt: plan.reconnectAt || null });
+  const backupInfo = backupOk ? (results[0].cmds.find(c => c.backup) || {}).backup : null;
+  res.json({ success: !failedStep, failedStep, steps: results.map(r => ({ ...r, cmds: (r.cmds || []).map(({ backup, ...c }) => c) })), backupName: backupOk ? 'xplobox-before-setup.backup' : null, backupEncrypted: backupInfo ? backupInfo.encrypted : null, reconnectAt: plan.reconnectAt || null });
 
   // Steps that can cut our own connection to the router (old LAN address removal)
   // run only after the response has been sent.
@@ -4926,8 +5002,7 @@ app.post('/api/health-check/fix', setupGuard(async (req, res, conn, session, ses
     const usingApi = session.connectionType === 'api';
     cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}`, optional: true }));
   } else if (id === 'backup') {
-    const name = `xplobox-${new Date().toISOString().slice(0, 10)}`;
-    cmds = [{ cmd: `/system backup save name=${name} dont-encrypt=yes`, fallback: `/system backup save name=${name}`, show: `/system backup save name=${name}` }];
+    cmds = [safetyBackupItem(`xplobox-${backupStamp()}`)];
   } else {
     return res.status(400).json({ error: 'Unknown fix' });
   }
@@ -5008,7 +5083,7 @@ function buildGuestPlan(input, det) {
                              : rules.map(r => c(`/ip firewall filter add ${r}`));
   const steps = [
     { id: 'backup', title: 'Save a backup of the current settings', cmds: [
-      c('/system backup save name=xplobox-before-guest dont-encrypt=yes', { optional: true, fallback: '/system backup save name=xplobox-before-guest' }),
+      safetyBackupItem('xplobox-before-guest'),
     ]},
     { id: 'port', title: `Take ${port} out of your home network`, cmds: [
       c(`/interface bridge add name=${B} comment="${T}"`, { okIf: EXISTS }),

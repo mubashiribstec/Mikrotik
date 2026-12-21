@@ -892,6 +892,72 @@ test('item 15: notification settings — admin only, no SSRF, bounded, honest er
   await j('/api/logout', { method: 'POST', session: other });
 });
 
+test('item 16: backups — encrypted by default, unique, downloadable, restore behind confirmation', async () => {
+  const files = () => router.config['/file'].filter(f => /\.backup$/.test(f.name));
+  // no password and no explicit "unencrypted" → refused, nothing sent
+  router.log.length = 0;
+  assert.equal((await j('/api/backup/create', { method: 'POST', body: {} })).status, 400);
+  assert.equal((await j('/api/backup/create', { method: 'POST', body: { password: 'short' } })).status, 400);
+  assert.equal(sent(/backup save/).length, 0);
+  // bad names never reach the router
+  for (const name of ['a b', '"x', '../x', 'x;/system reboot']) {
+    assert.equal((await j('/api/backup/create', { method: 'POST', body: { name, password: 'correct horse' } })).status, 400, name);
+  }
+  // encrypted with the given password; password is quoted+escaped
+  let r = await j('/api/backup/create', { method: 'POST', body: { name: 'office-1', password: 'pa"ss $word' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.encrypted, true);
+  assert.deepEqual(sent(/backup save/), ['/system backup save name="office-1" password="pa\\"ss \\$word"']);
+  assert.equal(sent(/dont-encrypt/).length, 0);
+  assert.ok(files().find(f => f.name === 'office-1.backup')._password); // mock keeps the escaped form
+  // same name again → 409 unless overwrite
+  assert.equal((await j('/api/backup/create', { method: 'POST', body: { name: 'office-1', password: 'another one' } })).status, 409);
+  // explicit unencrypted backup is allowed and labelled
+  r = await j('/api/backup/create', { method: 'POST', body: { name: 'plain-1', unencrypted: true } });
+  assert.equal(r.status, 200);
+  assert.match(r.body.message, /NOT encrypted/);
+  // default names are unique per second
+  r = await j('/api/backup/create', { method: 'POST', body: { password: 'correct horse' } });
+  assert.match(r.body.filename, /^xplobox-\d{8}-\d{6}\.backup$/);
+  // a router refusal is an error, not success
+  router.failOn.push(/backup save name="refused"/);
+  r = await j('/api/backup/create', { method: 'POST', body: { name: 'refused', password: 'correct horse' } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  // list
+  const list = (await j('/api/backups')).body;
+  assert.ok(list.some(b => b.filename === 'office-1.backup' && b.kind === 'binary' && b.bytes > 0));
+  // download over SFTP, byte for byte
+  const dl = await fetch(base + '/api/backup/download?file=office-1.backup', { headers: { 'x-session-id': sid } });
+  assert.equal(dl.status, 200);
+  assert.match(dl.headers.get('content-disposition'), /attachment; filename="office-1.backup"/);
+  const buf = Buffer.from(await dl.arrayBuffer());
+  assert.ok(buf.equals(files().find(f => f.name === 'office-1.backup')._content));
+  assert.equal((await j('/api/backup/download?file=../../etc/passwd')).status, 400);
+  assert.equal((await j('/api/backup/download?file=missing.backup')).status, 404);
+  // restore: needs the typed word, then the right password; answers the router's y/N prompt
+  router.restored.length = 0;
+  assert.equal((await j('/api/backup/restore', { method: 'POST', body: { filename: 'office-1.backup', password: 'pa"ss $word', confirm: 'yes' } })).status, 400);
+  assert.equal(sent(/backup load/).length, 0);
+  r = await j('/api/backup/restore', { method: 'POST', body: { filename: 'office-1.backup', password: 'wrong', confirm: 'RESTORE' } });
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /wrong password/);
+  assert.ok(!r.body.error.includes('wrong"'));
+  r = await j('/api/backup/restore', { method: 'POST', body: { filename: 'office-1.backup', password: 'pa"ss $word', confirm: 'RESTORE' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(router.restored, ['office-1.backup']);
+  // automatic safety backup: encrypted with the session's router password, never shown
+  const pv = (await j('/api/guest/preview', { method: 'POST', body: { port: 'ether4' } })).body;
+  const shown = JSON.stringify(pv);
+  assert.ok(shown.includes('password=<your router password>'));
+  assert.ok(!shown.includes('password="test"'));
+  router.log.length = 0;
+  r = await j('/api/health-check/fix', { method: 'POST', body: { id: 'backup' } });
+  assert.equal(r.status, 200);
+  assert.match(sent(/backup save/)[0], /^\/system backup save name="xplobox-\d{8}-\d{6}" password="test"$/);
+  assert.ok(!JSON.stringify(r.body).includes('"test"'));
+});
+
 test('quick setup preview + apply on a factory router', async () => {
   const det = (await j('/api/setup/detect')).body;
   assert.equal(det.wan.iface, 'ether1');

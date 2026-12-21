@@ -620,8 +620,22 @@ const API = {
     return this.call(sessionId, '/api/terminal/exec', { method: 'POST', body: JSON.stringify({ command }) });
   },
 
-  async createBackup(sessionId) {
-    return this.call(sessionId, '/api/backup/create', { method: 'POST', body: '{}' });
+  async createBackup(sessionId, { name, password, unencrypted } = {}) {
+    return this.call(sessionId, '/api/backup/create', { method: 'POST', body: JSON.stringify({ name: name || undefined, password: password || undefined, unencrypted: !!unencrypted }) });
+  },
+  async restoreBackup(sessionId, filename, password, confirm) {
+    return this.call(sessionId, '/api/backup/restore', { method: 'POST', skipConfirm: true, body: JSON.stringify({ filename, password: password || undefined, confirm }) });
+  },
+  // Downloads go through fetch (the session travels in a header, never in a URL).
+  async downloadBackup(sessionId, filename) {
+    const r = await fetch(`${this.baseUrl}/api/backup/download?file=${encodeURIComponent(filename)}`, { headers: { 'x-session-id': sessionId } });
+    if (r.status === 401) { window.dispatchEvent(new CustomEvent('xplobox:session-expired')); throw new Error('Session expired. Please login again.'); }
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || r.statusText); }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = filename.replace(/^flash\//, '');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   },
 
   async pauseDevice(sessionId, mac, ip, paused) {
@@ -4669,32 +4683,23 @@ const ScriptsScreen = ({ sessionId }) => {
   );
 };
 
-const BACKUP_SCHED_OPTS = [
-  { id: 'off',    label: 'Off',      sub: 'manual only' },
-  { id: 'hourly', label: 'Hourly export', sub: '.rsc · text · diffable' },
-  { id: 'daily',  label: 'Daily binary', sub: '.backup · full state · 22:00' },
-  { id: 'both',   label: 'Both',     sub: 'hourly export + nightly binary' },
-];
-
-const BACKUP_DESTINATIONS = [
-  { id: 'flash',  label: 'Router flash',   sub: '/file print', on: true },
-  { id: 'pc',     label: 'This PC',        sub: 'C:\\Users\\…\\XploBox\\backups', on: true },
-  { id: 'smb',    label: 'SMB share',      sub: '\\\\nas01\\config-backups', on: false },
-  { id: 'email',  label: 'Email copy',     sub: 'admin · weekly · zipped', on: false },
-];
-
 const BackupScreen = ({ sessionId }) => {
   const [backups, setBackups]     = React.useState([]);
   const [loading, setLoading]     = React.useState(true);
-  const [schedMode, setSchedMode] = React.useState('both');
-  const [destinations, setDests]  = React.useState(BACKUP_DESTINATIONS.map(d => ({ ...d })));
   const [backingUp, setBackingUp] = React.useState(false);
-  const [backupMsg, setBackupMsg] = React.useState('');
-  const [schedTime, setSchedTime] = React.useState('02:00:00');
-  const [schedMsg, setSchedMsg]   = React.useState('');
+  const [backupMsg, setBackupMsg] = React.useState(null);
+  const [showNew, setShowNew]     = React.useState(false);
+  const [bkName, setBkName]       = React.useState('');
+  const [bkPw, setBkPw]           = React.useState('');
+  const [bkPw2, setBkPw2]         = React.useState('');
+  const [bkPlain, setBkPlain]     = React.useState(false);
+  const [restoreOf, setRestoreOf] = React.useState(null);   // filename being restored
+  const [rsPw, setRsPw]           = React.useState('');
+  const [rsWord, setRsWord]       = React.useState('');
+  const [rsBusy, setRsBusy]       = React.useState(false);
 
   const load = React.useCallback(async () => {
-    setLoading(true);
+    // The skeleton only shows on the first load; refreshes keep the list on screen.
     try { const d = await API.getBackups(sessionId); setBackups(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('backups', e); }
     setLoading(false);
   }, [sessionId]);
@@ -4702,37 +4707,36 @@ const BackupScreen = ({ sessionId }) => {
   React.useEffect(() => {
     if (!sessionId) return;
     load();
-    const iv = setInterval(load, 10000);
+    const iv = setInterval(load, 15000);
     return () => clearInterval(iv);
   }, [sessionId, load]);
 
-  const toggleDest = (id) => setDests(prev => prev.map(d => d.id === id ? { ...d, on: !d.on } : d));
-
+  const pwProblem = bkPlain ? '' : (bkPw.length < 8 ? 'At least 8 characters' : (bkPw !== bkPw2 ? 'The two passwords differ' : ''));
   const handleBackupNow = async () => {
-    setBackingUp(true); setBackupMsg('Saving backup to flash…');
+    if (pwProblem) return;
+    setBackingUp(true); setBackupMsg(null);
     try {
-      const result = await API.createBackup(sessionId);
-      setBackupMsg('✓ ' + result.message);
+      const result = await API.createBackup(sessionId, { name: bkName.trim(), password: bkPlain ? '' : bkPw, unencrypted: bkPlain });
+      setBackupMsg({ ok: true, text: result.message });
+      setShowNew(false); setBkName(''); setBkPw(''); setBkPw2(''); setBkPlain(false);
       await load();
-    } catch (e) { setBackupMsg('✗ ' + e.message); }
+    } catch (e) { setBackupMsg({ ok: false, text: e.message }); }
     setBackingUp(false);
-    setTimeout(() => setBackupMsg(''), 4000);
   };
 
-  const handleScheduleBackup = async () => {
-    setSchedMsg('Scheduling…');
+  const handleDownload = async (b) => {
+    try { await API.downloadBackup(sessionId, b.filename); }
+    catch (e) { UI.toast(e.message, 'bad'); }
+  };
+
+  const handleRestore = async () => {
+    setRsBusy(true);
     try {
-      await API.addScheduler(
-        sessionId,
-        'nf-scheduled-backup',
-        `/system backup save name=("auto-backup-" . [/system clock get date])`,
-        schedTime || '02:00:00',
-        '1d',
-        'XploBox: scheduled backup'
-      );
-      setSchedMsg('✓ Backup scheduled');
-    } catch (e) { setSchedMsg('✗ ' + e.message); }
-    setTimeout(() => setSchedMsg(''), 3000);
+      const r = await API.restoreBackup(sessionId, restoreOf, rsPw, rsWord.trim());
+      UI.toast(r.message, 'good');
+      setRestoreOf(null); setRsPw(''); setRsWord('');
+    } catch (e) { UI.toast(e.message, 'bad'); }
+    setRsBusy(false);
   };
 
   const [bTab, setBTab] = React.useState('backups');
@@ -4757,13 +4761,7 @@ const BackupScreen = ({ sessionId }) => {
     return [...removed, ...added];
   };
 
-  const typeTone = (t) => {
-    if (!t) return 'dim';
-    const s = t.toLowerCase();
-    if (s.includes('manual')) return 'accent';
-    if (s.includes('scheduler') || s.includes('auto')) return 'good';
-    return 'dim';
-  };
+
 
   if (loading && bTab === 'backups') return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
 
@@ -4776,9 +4774,7 @@ const BackupScreen = ({ sessionId }) => {
           <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>/system backup save · /export · {backups.length} stored</div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {backupMsg && <span style={{ fontSize: 11, color: backupMsg.includes('✓') ? A.good : A.textDim, fontFamily: A.mono }}>{backupMsg}</span>}
-          <ABtn kind="secondary" onClick={() => UI.toast('To restore: upload the .backup file to the router (Files menu in WinBox, or /file upload), then run /system backup load. The router reboots afterwards.', 'info')}>Restore from file…</ABtn>
-          <ABtn kind="primary" onClick={handleBackupNow} disabled={backingUp}>{backingUp ? 'Saving…' : 'Backup now'}</ABtn>
+          <ABtn kind="primary" onClick={() => { setShowNew(v => !v); setBTab('backups'); }}>{showNew ? 'Close' : 'New backup'}</ABtn>
         </div>
       </div>
 
@@ -4872,76 +4868,81 @@ const BackupScreen = ({ sessionId }) => {
         </div>
       )}
 
-      {bTab === 'backups' && <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', gap: 16, alignContent: 'start' }}>
-        {/* left: backup list */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 0, background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden', alignSelf: 'start' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px 70px 80px 80px 80px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            <span>Filename</span><span>Description</span><span>Size</span><span>When</span><span>Trigger</span><span>Type</span>
-          </div>
-          {backups.length === 0 ? (
-            <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No backups found on device</div>
-          ) : backups.map((b, i) => (
-            <div key={b.filename || i} style={{
-              display: 'grid', gridTemplateColumns: '1fr 140px 70px 80px 80px 80px',
-              padding: '11px 16px', borderBottom: i < backups.length - 1 ? `1px solid ${A.border}` : 'none',
-              background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
-            }}>
-              <span style={{ fontSize: 11, fontFamily: A.mono, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.filename || '—'}</span>
-              <span style={{ fontSize: 10, color: A.textFaint }}>configuration snapshot</span>
-              <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{b.size || '—'}</span>
-              <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{b.timestamp || b.age || '—'}</span>
-              <APill tone={typeTone(b.trigger)}>{b.trigger || 'manual'}</APill>
-              <APill tone={b.filename?.endsWith('.rsc') ? 'accent' : 'dim'}>{b.filename?.endsWith('.rsc') ? 'export' : 'binary'}</APill>
+      {bTab === 'backups' && <div style={{ flex: 1, overflow: 'auto', padding: '14px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {backupMsg && <AAlert tone={backupMsg.ok ? 'success' : 'error'}>{backupMsg.text}</AAlert>}
+
+        {showNew && (
+          <ACard pad={16}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>New backup</div>
+            <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 12 }}>A full binary backup on the router's storage. RouterOS encrypts it with this password; you need the same password to restore it. XploBox doesn't keep the password.</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+              <AInput label="Name (optional)" value={bkName} onChange={e => setBkName(e.target.value)} placeholder="xplobox-<date>-<time>" />
+              <AInput label="Password" type="password" value={bkPw} onChange={e => setBkPw(e.target.value)} disabled={bkPlain} />
+              <AInput label="Password again" type="password" value={bkPw2} onChange={e => setBkPw2(e.target.value)} disabled={bkPlain} />
             </div>
-          ))}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12, color: A.textDim, cursor: 'pointer' }}>
+              <input type="checkbox" checked={bkPlain} onChange={e => setBkPlain(e.target.checked)} />
+              Save without a password (anyone who gets the file can read your settings, including Wi-Fi and VPN keys)
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
+              <ABtn kind="primary" onClick={handleBackupNow} disabled={backingUp || !!pwProblem}>{backingUp ? 'Saving…' : 'Save backup'}</ABtn>
+              {pwProblem && (bkPw || bkPw2) && <span style={{ fontSize: 11, color: 'var(--bad-text)' }}>{pwProblem}</span>}
+            </div>
+          </ACard>
+        )}
+
+        <div style={{ background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
+          <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, minWidth: 560 }}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${A.border}` }}>
+                {['File', 'Size', 'Saved', 'Type', ''].map(h => <th key={h} style={{ padding: '9px 14px', textAlign: 'left', fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {backups.length === 0 ? (
+                <tr><td colSpan={5} style={{ padding: 32, textAlign: 'center', color: A.textFaint }}>No backups on the router yet</td></tr>
+              ) : backups.map(b => (
+                <React.Fragment key={b.filename}>
+                  <tr style={{ borderBottom: `1px solid ${A.border}` }}>
+                    <td style={{ padding: '10px 14px', fontFamily: A.mono, color: A.text, wordBreak: 'break-all' }}>{b.filename}</td>
+                    <td style={{ padding: '10px 14px', fontFamily: A.mono, color: A.textDim, whiteSpace: 'nowrap' }}>{b.bytes ? fmtBytes(b.bytes) : (b.size || '—')}</td>
+                    <td style={{ padding: '10px 14px', fontFamily: A.mono, color: A.textFaint, whiteSpace: 'nowrap' }}>{b.created || '—'}</td>
+                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
+                      <APill tone={b.kind === 'export' ? 'accent' : 'dim'}>{b.kind === 'export' ? 'export (.rsc)' : 'binary'}</APill>{' '}
+                      {b.automatic && <APill tone="good">automatic</APill>}
+                    </td>
+                    <td style={{ padding: '10px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <ABtn kind="secondary" onClick={() => handleDownload(b)}>Download</ABtn>{' '}
+                      {b.kind === 'binary' && <ABtn kind="secondary" onClick={() => { setRestoreOf(restoreOf === b.filename ? null : b.filename); setRsPw(''); setRsWord(''); }}>Restore…</ABtn>}
+                    </td>
+                  </tr>
+                  {restoreOf === b.filename && (
+                    <tr style={{ borderBottom: `1px solid ${A.border}`, background: 'rgba(239,68,68,0.05)' }}>
+                      <td colSpan={5} style={{ padding: '12px 14px' }}>
+                        <div style={{ fontSize: 12, color: 'var(--bad-text)', marginBottom: 10 }}>
+                          Restoring replaces <b>all</b> of the router's current settings with this backup, then the router restarts. Everyone loses internet for about 2 minutes. XploBox first saves a text snapshot of the current settings (Backup → Config Diff).
+                        </div>
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                          <AInput label="Backup password (blank if it has none)" type="password" value={rsPw} onChange={e => setRsPw(e.target.value)} />
+                          <AInput label="Type RESTORE to confirm" value={rsWord} onChange={e => setRsWord(e.target.value)} placeholder="RESTORE" />
+                          <ABtn kind="danger" onClick={handleRestore} disabled={rsBusy || rsWord.trim() !== 'RESTORE'}>{rsBusy ? 'Restoring…' : 'Restore and restart'}</ABtn>
+                          <ABtn kind="secondary" onClick={() => setRestoreOf(null)}>Cancel</ABtn>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+          </div>
         </div>
 
-        {/* right: schedule + destinations */}
-        <div style={{ width: 280, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* schedule */}
-          <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Schedule via /system scheduler</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              {BACKUP_SCHED_OPTS.map(opt => (
-                <div key={opt.id} onClick={() => setSchedMode(opt.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 8, border: `1px solid ${schedMode === opt.id ? A.accent : A.border}`, background: schedMode === opt.id ? A.accentSoft : A.surface, cursor: 'pointer', transition: 'all 0.15s' }}>
-                  <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${schedMode === opt.id ? A.accent : 'rgba(var(--ink),0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {schedMode === opt.id && <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent }} />}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{opt.label}</div>
-                    <div style={{ fontSize: 10, color: A.textFaint }}>{opt.sub}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 11, color: A.textDim, flexShrink: 0 }}>Start time</span>
-                <input type="time" value={schedTime.slice(0, 5)} onChange={e => setSchedTime(e.target.value + ':00')}
-                  style={{ flex: 1, padding: '5px 8px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <ABtn kind="primary" full onClick={handleScheduleBackup}>Schedule</ABtn>
-                {schedMsg && <span style={{ fontSize: 11, color: schedMsg.includes('✓') ? A.good : A.bad, fontFamily: A.mono, flexShrink: 0 }}>{schedMsg}</span>}
-              </div>
-            </div>
-          </ACard>
-
-          {/* destinations */}
-          <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Backup destinations</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {destinations.map(d => (
-                <AToggleRow key={d.id} label={d.label} sub={d.sub} on={d.on} onChange={() => toggleDest(d.id)} />
-              ))}
-            </div>
-          </ACard>
-
-          {/* retention */}
-          <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 8 }}>Retention</div>
-            <div style={{ fontSize: 11, color: A.textFaint }}>Keep last <span style={{ color: A.text, fontFamily: A.mono }}>30</span> backups · ~3.7 MB on disk</div>
-          </ACard>
+        <div style={{ fontSize: 11, color: A.textFaint, lineHeight: 1.6 }}>
+          Backups stay on the router until you delete them (Files in WinBox). Download a copy to keep one off the router.
+          For a daily copy, use the <b>Daily backup</b> recipe in Automation: it saves a text export without passwords or keys.
+          Automatic backups (before Quick Setup, guest network, RouterOS updates) are encrypted with the router password you logged in with.
         </div>
       </div>}
     </div>

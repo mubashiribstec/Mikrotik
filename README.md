@@ -115,7 +115,8 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 - Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
 - Sessions use random 192-bit tokens and end after 2 hours without use or when you log out.
 - Only the XploBox page itself can call the XploBox API (no cross-site access). XploBox also refuses requests addressed to host names it doesn't know, which stops "DNS rebinding" (a website pointing its own domain at your computer to reach XploBox). Logins are rate-limited per computer and per router.
-- Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first.
+- Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first, encrypted with the router password you logged in with (unencrypted only when the router has no password).
+- Backups you make ask for a password (RouterOS encrypts them). You can download them, and restoring asks you to type RESTORE.
 - Don't open XploBox's port to the internet. To manage from outside, use a VPN to your network.
 
 ### What XploBox sends where
