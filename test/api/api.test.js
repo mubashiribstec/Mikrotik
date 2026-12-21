@@ -829,6 +829,69 @@ test('item 14: access control keeps XploBox reachable and puts rules first', asy
   assert.equal(cfg('/ip firewall address-list').filter(e => e.list === 'allowed_ips').length, 0);
 });
 
+test('item 15: notification settings — admin only, no SSRF, bounded, honest errors', async () => {
+  const { _internals: I } = require('../../server-enhanced.js');
+  const http = require('http');
+  const save = (body, session) => j('/api/notifications/settings', { method: 'POST', body, session });
+  const base15 = { type: 'webhook', thresholds: { cpu: 90, memory: 95 }, events: { cpuHigh: true } };
+  // SSRF: refused when saved
+  for (const url of ['http://127.0.0.1:9/x', 'http://localhost/x', 'http://LOCALHOST./x', 'http://a.localhost/x', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://0.0.0.0/', 'ftp://example.com/', 'http://u:p@example.com/', 'not a url']) {
+    const r = await save({ ...base15, webhook: { url } });
+    assert.equal(r.status, 400, url);
+  }
+  // …and on every send, after DNS: a name that resolves to this computer is refused, no request made
+  let hits = 0;
+  const srv = http.createServer((req, res) => { hits++; res.statusCode = srv.code || 200; res.end('ok'); });
+  await new Promise(r => srv.listen(0, '0.0.0.0', r));
+  const port = srv.address().port;
+  await assert.rejects(I.httpPost(`http://localhost:${port}/`, '{}'), /refusing to send to this computer/);
+  assert.equal(hits, 0);
+  // thresholds and telegram fields are bounded
+  assert.equal((await save({ ...base15, webhook: { url: 'https://hooks.example.com/x' }, thresholds: { cpu: 5, memory: 95 } })).status, 400);
+  assert.equal((await save({ ...base15, webhook: { url: 'https://hooks.example.com/x' }, thresholds: { cpu: 90, memory: 900 } })).status, 400);
+  assert.equal((await save({ type: 'telegram', telegram: { token: 'nope', chatId: '1' } })).status, 400);
+  assert.equal((await save({ type: 'telegram', telegram: { token: '123456789:' + 'A'.repeat(35), chatId: '1; rm' } })).status, 400);
+  // a LAN webhook (private address) is allowed; the saved URL is masked on read and kept when sent back masked
+  const lan = Object.values(os.networkInterfaces()).flat().find(a => a && a.family === 'IPv4' && !a.internal)?.address;
+  if (lan) {
+    const url = `http://${lan}:${port}/hook/SECRET123`;
+    assert.equal((await save({ ...base15, webhook: { url } })).status, 200);
+    const got = (await j('/api/notifications/settings')).body;
+    assert.equal(got.canEdit, true);
+    assert.equal(got.webhook.url, `http://${lan}:${port}/…`);
+    assert.ok(!JSON.stringify(got).includes('SECRET123'));
+    assert.equal((await save({ ...base15, webhook: { url: got.webhook.url } })).status, 200);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'notif-config.json'), 'utf8')).webhook.url, url);
+    assert.equal(fs.statSync(path.join(DATA, 'notif-config.json')).mode & 0o777, 0o600);
+    // test send: 2xx → success; 500 → 502 with no secret in the message
+    assert.equal((await j('/api/notifications/test', { method: 'POST' })).status, 200);
+    srv.code = 500;
+    const bad = await j('/api/notifications/test', { method: 'POST' });
+    assert.equal(bad.status, 502);
+    assert.match(bad.body.error, /HTTP 500/);
+    assert.ok(!bad.body.error.includes('SECRET123'));
+  }
+  srv.close();
+  // a save that can't be written is an error, not "success"
+  const file = path.join(DATA, 'notif-config.json');
+  if (fs.existsSync(file)) fs.renameSync(file, file + '.bak');
+  fs.mkdirSync(file);
+  const r = await save({ type: 'none', thresholds: { cpu: 90, memory: 95 } });
+  fs.rmdirSync(file);
+  if (fs.existsSync(file + '.bak')) fs.renameSync(file + '.bak', file);
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /Could not save/);
+  // a router user without full rights can read but not change or test
+  router.config['/user'][0].group = 'read';
+  const other = (await login()).body.sessionId;
+  try {
+    assert.equal((await j('/api/notifications/settings', { session: other })).body.canEdit, false);
+    assert.equal((await save({ type: 'none' }, other)).status, 403);
+    assert.equal((await j('/api/notifications/test', { method: 'POST', session: other })).status, 403);
+  } finally { router.config['/user'][0].group = 'full'; }
+  await j('/api/logout', { method: 'POST', session: other });
+});
+
 test('quick setup preview + apply on a factory router', async () => {
   const det = (await j('/api/setup/detect')).body;
   assert.equal(det.wan.iface, 'ether1');

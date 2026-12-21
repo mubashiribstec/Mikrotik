@@ -95,6 +95,10 @@ function defaultConfig() {
       { name: 'api', port: '8728' }, { name: 'winbox', port: '8291' }, { name: 'api-ssl', port: '8729', _flags: 'X' },
     ],
     '/user': [{ name: 'admin', group: 'full' }],
+    '/user group': [
+      { name: 'full', policy: 'local,telnet,ssh,ftp,reboot,read,write,policy,test,winbox,password,web,sniff,sensitive,api,romon,rest-api' },
+      { name: 'read', policy: 'local,telnet,ssh,reboot,read,!write,!policy,test,winbox,password,web,sniff,!sensitive,api,romon,rest-api' },
+    ],
     '/queue simple': [],
     '/system scheduler': [],
     '/routing table': [{ name: 'main', _flags: 'D' }],

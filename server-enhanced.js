@@ -34,12 +34,12 @@ function loadNotifConfig() {
   return notifConfigCache;
 }
 
+// Throws when the file can't be written: the caller reports it instead of claiming success.
 function saveNotifConfig(cfg) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(NOTIF_CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 }); // holds a bot token
+  try { fs.chmodSync(NOTIF_CONFIG_PATH, 0o600); } catch {} // an older file may have been created 0644
   notifConfigCache = cfg;
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(NOTIF_CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 }); // holds a bot token
-  } catch (e) { console.warn(`Could not save ${NOTIF_CONFIG_PATH}: ${e.message}`); }
 }
 
 // ========== ROUTER IDENTITY PINS (trust on first use) ==========
@@ -94,33 +94,87 @@ const SSH_LEGACY_ALGORITHMS = {
   hmac: { append: ['hmac-md5'] },
 };
 
+// ---------- Outgoing notifications (item 15) ----------
+// Webhook targets are checked twice: when saved (syntax, scheme, no credentials) and on
+// every send (the resolved address, so a DNS name can't later point at this machine).
+// Blocked: loopback, "this host", link-local (cloud metadata 169.254.169.254), multicast,
+// broadcast. Private LAN addresses are allowed (Home Assistant, ntfy, Gotify on the LAN).
+function blockedTargetAddress(addr) {
+  const a = String(addr || '').toLowerCase().replace(/^::ffff:/, '');
+  if (net.isIPv4(a)) {
+    const o = a.split('.').map(Number);
+    if (o[0] === 127 || o[0] === 0) return 'this computer';
+    if (o[0] === 169 && o[1] === 254) return 'a link-local address';
+    if (o[0] >= 224) return 'a multicast/broadcast address';
+    return null;
+  }
+  if (net.isIPv6(a)) {
+    if (a === '::1' || a === '::') return 'this computer';
+    if (/^fe[89ab]/.test(a)) return 'a link-local address';
+    if (/^ff/.test(a)) return 'a multicast address';
+    return null;
+  }
+  return 'an unknown address';
+}
+
+function validateWebhookUrl(raw) {
+  const str = String(raw ?? '').trim();
+  if (!str) return '';
+  if (str.length > 500) throw badInput('Webhook URL is too long');
+  let u;
+  try { u = new URL(str); } catch { throw badInput('Webhook URL is not a valid URL'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw badInput('Webhook URL must start with https:// (or http:// for a device on your network)');
+  if (u.username || u.password) throw badInput('Put credentials in the URL path or a token, not user:password@');
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (/(^|\.)localhost\.?$/i.test(host)) throw badInput('Webhook URL can\'t point at this computer');
+  if (net.isIP(host)) { const why = blockedTargetAddress(host); if (why) throw badInput(`Webhook URL can't point at ${why}`); }
+  return u.toString();
+}
+
+const TELEGRAM_TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_-]{30,64}$/;
+const TELEGRAM_CHAT_RE = /^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
+
 function httpPost(url, body) {
   return new Promise((resolve, reject) => {
-    try {
-      const u = new URL(url);
-      const mod = u.protocol === 'https:' ? https : http;
-      const req = mod.request({
-        hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80),
-        path: u.pathname + u.search, method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-        timeout: 10000,
-      }, res => { res.resume(); res.on('end', resolve); });
-      req.on('error', reject);
-      req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
-      req.write(body); req.end();
-    } catch (e) { reject(e); }
+    let u;
+    try { u = new URL(url); } catch { return reject(new Error('invalid URL')); }
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.request({
+      hostname: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + u.search, method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      timeout: 10000,
+      // Check the address the name resolves to right before connecting (DNS rebinding).
+      lookup: (hostname, opts, cb) => require('dns').lookup(hostname, opts, (err, address, family) => {
+        if (err) return cb(err);
+        const list = Array.isArray(address) ? address : [{ address, family }];
+        const bad = list.map(x => blockedTargetAddress(x.address)).find(Boolean);
+        if (bad) return cb(new Error(`refusing to send to ${bad}`));
+        cb(null, address, family);
+      }),
+    }, res => {
+      res.resume();
+      res.on('end', () => (res.statusCode >= 200 && res.statusCode < 300)
+        ? resolve(res.statusCode)
+        : reject(new Error(`the server answered HTTP ${res.statusCode}`)));
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('no answer within 10 s')); });
+    req.write(body); req.end();
   });
 }
 
+// Never puts the bot token or webhook URL into an error message (they're secrets).
 async function sendNotification(msg) {
   const cfg = loadNotifConfig();
   if (cfg.type === 'telegram' && cfg.telegram.token && cfg.telegram.chatId) {
-    await httpPost(
-      `https://api.telegram.org/bot${cfg.telegram.token}/sendMessage`,
-      JSON.stringify({ chat_id: cfg.telegram.chatId, text: `🔔 XploBox Alert\n${msg}`, parse_mode: 'HTML' })
-    );
+    try {
+      await httpPost(`https://api.telegram.org/bot${cfg.telegram.token}/sendMessage`,
+        JSON.stringify({ chat_id: cfg.telegram.chatId, text: `XploBox alert\n${msg}` }));
+    } catch (e) { throw new Error(`Telegram: ${String(e.message).replace(cfg.telegram.token, '***')}`); }
   } else if (cfg.type === 'webhook' && cfg.webhook.url) {
-    await httpPost(cfg.webhook.url, JSON.stringify({ text: msg, source: 'xplobox', ts: Date.now() }));
+    try { await httpPost(validateWebhookUrl(cfg.webhook.url), JSON.stringify({ text: msg, source: 'xplobox', ts: Date.now() })); }
+    catch (e) { throw new Error(`Webhook: ${String(e.message).split(cfg.webhook.url).join('<webhook>')}`); }
   }
 }
 
@@ -2509,7 +2563,7 @@ async function rosRun(conn, cmd, step) {
 function sendError(res, err) {
   const msg = String(err && err.message || err);
   if (/Invalid or expired session/.test(msg)) return res.status(401).json({ error: msg });
-  if (err && Number.isInteger(err.status) && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: msg });
+  if (err && Number.isInteger(err.status) && ((err.status >= 400 && err.status < 500) || err.status === 502)) return res.status(err.status).json({ error: msg });
   return res.status(500).json({ error: msg });
 }
 function badInput(message) { const e = new Error(message); e.status = 400; return e; }
@@ -4280,51 +4334,78 @@ app.get('/api/config/snapshot/:id', async (req, res) => {
 
 // ========== NOTIFICATIONS ==========
 
-app.get('/api/notifications/settings', (req, res) => {
-  const sessionId = req.headers['x-session-id'];
-  if (!sessionId) return res.status(401).json({ error: 'No session' });
-  try { getConnection(sessionId); } catch (err) { return res.status(401).json({ error: err.message }); }
+// Notification settings are shared by everyone using this XploBox, so only a router user
+// with full rights ("policy" + "write") may change them or send a test.
+async function requireRouterAdmin(conn, session) {
+  if (session.isAdmin === undefined) {
+    const users = await rosPrintSafe(conn, '/user');
+    const me = users.find(u => u.name === session.username);
+    const groups = await rosPrintSafe(conn, '/user group');
+    const g = me && groups.find(x => x.name === me.group);
+    const pol = String((g && g.policy) || '').split(',').map(x => x.trim());
+    session.isAdmin = !!me && (me.group === 'full' || (pol.includes('policy') && pol.includes('write')));
+  }
+  if (!session.isAdmin) { const e = new Error('Only a router user with full rights can change notification settings'); e.status = 403; throw e; }
+}
+
+const maskWebhook = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}/…`; } catch { return ''; } };
+
+app.get('/api/notifications/settings', setupGuard(async (req, res, conn, session) => {
   const cfg = loadNotifConfig();
+  let canEdit = true;
+  try { await requireRouterAdmin(conn, session); } catch { canEdit = false; }
   res.json({
     type: cfg.type,
     telegram: { token: cfg.telegram?.token ? '***' : '', chatId: cfg.telegram?.chatId || '' },
-    webhook: { url: cfg.webhook?.url || '' },
+    webhook: { url: cfg.webhook?.url ? maskWebhook(cfg.webhook.url) : '' },
     thresholds: cfg.thresholds || { cpu: 90, memory: 95 },
     events: cfg.events || { cpuHigh: true, memHigh: true, wanDown: true },
+    canEdit,
   });
-});
+}));
 
-app.post('/api/notifications/settings', (req, res) => {
-  const sessionId = req.headers['x-session-id'];
-  if (!sessionId) return res.status(401).json({ error: 'No session' });
-  try { getConnection(sessionId); } catch (err) { return res.status(401).json({ error: err.message }); }
+app.post('/api/notifications/settings', setupGuard(async (req, res, conn, session) => {
+  await requireRouterAdmin(conn, session);
   const { type, telegram, webhook, thresholds, events } = req.body;
-  if (!['none', 'telegram', 'webhook'].includes(type)) return res.status(400).json({ error: 'type must be none|telegram|webhook' });
+  if (!['none', 'telegram', 'webhook'].includes(type)) throw badInput('type must be none, telegram or webhook');
   const existing = loadNotifConfig();
-  const tgToken = (telegram?.token && telegram.token !== '***') ? telegram.token : (existing.telegram?.token || '');
-  saveNotifConfig({
-    type,
-    telegram: { token: tgToken, chatId: telegram?.chatId || '' },
-    webhook: { url: webhook?.url || '' },
-    thresholds: { cpu: parseInt(thresholds?.cpu) || 90, memory: parseInt(thresholds?.memory) || 95 },
-    events: { cpuHigh: !!events?.cpuHigh, memHigh: !!events?.memHigh, wanDown: !!events?.wanDown },
-  });
-  res.json({ success: true });
-});
-
-app.post('/api/notifications/test', async (req, res) => {
-  const sessionId = req.headers['x-session-id'];
-  if (!sessionId) return res.status(401).json({ error: 'No session' });
-  try { getConnection(sessionId); } catch (err) { return res.status(401).json({ error: err.message }); }
-  const cfg = loadNotifConfig();
-  if (cfg.type === 'none') return res.status(400).json({ error: 'Notifications not configured' });
+  const tgToken = (telegram?.token && telegram.token !== '***') ? String(telegram.token).trim() : (existing.telegram?.token || '');
+  const tgChat = String(telegram?.chatId ?? '').trim();
+  if (type === 'telegram') {
+    if (!TELEGRAM_TOKEN_RE.test(tgToken)) throw badInput('Telegram bot token looks wrong (it is like 123456789:ABC…, from @BotFather)');
+    if (!TELEGRAM_CHAT_RE.test(tgChat)) throw badInput('Telegram chat id must be a number (like 123456789 or -100…) or @channelname');
+  } else if (tgChat && !TELEGRAM_CHAT_RE.test(tgChat)) throw badInput('Telegram chat id must be a number or @channelname');
+  // The masked URL coming back unchanged means "keep the saved one".
+  const sentUrl = String(webhook?.url ?? '').trim();
+  const hookUrl = (sentUrl && existing.webhook?.url && sentUrl === maskWebhook(existing.webhook.url)) ? existing.webhook.url : validateWebhookUrl(sentUrl);
+  if (type === 'webhook' && !hookUrl) throw badInput('Enter the webhook URL');
+  const cpu = Number(V.int(thresholds?.cpu ?? 90, 'CPU alert threshold', 50, 100));
+  const memory = Number(V.int(thresholds?.memory ?? 95, 'Memory alert threshold', 50, 100));
   try {
-    await sendNotification('✅ XploBox test notification — your alerts are working!');
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ error: `Failed to send: ${err.message}` });
+    saveNotifConfig({
+      type,
+      telegram: { token: tgToken, chatId: tgChat },
+      webhook: { url: hookUrl },
+      thresholds: { cpu, memory },
+      events: { cpuHigh: events?.cpuHigh === true, memHigh: events?.memHigh === true, wanDown: events?.wanDown === true },
+    });
+  } catch (e) {
+    throw new Error(`Could not save the settings file in ${DATA_DIR}: ${e.code || e.message}`);
   }
-});
+  res.json({ success: true });
+}));
+
+app.post('/api/notifications/test', setupGuard(async (req, res, conn, session) => {
+  await requireRouterAdmin(conn, session);
+  const cfg = loadNotifConfig();
+  if (cfg.type === 'none') throw badInput('Notifications are not set up');
+  try {
+    await sendNotification('XploBox test notification: your alerts are working.');
+  } catch (err) {
+    const e = new Error(`Failed to send. ${err.message}`); e.status = 502; throw e;
+  }
+  res.json({ success: true });
+}));
 
 // ========== QUICK SETUP WIZARD ==========
 // Plain-language first-time setup. One plan builder feeds both /preview and
@@ -5324,6 +5405,7 @@ function start(port = PORT, host = HOST) {
 module.exports = { app, server, start, _internals: {
   rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
+  validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
 } };
 
 if (require.main === module) {

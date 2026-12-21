@@ -91,5 +91,7 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/access/unblock-ip` | id → id, address → addrOrRange | id+address check |
 | `POST /api/access/remove` | — | checked remove |
 | Backups | see item 16 | |
-| Notifications | see item 15 | |
+| `GET /api/notifications/settings` | — | token shown as `***`, webhook URL shortened to scheme://host/…, `canEdit` |
+| `POST /api/notifications/settings` | type → oneOf, telegram token/chat id → format checks, webhook → http(s) URL without credentials, not loopback/link-local/multicast; thresholds → int 50–100 | 403 unless the router user has full rights; write failure → 500 |
+| `POST /api/notifications/test` | — | 403 unless full rights; remote non-2xx or refused address → 502; the resolved address is checked on every send |
 | Terminal | see Phase 3 | |

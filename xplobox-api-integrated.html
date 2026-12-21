@@ -6092,6 +6092,10 @@ const NotificationsPanel = ({ sessionId }) => {
   return (
     <div style={{ maxWidth: 520 }}>
       <div style={{ marginBottom: 16, fontWeight: 600, fontSize: 14 }}>Alert Notifications</div>
+      {cfg.canEdit === false && (
+        <AAlert tone="warn" title="Read only">These settings are shared by everyone who uses this XploBox. Only a router user with full rights can change them or send a test.</AAlert>
+      )}
+      <fieldset disabled={cfg.canEdit === false} style={{ border: 'none', padding: 0, margin: 0 }}>
       <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16, marginBottom: 14 }}>
         <div style={{ fontSize: 11, color: C.textMuted, fontWeight: 600, marginBottom: 10 }}>DELIVERY METHOD</div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -6119,6 +6123,7 @@ const NotificationsPanel = ({ sessionId }) => {
           <div style={{ marginTop: 12 }}>
             <div style={{ fontSize: 11, color: C.textMuted, marginBottom: 4 }}>Webhook URL (receives JSON POST)</div>
             <AInput value={cfg.webhook.url} onChange={e => setCfg(c => ({...c, webhook:{...c.webhook, url:e.target.value}}))} placeholder="https://hooks.example.com/notify" />
+            <div style={{ fontSize: 11, color: C.textMuted, marginTop: 4 }}>A saved URL is shown shortened (it usually contains a secret); leave it to keep it, or type a new one. Addresses on this computer and link-local addresses are refused.</div>
           </div>
         )}
       </div>
@@ -6131,12 +6136,12 @@ const NotificationsPanel = ({ sessionId }) => {
               <div>
                 <div style={{ fontSize: 11, color: C.textMuted, marginBottom: 4 }}>CPU Alert %</div>
                 <AInput type="number" min="50" max="100" value={cfg.thresholds.cpu}
-                  onChange={e => setCfg(c => ({...c, thresholds:{...c.thresholds, cpu: parseInt(e.target.value)||90}}))} />
+                  onChange={e => setCfg(c => ({...c, thresholds:{...c.thresholds, cpu: e.target.value}}))} />
               </div>
               <div>
                 <div style={{ fontSize: 11, color: C.textMuted, marginBottom: 4 }}>Memory Alert %</div>
                 <AInput type="number" min="50" max="100" value={cfg.thresholds.memory}
-                  onChange={e => setCfg(c => ({...c, thresholds:{...c.thresholds, memory: parseInt(e.target.value)||95}}))} />
+                  onChange={e => setCfg(c => ({...c, thresholds:{...c.thresholds, memory: e.target.value}}))} />
               </div>
             </div>
           </div>
@@ -6169,10 +6174,11 @@ const NotificationsPanel = ({ sessionId }) => {
             catch (e) { setMsg(e.message); }
             finally { setTesting(false); }
           }} disabled={testing} style={{ background: A.surface2, color: A.text, border:`1px solid ${A.border}`, borderRadius:8, padding:'8px 24px', cursor:'pointer', fontSize:13 }}>
-            {testing ? '…' : 'Send Test'}
+            {testing ? '…' : 'Send test (saved settings)'}
           </button>
         )}
       </div>
+      </fieldset>
     </div>
   );
 };
