@@ -2843,8 +2843,12 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
 
-    const { serviceId, block, blockMethod = 'dns' } = req.body;
+    const { serviceId, block, blockMethod = 'dns', applyTo = 'all' } = req.body;
     if (!serviceId) return res.status(400).json({ error: 'serviceId required' });
+    if (!['dns', 'mangle', 'layer7', 'comprehensive'].includes(blockMethod)) return res.status(400).json({ error: 'Unknown block method' });
+    // Blocks are router-wide (DNS can't be scoped per device or per hour). Never silently
+    // apply a "group" or "schedule" request to everyone.
+    if (applyTo !== 'all') return res.status(400).json({ error: 'Blocks apply to every device. For one device or a schedule, use Devices → Pause.' });
 
     const domains = BLOCK_SERVICE_DOMAINS[serviceId];
     if (!domains || domains.length === 0) {

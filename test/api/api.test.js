@@ -226,6 +226,17 @@ test('items 3+7: service block uses full-domain L7, LAN-only DNS redirect, no op
   assert.equal(router.config['/ip dns static'].filter(e => e.comment === 'xplobox-svc-netflix').length, 0);
 });
 
+test('item 6: block scope other than "all" is refused, never applied to everyone', async () => {
+  router.log.length = 0;
+  for (const applyTo of ['group', 'time']) {
+    const r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'youtube', block: true, applyTo } });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /every device/);
+  }
+  assert.equal((await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'youtube', block: true, blockMethod: 'bogus' } })).status, 400);
+  assert.equal(router.log.length, 0, 'nothing sent to the router');
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

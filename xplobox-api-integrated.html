@@ -521,10 +521,10 @@ const API = {
     return this.call(sessionId, '/api/firewall/service-status');
   },
 
-  async toggleFirewallService(sessionId, serviceId, block, blockMethod = 'dns', applyTo = 'all') {
+  async toggleFirewallService(sessionId, serviceId, block, blockMethod = 'dns') {
     return this.call(sessionId, '/api/firewall/service/toggle', {
       method: 'POST',
-      body: JSON.stringify({ serviceId, block, blockMethod, applyTo }),
+      body: JSON.stringify({ serviceId, block, blockMethod }),
     });
   },
 
@@ -2646,11 +2646,6 @@ const BLOCK_SERVICES = [
   { id: 'snapchat', label: 'Snapchat', category: 'Social', method: 'comprehensive', domains: ['snapchat.com','sc-static.net','snapfiles.com','snap.com','snapads.com'] },
 ];
 
-const APPLY_OPTS = [
-  { id: 'all',    label: 'All LAN clients',    sub: 'Applies to all DHCP leases' },
-  { id: 'group',  label: 'Specific group',     sub: 'Select address list' },
-  { id: 'time',   label: 'By time schedule',   sub: 'Active hours only' },
-];
 
 const FirewallScreen = ({ sessionId }) => {
   const [fwTab, setFwTab]         = React.useState('block');
@@ -2667,7 +2662,6 @@ const FirewallScreen = ({ sessionId }) => {
   });
   const [toggling, setToggling]   = React.useState({}); // serviceId → true while API call in flight
   const [toggleMsg, setToggleMsg] = React.useState('');
-  const [applyTo, setApplyTo]     = React.useState('all');
   const [customDomain, setCustomDomain] = React.useState('');
   const [ruleType, setRuleType]   = React.useState('DNS');
   const [testResult, setTestResult] = React.useState(null);
@@ -2709,7 +2703,7 @@ const FirewallScreen = ({ sessionId }) => {
     setToggling(prev => ({ ...prev, [svc.id]: true }));
     setToggleMsg('');
     try {
-      await API.toggleFirewallService(sessionId, svc.id, newState, method, applyTo);
+      await API.toggleFirewallService(sessionId, svc.id, newState, method);
       setToggleMsg(`✓ ${svc.label} ${newState ? 'blocked' : 'unblocked'} via ${method}`);
       setTimeout(() => setToggleMsg(''), 4000);
     } catch (e) {
@@ -2842,26 +2836,12 @@ const FirewallScreen = ({ sessionId }) => {
             })}
           </ACard>
 
-          {/* apply-to section */}
+          {/* who the blocks apply to — DNS blocking can't be scoped, so say so plainly */}
           <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Apply rules to</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {APPLY_OPTS.map(opt => (
-                <div key={opt.id} onClick={() => setApplyTo(opt.id)} style={{
-                  display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
-                  background: applyTo === opt.id ? A.accentSoft : A.surface,
-                  border: `1px solid ${applyTo === opt.id ? A.accent : A.border}`,
-                  borderRadius: 8, cursor: 'pointer', transition: 'all 0.15s',
-                }}>
-                  <div style={{ width: 14, height: 14, borderRadius: 999, border: `2px solid ${applyTo === opt.id ? A.accent : 'rgba(var(--ink),0.25)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {applyTo === opt.id && <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent }} />}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{opt.label}</div>
-                    <div style={{ fontSize: 10, color: A.textFaint }}>{opt.sub}</div>
-                  </div>
-                </div>
-              ))}
+            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 6 }}>Who is affected</div>
+            <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5 }}>
+              Blocks apply to <b>every device</b> on your network, all the time. The router answers DNS the same way for everyone, so a block can't be limited to some devices or some hours.
+              To limit one device or set a schedule, use <b>Devices → Pause</b>.
             </div>
           </ACard>
         </div>
