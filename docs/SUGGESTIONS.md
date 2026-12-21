@@ -1,0 +1,48 @@
+# Suggestions (Step 0, 21 Dec 2026)
+
+Ranked by impact against effort. **In scope** items are being done in this round. **Owner decision** items are *not* executed: a suggestion is never permission.
+
+## A. In scope (applied this round)
+
+| # | Problem | Proposed change | Risk | How to test |
+|---|---|---|---|---|
+| A1 | Default bind `0.0.0.0` exposes the router password over plain HTTP to the whole LAN | Default `127.0.0.1`; LAN only with `--lan` / `HOST=0.0.0.0` plus a printed warning | Phone access stops working until LAN mode is enabled. The installers ask, and the README explains | API test: server started without `HOST` listens on loopback only |
+| A2 | Ids from the client go straight into `numbers=` (command injection) | `.id`-only ids (`^\*[0-9A-F]+$`), deletes by id | The UI must pass the new `id` field (it does after this round) | Injection test per field class |
+| A3 | 21 mutating endpoints report success on router errors | Central `mustOk(conn, cmd)` that throws `RouterError`; handlers return 500 with the router's message (command text omitted) | Some screens that showed false success now show errors. That is intended | Mock router failure-injection tests |
+| A4 | Shortened L7 patterns match unrelated traffic | Full-domain anchored patterns, built and tested by `buildL7Regexp()` | Fewer matches. That is the intent | Unit test against unrelated domains |
+| A5 | Open DNS resolver risk | `allow-remote-requests` only alongside a WAN UDP+TCP 53 input drop; never an unscoped redirect | None on a correctly configured router | Mock test asserts the command order |
+| A6 | Backups made with `dont-encrypt=yes` | Removed; user backups take a password; download endpoint | A user who forgets the password can't restore (warned in the UI) | Mock test asserts `password=` and no `dont-encrypt` |
+| A7 | No host-key pinning | TOFU pin file in the data folder, re-accept flow | First login needs one more click | API test with a changed mock key |
+| A8 | Multi-WAN partial success | Plan + rollback, ROS6/ROS7 syntax by detected version | Live behaviour can't be proven without two WAN links | Mock tests; live is UNVERIFIED-NEEDS-ROUTER |
+| A9 | Fake UI (safe mode, PCQ, backup destinations…) | Removed or wired up, item by item (see report) | Fewer visible options | e2e walks every screen |
+| A10 | Version shown in several places | One `APP_VERSION` from `package.json`, sent to the UI after login only | — | grep |
+
+## B. Owner decision (NOT executed)
+
+| # | Suggestion | Why it needs the owner | Impact / effort |
+|---|---|---|---|
+| B1 | **Delete `chats/` and `project/`** (1.9 MB of old design chats and prototypes; nothing references them) | The prompt says owner approval is pending | Low / trivial |
+| B2 | **Delete `QUICKSTART.md` and `SETUP.md`** (superseded by README; marked "Outdated") | Not in item 8's list | Low / trivial |
+| B3 | **`main` already contains `191a66f`** (merged on the previous instruction, before this prompt). Options: leave it, or merge this branch once reviewed | Merging is forbidden this round | — |
+| B4 | **Rename the GitHub repo to `XploBox`**. The README clone URL already assumes it, and GitHub redirects the old name | Forbidden this round; the proxy also refuses settings writes | Medium / trivial |
+| B5 | **LICENSE: confirm MIT.** `LICENSE` added as MIT because `package.json` already said MIT. If XploBox will be sold as closed source, change it before any public release: MIT lets anyone resell it | Licensing/money | High / trivial |
+| B6 | **Code signing** for `XploBox.exe` (about $100–400/year for an OV cert; Azure Trusted Signing about $10/month) to remove SmartScreen warnings | Money | High for selling / low |
+| B7 | **Built-in self-signed certificate generation** (would need `node-forge`, about 1.6 MB, or `selfsigned`) | New dependency | Medium / low |
+| B8 | **Move the frontend off the single 7,000-line JSX file** (Vite + modules) | Architecture change | Medium / high |
+| B9 | **AI tool-calling (function calling)** instead of plan-from-JSON once providers are stable | Architecture | Medium / medium |
+| B10 | **Electron/Tauri tray app** | Runtime change, forbidden | — |
+| B11 | **Multi-router dashboard** (several routers at once) | New feature | High / high |
+| B12 | **Telemetry/crash reporting** | Privacy decision; currently none, keep it that way unless the owner decides otherwise | — |
+| B13 | **Pricing/licensing keys for selling** | Money | — |
+| B14 | **Update `actions/checkout` / `setup-node` majors** when GitHub deprecates Node 20 runners | Routine; owner timing | Low / trivial |
+
+## C. Items stopped with evidence (rule 5)
+
+| Item | What was asked | Why it's not done exactly as written | What was done instead |
+|---|---|---|---|
+| 1 | `/api/discover` requires a session | It would break "Find my MikroTik" on the login screen, the only place it's used: there is no session before login | Session **or** loopback client. From the LAN without a session: 401 |
+| 1 | Generated self-signed HTTPS | Node has no X.509 builder without a new dependency (see B7) | Cert/key paths supported; `openssl` one-liner in the README |
+| 10 | api-ssl | RouterOS 6 api-ssl without a cert needs ADH ciphers; OpenSSL 3 in Node 20+ refuses them | api-ssl with a router certificate; otherwise the UI recommends SSH. RouterOS 6 path is UNVERIFIED-NEEDS-ROUTER |
+| 14 | "Real brute-force counting" via firewall | RouterOS can only count *new connections*, not failed logins, in the firewall. Staged address lists (stage1→stage2→blacklist) are the standard RouterOS method and are what's built | Staged lists, named "repeated connection attempts" in the UI, not "failed logins" |
+| 16 | Every backup encrypted with a password prompt | Automatic safety backups happen without the user present | They use the session's router password (empty password: unencrypted, labelled). See IMPROVED-PROMPT.md §3 |
+| 22d | "Safe Mode ON by default" | RouterOS Safe Mode needs a persistent interactive terminal (Ctrl+X), which XploBox's exec model doesn't have | XploBox "Read-only mode", on by default, blocks config-changing commands; named so it isn't confused with RouterOS Safe Mode |
