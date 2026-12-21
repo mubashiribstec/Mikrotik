@@ -85,7 +85,7 @@ SSH is on by default on MikroTik devices, and XploBox uses it. If someone turned
 /ip service enable ssh
 ```
 
-The faster RouterOS API mode (port 8728) is optional: `/ip service enable api`. It sends the password without encryption, so prefer SSH.
+The RouterOS API is optional. **API-SSL** (port 8729) is encrypted but needs a certificate on the router first (IP → Services → api-ssl → Certificate). Plain **API** (port 8728, `/ip service enable api`) sends the password without encryption; XploBox warns you if you pick it. Prefer SSH.
 
 Give the router a strong password (16 or more characters, not used anywhere else), for example in a MikroTik terminal:
 
@@ -103,13 +103,15 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 |---|---|---|
 | `PORT` | `4444` | Port of the web page |
 | `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer. `0.0.0.0`: LAN mode (see the warning above) |
-| `XPLOBOX_DATA_DIR` | `~/.xplobox` | Where notification settings are saved |
+| `XPLOBOX_DATA_DIR` | `~/.xplobox` | Where notification settings and trusted router fingerprints are saved |
 | `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
 
 ## Security
 
 - XploBox never stores your router password. You type it on the login page; it is kept in memory for that session only, never written to disk, and XploBox does not encrypt anything at rest because it keeps nothing secret at rest (apart from an optional Telegram bot token, see below).
 - By default XploBox only listens on this computer (`127.0.0.1`). LAN mode is your choice; over plain HTTP the router password can be seen by others on the network (see *LAN mode*).
+- The first time you connect to a router, XploBox shows its SSH host-key (or API-SSL certificate) fingerprint and asks you to trust it. It remembers it in `known-routers.json` in the data folder. If the key ever changes, login stops with a warning until you confirm you know why (router reset or reinstalled). This protects the password against someone pretending to be your router.
+- Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
 - Sessions use random 192-bit tokens and end after 2 hours without use or when you log out.
 - Only the XploBox page itself can call the XploBox API (no cross-site access). Logins are rate-limited per computer and per router.
 - Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first.
@@ -117,7 +119,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 
 ### What XploBox sends where
 
-- **To your MikroTik**: the commands you ask for, over SSH (encrypted) or the RouterOS API (port 8728, not encrypted).
+- **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728, not encrypted).
 - **To Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): the page loads the Inter and JetBrains Mono fonts if this computer is online, which tells Google your IP address. Offline, the page uses system fonts and works the same.
 - **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet down). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
 - Nothing else: no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
@@ -129,6 +131,9 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | "No answer from …" or "Cannot find …" when logging in | Check the address. Your computer must be on the MikroTik's network. Try **Find my MikroTik**. |
 | "Wrong username or password" | A new MikroTik uses `admin` and the password on its sticker. |
 | "… refused the connection" | SSH (or the API) is turned off on the MikroTik. Turn it on (see *Prepare the MikroTik*). |
+| "First connection to …" with a fingerprint | Normal the first time. If you are plugged into the router (or on its Wi-Fi), choose **Trust and connect**. |
+| "… has CHANGED since you last trusted it" | Expected after a reset or RouterOS reinstall. If nobody did that, don't continue: someone may be intercepting the connection. |
+| "only offers old SSH encryption" | Turn on **Old RouterOS (6.x) compatibility**, or update RouterOS and run `/ip ssh set strong-crypto=yes`. |
 | Phone can't open XploBox | XploBox is local-only by default: install with `--lan` / `-Lan` (read the warning first), then use the "On your network" address. On Windows, run `install.bat -Lan` once as administrator. |
 | "Port 4444 is already in use" | Install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
 | XploBox doesn't start | Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
@@ -156,7 +161,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 
 ## How it is built
 
-- **Server**: Node.js 20+ with Express 5 (`server-enhanced.js`). It talks to the MikroTik with `ssh2` (SSH) or its own RouterOS API client (port 8728), and pushes live data to the page over WebSocket (`ws`).
+- **Server**: Node.js 20+ with Express 5 (`server-enhanced.js`). It talks to the MikroTik with `ssh2` (SSH) or its own RouterOS API client (port 8728, or 8729 over TLS), and pushes live data to the page over WebSocket (`ws`).
 - **Web page**: React 18, written as one JSX file (`xplobox-api-integrated.html`). `npm run build` (`build.js`) compiles it once with Babel into `dist/` (`index.html` + `app.js`); the server serves that with React from `node_modules`, so the page needs no internet connection. If `dist/` is missing or older than the source, the server rebuilds it at start.
 - **No database**: router settings live on the router; XploBox keeps only notification settings in its data folder.
 

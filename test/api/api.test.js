@@ -2,7 +2,11 @@
 const test = require('node:test');
 const { before, after } = test;
 const assert = require('node:assert/strict');
-const { startMockRouter } = require('../mock-router.js');
+const { startMockRouter, startMockApi } = require('../mock-router.js');
+const os = require('os'); const fs = require('fs'); const path = require('path');
+// Router pins (known-routers.json) go to a throwaway folder, never the repo.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'xplobox-test-'));
+process.env.XPLOBOX_DATA_DIR = DATA;
 
 let router, srv, base, sid;
 const j = async (path, { method = 'GET', body, session = sid, headers = {} } = {}) => {
@@ -12,7 +16,13 @@ const j = async (path, { method = 'GET', body, session = sid, headers = {} } = {
   });
   return { status: r.status, body: await r.json().catch(() => null), headers: r.headers };
 };
-const login = (extra = {}) => j('/api/login', { method: 'POST', session: null, body: { host: '127.0.0.1', port: router.port, username: 'admin', password: 'test', ...extra } });
+const rawLogin = (extra = {}) => j('/api/login', { method: 'POST', session: null, body: { host: '127.0.0.1', port: router.port, username: 'admin', password: 'test', ...extra } });
+// Trust-on-first-use: accept the mock's key the first time, as a user would after checking it.
+const login = async (extra = {}) => {
+  const r = await rawLogin(extra);
+  if (r.status === 409 && r.body.hostKey && r.body.hostKey.status === 'unknown') return rawLogin({ ...extra, acceptFingerprint: r.body.hostKey.fingerprint });
+  return r;
+};
 const sent = (re) => router.log.filter(c => re.test(c));
 
 before(async () => {
@@ -355,6 +365,97 @@ test('item 9: logo files are served unchanged; nothing else under /brand', async
   const html = await (await fetch(base + '/')).text();
   assert.match(html, /rel="icon" href="\/favicon.ico"/);
   assert.match(html, /rel="apple-touch-icon"/);
+});
+
+test('item 10: SSH host key is trusted on first use, pinned, and a changed key blocks login', async () => {
+  const { utils } = require('ssh2');
+  const fpOf = (pem) => 'SHA256:' + require('crypto').createHash('sha256').update(utils.parseKey(pem).getPublicSSH()).digest('base64').replace(/=+$/, '');
+  let r1 = await startMockRouter({ port: 0 });
+  const port = r1.port;
+  const body = (extra = {}) => ({ host: '127.0.0.1', port, username: 'admin', password: 'test', ...extra });
+  try {
+    // First contact: no session, just the fingerprint to check.
+    const first = await j('/api/login', { method: 'POST', session: null, body: body() });
+    assert.equal(first.status, 409);
+    assert.equal(first.body.hostKey.status, 'unknown');
+    assert.equal(first.body.hostKey.fingerprint, fpOf(r1.hostKey));
+    assert.equal(first.body.sessionId, undefined);
+    assert.equal(r1.log.length, 0, 'no command may run before the key is trusted');
+    // A made-up fingerprint is not enough.
+    assert.equal((await j('/api/login', { method: 'POST', session: null, body: body({ acceptFingerprint: 'SHA256:' + 'A'.repeat(43) }) })).status, 409);
+    // Accept → logged in and pinned (file is private).
+    const ok = await j('/api/login', { method: 'POST', session: null, body: body({ acceptFingerprint: first.body.hostKey.fingerprint }) });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.pinned, true);
+    const pins = JSON.parse(fs.readFileSync(path.join(DATA, 'known-routers.json'), 'utf8'));
+    assert.equal(pins[`ssh:127.0.0.1:${port}`].fingerprint, fpOf(r1.hostKey));
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(DATA, 'known-routers.json')).mode & 0o777, 0o600);
+    await j('/api/logout', { method: 'POST', session: ok.body.sessionId });
+    // Next time no question is asked.
+    const again = await j('/api/login', { method: 'POST', session: null, body: body() });
+    assert.equal(again.status, 200);
+    assert.deepEqual(again.body.warnings, []);
+    await j('/api/logout', { method: 'POST', session: again.body.sessionId });
+
+    // Same address, new key (router reset, or someone in the middle).
+    await r1.close();
+    r1 = await startMockRouter({ port });
+    const changed = await j('/api/login', { method: 'POST', session: null, body: body() });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.hostKey.status, 'changed');
+    assert.equal(changed.body.hostKey.previous, pins[`ssh:127.0.0.1:${port}`].fingerprint);
+    assert.match(changed.body.error, /CHANGED/);
+    // Accepting the new key needs the explicit replace flag too.
+    assert.equal((await j('/api/login', { method: 'POST', session: null, body: body({ acceptFingerprint: changed.body.hostKey.fingerprint }) })).status, 409);
+    const replaced = await j('/api/login', { method: 'POST', session: null, body: body({ acceptFingerprint: changed.body.hostKey.fingerprint, replacePin: true }) });
+    assert.equal(replaced.status, 200);
+    await j('/api/logout', { method: 'POST', session: replaced.body.sessionId });
+    // Legacy algorithms are opt-in and reported.
+    const legacy = await j('/api/login', { method: 'POST', session: null, body: body({ legacyAlgorithms: true }) });
+    assert.equal(legacy.status, 200);
+    assert.match(legacy.body.warnings.join(' '), /Old RouterOS compatibility/);
+    await j('/api/logout', { method: 'POST', session: legacy.body.sessionId });
+  } finally { await r1.close(); }
+});
+
+test('item 10: plain API warns about clear text; API-SSL pins the certificate', async (t) => {
+  const plain = await startMockApi();
+  try {
+    const r = await j('/api/login', { method: 'POST', session: null, body: { host: '127.0.0.1', apiPort: plain.port, connectionType: 'api', username: 'admin', password: 'test' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.warnings.join(' '), /not encrypted/);
+    await j('/api/logout', { method: 'POST', session: r.body.sessionId });
+    const bad = await j('/api/login', { method: 'POST', session: null, body: { host: '127.0.0.1', apiPort: plain.port, connectionType: 'api', username: 'admin', password: 'nope' } });
+    assert.equal(bad.status, 401);
+  } finally { await plain.close(); }
+
+  const { execFileSync } = require('child_process');
+  const cert = (name) => {
+    const key = path.join(DATA, `${name}.key`); const crt = path.join(DATA, `${name}.crt`);
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '1', '-subj', '/CN=router'], { stdio: 'ignore' });
+    return { key: fs.readFileSync(key), cert: fs.readFileSync(crt) };
+  };
+  let a;
+  try { a = cert('a'); } catch { t.skip('openssl not available'); return; }
+  let tlsApi = await startMockApi({ tls: a });
+  const port = tlsApi.port;
+  const body = (extra = {}) => ({ host: '127.0.0.1', apiPort: port, connectionType: 'api-ssl', username: 'admin', password: 'test', ...extra });
+  try {
+    const first = await j('/api/login', { method: 'POST', session: null, body: body() });
+    assert.equal(first.status, 409);
+    assert.equal(first.body.hostKey.kind, 'api-ssl');
+    assert.equal(first.body.hostKey.fingerprint, 'SHA256:' + new (require('crypto').X509Certificate)(a.cert).fingerprint256);
+    assert.equal(tlsApi.log.length, 0, 'password must not be sent before the certificate is trusted');
+    const ok = await j('/api/login', { method: 'POST', session: null, body: body({ acceptFingerprint: first.body.hostKey.fingerprint }) });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body.warnings, []);
+    await j('/api/logout', { method: 'POST', session: ok.body.sessionId });
+    await tlsApi.close();
+    tlsApi = await startMockApi({ port, tls: cert('b') });
+    const changed = await j('/api/login', { method: 'POST', session: null, body: body() });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.hostKey.status, 'changed');
+  } finally { await tlsApi.close(); }
 });
 
 test('WAN status from the WAN list + DHCP client', async () => {

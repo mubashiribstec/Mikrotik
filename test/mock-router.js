@@ -167,16 +167,17 @@ function matches(row, cond) {
   });
 }
 
-function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quiet = true } = {}) {
+function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quiet = true, hostKey = null } = {}) {
   const config = defaultConfig();
   const log = [];
   if (logFile) fs.writeFileSync(logFile, '');
 
-  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+  // hostKey lets a test restart the "same" router with the same (or a new) SSH host key.
+  const privateKey = hostKey || crypto.generateKeyPairSync('rsa', {
     modulusLength: 2048,
     privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
     publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
-  });
+  }).privateKey;
 
   const selectRows = (rows, rest) => {
     const find = rest.find(t => t.startsWith('[find'));
@@ -306,7 +307,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     }
   }
 
+  const clients = new Set();
   const server = new Server({ hostKeys: [privateKey] }, (client) => {
+    clients.add(client); client.on('close', () => clients.delete(client));
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === USER && ctx.password === PASS) ctx.accept();
       else ctx.reject(['password']);
@@ -333,14 +336,64 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, failOn, user: USER, password: PASS,
-        close: () => new Promise(r => server.close(() => r())),
+        port: actual, host, log, config, failOn, user: USER, password: PASS, hostKey: privateKey,
+        close: () => new Promise(r => { server.close(() => r()); for (const c of clients) { try { c.end(); } catch {} } }),
       });
     });
   });
 }
 
-module.exports = { startMockRouter, tokenize };
+// ---------- Minimal RouterOS API server (port 8728 / API-SSL 8729) ----------
+// Enough for login tests: /login (new style) and /system/identity/print. Pass tls:{key,cert}
+// for API-SSL. Any other command answers !done.
+function apiEncWord(w) {
+  const b = Buffer.from(w, 'utf8'); const n = b.length;
+  const len = n < 0x80 ? Buffer.from([n]) : Buffer.from([(n >> 8) | 0x80, n & 0xFF]);
+  return Buffer.concat([len, b]);
+}
+const apiSentence = (words) => Buffer.concat([...words.map(apiEncWord), Buffer.from([0])]);
+function startMockApi({ port = 0, host = '127.0.0.1', tls = null } = {}) {
+  const log = [];
+  const onConn = (sock) => {
+    let buf = Buffer.alloc(0);
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      for (;;) {
+        const words = []; let pos = 0; let complete = false;
+        while (pos < buf.length) {
+          let len = buf[pos]; let skip = 1;
+          if (len & 0x80) { if (pos + 1 >= buf.length) break; len = ((len & 0x3F) << 8) | buf[pos + 1]; skip = 2; }
+          pos += skip;
+          if (len === 0) { complete = true; break; }
+          if (pos + len > buf.length) break;
+          words.push(buf.subarray(pos, pos + len).toString('utf8')); pos += len;
+        }
+        if (!complete) return;
+        buf = buf.subarray(pos);
+        const tag = (words.find(w => w.startsWith('.tag=')) || '').slice(5);
+        const t = tag ? [`.tag=${tag}`] : [];
+        log.push(words.filter(w => !w.startsWith('=password=')).join(' '));
+        if (words[0] === '/login') {
+          const ok = words.includes(`=name=${USER}`) && words.includes(`=password=${PASS}`);
+          sock.write(ok ? apiSentence(['!done', ...t]) : apiSentence(['!trap', '=message=invalid user name or password (6)', ...t]));
+          if (!ok) sock.write(apiSentence(['!done', ...t]));
+        } else if (words[0] === '/system/identity/print') {
+          sock.write(Buffer.concat([apiSentence(['!re', '=name=MockAPI', ...t]), apiSentence(['!done', ...t])]));
+        } else {
+          sock.write(apiSentence(['!done', ...t]));
+        }
+      }
+    });
+  };
+  const server = tls ? require('tls').createServer({ key: tls.key, cert: tls.cert }, onConn) : require('net').createServer(onConn);
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => resolve({ port: server.address().port, log, close: () => new Promise(r => server.close(() => r())) }));
+  });
+}
+
+module.exports = { startMockRouter, startMockApi, tokenize };
 
 if (require.main === module) {
   const port = parseInt(process.argv[2], 10) || 2222;

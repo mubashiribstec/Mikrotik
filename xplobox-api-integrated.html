@@ -80,6 +80,7 @@
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
 
     /* ---- Phones and small tablets ---- */
+    .xb-login-form > * { flex-shrink: 0; } /* the form scrolls; its parts keep their height */
     @media (max-width: 860px) {
       .xb-main { overflow-y: auto !important; -webkit-overflow-scrolling: touch; }
       .xb-main > * { flex: 0 0 auto !important; min-height: 100%; overflow: visible !important; }
@@ -456,10 +457,11 @@ const API = {
     return await response.json();
   },
 
-  async login(host, port, username, password, connectionType = 'ssh', apiPort = 8728) {
+  // extra: { acceptFingerprint, replacePin, legacyAlgorithms } (router key trust, old SSH).
+  async login(host, port, username, password, connectionType = 'ssh', apiPort = 8728, extra = {}) {
     return this.call(null, '/api/login', {
       method: 'POST',
-      body: JSON.stringify({ host, port: parseInt(port) || 22, username, password, connectionType, apiPort: parseInt(apiPort) || 8728 }),
+      body: JSON.stringify({ host, port: parseInt(port) || 22, username, password, connectionType, apiPort: parseInt(apiPort) || (connectionType === 'api-ssl' ? 8729 : 8728), ...extra }),
     });
   },
 
@@ -1523,8 +1525,15 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
   const [saveCredentials, setSaveCredentials] = React.useState(true);
   const [recents, setRecents] = React.useState([]);
   const [activeIdx, setActiveIdx] = React.useState(null);
-  const [connType, setConnType] = React.useState('ssh'); // 'ssh' | 'api'
+  const [connType, setConnTypeRaw] = React.useState('ssh'); // 'ssh' | 'api-ssl' | 'api'
   const [apiPort, setApiPort] = React.useState('8728');
+  const [legacySsh, setLegacySsh] = React.useState(false);
+  const [trust, setTrust] = React.useState(null);        // { hostKey, error, test } from a 409
+  const [trustAck, setTrustAck] = React.useState(false); // "I know why the key changed"
+  const setConnType = (v) => {
+    setConnTypeRaw(v); setTrust(null);
+    setApiPort(p => (v === 'api-ssl' && (p === '8728' || !p)) ? '8729' : (v === 'api' && (p === '8729' || !p)) ? '8728' : p);
+  };
   const [discovering, setDiscovering] = React.useState(false);
   const [found, setFound] = React.useState(null); // null = not searched yet
 
@@ -1598,13 +1607,31 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
     return `Router · ${host}`;
   }, [host, activeIdx, recents]);
 
-  const handleLogin = async () => {
+  // A 409 from /api/login means "first contact" or "key changed": show the fingerprint
+  // and let the user decide. Returns true if it was handled that way.
+  const askTrust = (err, isTest) => {
+    if (err && err.status === 409 && err.body && err.body.hostKey) {
+      setTrust({ hostKey: err.body.hostKey, error: err.message, test: isTest }); setTrustAck(false); setError(null);
+      return true;
+    }
+    return false;
+  };
+  const trustExtra = (accepted) => {
+    const extra = {};
+    if (connType === 'ssh' && legacySsh) extra.legacyAlgorithms = true;
+    if (accepted) { extra.acceptFingerprint = accepted.fingerprint; if (accepted.status === 'changed') extra.replacePin = true; }
+    return extra;
+  };
+
+  const handleLogin = async (accepted) => {
     setError(null);
     setLoading(true);
     try {
-      const result = await API.login(host, port, username, password, connType, apiPort);
+      const result = await API.login(host, port, username, password, connType, apiPort, trustExtra(accepted && accepted.fingerprint ? accepted : null));
+      setTrust(null);
+      (result.warnings || []).forEach(w => UI.toast(w, 'warn'));
       const sid = result.sessionId;
-      const connPort = connType === 'api' ? parseInt(apiPort) || 8728 : parseInt(port) || 22;
+      const connPort = connType === 'ssh' ? parseInt(port) || 22 : parseInt(apiPort) || (connType === 'api-ssl' ? 8729 : 8728);
       try {
         localStorage.setItem('xplobox_session', JSON.stringify({
           sessionId: sid, host, port: connPort, username, ts: Date.now(),
@@ -1618,27 +1645,30 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       setRouter({ host, port: connPort, username, connectionType: connType });
       setPage(Prefs.get('startPage', 'Dashboard'));
     } catch (err) {
-      setError(err.message || 'Connection failed');
+      if (!askTrust(err, false)) setError(err.message || 'Connection failed');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleTest = async () => {
+  const handleTest = async (accepted) => {
     setError(null);
     setTesting(true);
     try {
-      const r = await API.login(host, port, username, password, connType, apiPort);
+      const r = await API.login(host, port, username, password, connType, apiPort, trustExtra(accepted && accepted.fingerprint ? accepted : null));
+      setTrust(null);
       if (r.sessionId) {
         try { await API.logout(r.sessionId); } catch {}
-        setError(`✓ Connection successful via ${r.connectionType === 'api' ? 'RouterOS API' : 'SSH'}`);
+        const via = { ssh: 'SSH', 'api-ssl': 'API-SSL', api: 'RouterOS API (not encrypted)' }[r.connectionType] || r.connectionType;
+        setError(`✓ Connection successful via ${via}`);
       }
     } catch (err) {
-      setError(err.message || 'Connection failed');
+      if (!askTrust(err, true)) setError(err.message || 'Connection failed');
     } finally {
       setTesting(false);
     }
   };
+  const acceptTrust = () => { const hk = trust.hostKey; return trust.test ? handleTest(hk) : handleLogin(hk); };
 
   const isOk = error && error.startsWith('✓');
 
@@ -1719,7 +1749,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
         </div>
 
         {/* ── Right: connection form ── */}
-        <div className="xb-login-form" onKeyDown={onFormKey} style={{ padding: '32px 36px 24px 28px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div className="xb-login-form" onKeyDown={onFormKey} style={{ padding: '32px 36px 24px 28px', display: 'flex', flexDirection: 'column', overflowY: 'auto', overflowX: 'hidden' }}>
 
           <div style={{ fontSize: 11, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Connect to</div>
           <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4, marginBottom: 24, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{deviceLabel}</div>
@@ -1736,28 +1766,68 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             {/* Connection type selector */}
             <div>
               <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 6 }}>Connection type</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                {[['ssh','SSH (port 22)','Secure Shell — standard, widely supported'],['api','RouterOS API (8728)','Native API — faster live data, no SSH needed']].map(([v, label, sub]) => (
-                  <div key={v} onClick={() => setConnType(v)} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(59,130,246,0.1)' : 'transparent' }}>
+              <div role="radiogroup" aria-label="Connection type" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 6 }}>
+                {[['ssh','SSH (port 22)','Encrypted · recommended'],['api-ssl','API-SSL (8729)','Encrypted · needs a certificate on the router'],['api','RouterOS API (8728)','Not encrypted · password visible on the network']].map(([v, label, sub]) => (
+                  <div key={v} role="radio" aria-checked={connType === v} tabIndex={0} onClick={() => setConnType(v)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setConnType(v); } }} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(59,130,246,0.1)' : 'transparent' }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: connType === v ? 'var(--accent-text)' : A.text }}>{label}</div>
-                    <div style={{ fontSize: 10, color: A.textFaint, marginTop: 2 }}>{sub}</div>
+                    <div style={{ fontSize: 10, color: v === 'api' ? 'var(--warn-text)' : A.textFaint, marginTop: 2 }}>{sub}</div>
                   </div>
                 ))}
               </div>
+              {connType === 'api' && (
+                <div role="alert" style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 11.5, background: 'rgba(245,158,11,0.1)', color: 'var(--warn-text)', border: '1px solid rgba(245,158,11,0.3)' }}>
+                  Port 8728 sends the router password and every setting unencrypted. Anyone on the network path can read them. Use SSH, or API-SSL once the router has a certificate.
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 10 }}>
               <ALabeledField label="Username" sub="router username" value={username} onChange={e => setUsername(e.target.value)} />
               {connType === 'ssh'
                 ? <ALabeledField label="SSH Port" sub="default 22" value={port} onChange={e => setPort(e.target.value)} mono type="number" />
-                : <ALabeledField label="API Port" sub="default 8728" value={apiPort} onChange={e => setApiPort(e.target.value)} mono type="number" />
+                : <ALabeledField label="API Port" sub={connType === 'api-ssl' ? 'default 8729' : 'default 8728'} value={apiPort} onChange={e => setApiPort(e.target.value)} mono type="number" />
               }
             </div>
             <ALabeledField label="Password" sub="router password" value={password} onChange={e => setPassword(e.target.value)} type="password" mono />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <AToggleRow label="Remember this router" sub="address & username only" on={saveCredentials} onChange={setSaveCredentials} />
+              {connType === 'ssh' && <AToggleRow label="Old RouterOS (6.x) compatibility" sub="allows weak SSH encryption; only if connecting fails" on={legacySsh} onChange={setLegacySsh} />}
             </div>
           </div>
+
+          {trust && (() => {
+            const hk = trust.hostKey; const changed = hk.status === 'changed';
+            const what = hk.kind === 'ssh' ? 'SSH host key' : 'API-SSL certificate';
+            const fpBox = (label, fp) => (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 10.5, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
+                <div style={{ fontFamily: A.mono, fontSize: 11.5, wordBreak: 'break-all', color: A.text, userSelect: 'all' }}>{fp}</div>
+              </div>
+            );
+            return (
+              <div role="alert" aria-label={changed ? 'Router identity changed' : 'Trust this router'} style={{ marginTop: 14, padding: '12px 14px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, background: changed ? 'rgba(239,68,68,0.08)' : A.accentSoft, border: `1px solid ${changed ? 'rgba(239,68,68,0.35)' : A.accent}`, flexShrink: 0 }}>
+                <div style={{ fontWeight: 600, color: changed ? 'var(--bad-text)' : A.text }}>{changed ? `The ${what} of ${host} has changed` : `First connection to ${host}`}</div>
+                <div style={{ color: A.textDim, marginTop: 4 }}>
+                  {changed
+                    ? 'This is expected after a reset, a RouterOS reinstall or a new key. It is also what an attacker intercepting the connection would look like. Continue only if you know why it changed.'
+                    : `XploBox will remember this ${what} and warn you if it ever changes. If you are connected directly to the router (cable or its own Wi-Fi), trusting it now is reasonable.`}
+                </div>
+                {changed && fpBox('Trusted before', hk.previous)}
+                {fpBox(changed ? 'Presented now' : `Fingerprint${hk.keyType ? ` (${hk.keyType})` : ''}`, hk.fingerprint)}
+                {hk.kind === 'ssh' && <div style={{ color: A.textFaint, fontSize: 11, marginTop: 8 }}>To check it independently, run <span style={{ fontFamily: A.mono }}>ssh -o FingerprintHash=sha256 {username || 'admin'}@{host}</span> from another computer: it prints the same SHA256 fingerprint for the same key type.</div>}
+                {changed && (
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={trustAck} onChange={e => setTrustAck(e.target.checked)} style={{ marginTop: 2 }} />
+                    <span>I know why the key changed (the router was reset, reinstalled or its key was regenerated).</span>
+                  </label>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 12, justifyContent: 'flex-end' }}>
+                  <ABtn kind="secondary" onClick={() => setTrust(null)}>Cancel</ABtn>
+                  <ABtn kind={changed ? 'danger' : 'primary'} disabled={(changed && !trustAck) || loading || testing} onClick={acceptTrust}>{changed ? 'Trust the new key and connect' : 'Trust and connect'}</ABtn>
+                </div>
+              </div>
+            );
+          })()}
 
           {error && (
             <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 500, background: isOk ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)', color: isOk ? 'var(--good-text)' : 'var(--bad-text)', border: `1px solid ${isOk ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}` }}>
@@ -6290,12 +6360,16 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
     setConnMsg('Connecting…');
     try {
       const result = await API.login(host, parseInt(port), username, password);
+      (result.warnings || []).forEach(w => UI.toast(w, 'warn'));
       if (result.sessionId) {
         try { localStorage.setItem('xplobox_session', JSON.stringify({ sessionId: result.sessionId, host, port: parseInt(port) || 22, username, ts: Date.now() })); } catch {}
         setConnMsg('✓ Connected — reloading…');
         setTimeout(() => window.location.reload(), 1200);
       } else { setConnMsg('✗ Connection failed'); }
-    } catch (e) { setConnMsg('✗ ' + e.message); }
+    } catch (e) {
+      // Trusting a new or changed router key happens on the Connect screen, where the fingerprint is shown.
+      setConnMsg('✗ ' + e.message + (e.status === 409 ? ' Log out and connect from the login screen to review it.' : ''));
+    }
   };
 
   return (

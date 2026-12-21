@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const { chromium, devices } = require('playwright');
 const { startMockRouter } = require('../mock-router.js');
+// Router key pins go to a throwaway folder, never the repo.
+process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'xplobox-e2e-'));
 
 let router, srv, base, browser;
 const BUNDLED = '/opt/pw-browsers/chromium';
@@ -35,7 +37,9 @@ async function newPage(viewport) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::/.test(m.text())) errors.push(`console: ${m.text().slice(0, 200)}`); });
+  // A 409 from /api/login is the expected "trust this router's key?" question on first contact.
+  const expected = (m) => /status of 409/.test(m.text()) && /\/api\/login$/.test((m.location() || {}).url || '');
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::/.test(m.text()) && !expected(m)) errors.push(`console: ${m.text().slice(0, 200)}`); });
   return { ctx, page, errors };
 }
 
@@ -46,7 +50,15 @@ async function uiLogin(page) {
   await page.getByLabel(/^Username/).fill('admin');
   await page.getByLabel(/^Password/).fill('test');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.locator('main.xb-main').waitFor({ timeout: 15000 });
+  // First contact with the mock: the router's SSH key must be shown and trusted explicitly.
+  const trust = page.getByRole('button', { name: 'Trust and connect' });
+  const main = page.locator('main.xb-main');
+  await Promise.race([trust.waitFor({ timeout: 15000 }), main.waitFor({ timeout: 15000 })]);
+  if (await trust.isVisible()) {
+    await page.getByText(/^SHA256:/).first().waitFor();
+    await trust.click();
+  }
+  await main.waitFor({ timeout: 15000 });
 }
 
 async function walk(page, mobile, label) {

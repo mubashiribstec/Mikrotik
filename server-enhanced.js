@@ -42,6 +42,58 @@ function saveNotifConfig(cfg) {
   } catch (e) { console.warn(`Could not save ${NOTIF_CONFIG_PATH}: ${e.message}`); }
 }
 
+// ========== ROUTER IDENTITY PINS (trust on first use) ==========
+// The first time XploBox connects to a router it shows the router's SSH host-key (or
+// API-SSL certificate) fingerprint and asks the user to trust it. The pin is stored here;
+// later logins with a different key are refused until the user re-accepts the new one.
+// Keys are "<kind>:<host>:<port>"; values hold only public fingerprints.
+const KNOWN_HOSTS_PATH = path.join(DATA_DIR, 'known-routers.json');
+let knownHostsCache = null;
+function loadKnownHosts() {
+  if (knownHostsCache) return knownHostsCache;
+  try { knownHostsCache = JSON.parse(fs.readFileSync(KNOWN_HOSTS_PATH, 'utf8')); }
+  catch { knownHostsCache = {}; }
+  if (!knownHostsCache || typeof knownHostsCache !== 'object' || Array.isArray(knownHostsCache)) knownHostsCache = {};
+  return knownHostsCache;
+}
+const pinKey = (kind, host, port) => `${kind}:${String(host).trim().toLowerCase()}:${port}`;
+function getPin(kind, host, port) { const p = loadKnownHosts()[pinKey(kind, host, port)]; return p && p.fingerprint || null; }
+function savePin(kind, host, port, fingerprint) {
+  const all = loadKnownHosts();
+  all[pinKey(kind, host, port)] = { fingerprint, trustedAt: new Date().toISOString() };
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(KNOWN_HOSTS_PATH, JSON.stringify(all, null, 2), { mode: 0o600 });
+}
+// OpenSSH-style fingerprint: "SHA256:" + unpadded base64 of the SHA-256 of the key blob.
+const sshFingerprint = (keyBlob) => 'SHA256:' + crypto.createHash('sha256').update(keyBlob).digest('base64').replace(/=+$/, '');
+
+class HostKeyError extends Error {
+  constructor(info) { super(info.status === 'changed' ? 'Router identity changed' : 'Router identity not yet trusted'); this.hostKey = info; }
+}
+
+// Decide whether a presented fingerprint is acceptable for this connection config.
+// config.acceptFingerprint is the fingerprint the user just confirmed in the UI (login only).
+function checkRouterIdentity(kind, config, port, fingerprint) {
+  const pinned = getPin(kind, config.host, port);
+  if (pinned && pinned === fingerprint) return null;
+  if (pinned) {
+    if (config.acceptFingerprint === fingerprint && config.replacePin === true) return null;
+    return { kind, status: 'changed', fingerprint, previous: pinned };
+  }
+  if (config.acceptFingerprint === fingerprint) return null;
+  return { kind, status: 'unknown', fingerprint };
+}
+
+// SSH algorithm sets. Modern = ssh2's defaults (curve25519/ECDH/DH-group14+-sha256,
+// AES-GCM/CTR/ChaCha20, ed25519/ECDSA/RSA, SHA-2 and SHA-1 MACs). The legacy switch adds
+// what very old RouterOS 6 builds may still need. Off unless the user turns it on.
+const SSH_LEGACY_ALGORITHMS = {
+  kex: { append: ['diffie-hellman-group14-sha1', 'diffie-hellman-group-exchange-sha1', 'diffie-hellman-group1-sha1'] },
+  cipher: { append: ['aes128-cbc', 'aes192-cbc', 'aes256-cbc', '3des-cbc'] },
+  serverHostKey: { append: ['ssh-dss'] },
+  hmac: { append: ['hmac-md5'] },
+};
+
 function httpPost(url, body) {
   return new Promise((resolve, reject) => {
     try {
@@ -133,7 +185,11 @@ const loginLimiter = rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
   standardHeaders: true,
   legacyHeaders: false,
-  skipSuccessfulRequests: true, // only failed logins count
+  // Only real failed attempts against a router (401) count. Rejected input (400), the
+  // "do you trust this router's key?" question (409) and per-router locks (429) never
+  // reach the router with a password, so they are not failures.
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (req, res) => res.statusCode !== 401,
   skip: (req) => req.method !== 'POST',
 });
 
@@ -191,6 +247,7 @@ class RouterConnection {
       client.on('error', (err) => {
         this.isConnected = false;
         this._connectPromise = null;
+        if (this.hostKeyProblem) return settle(reject, new HostKeyError(this.hostKeyProblem));
         settle(reject, new Error(`SSH Connection failed: ${err.message}`));
       });
 
@@ -207,20 +264,17 @@ class RouterConnection {
         readyTimeout: 30000,
         keepaliveInterval: 15000, // prevent RouterOS idle timeout
         keepaliveCountMax: 3,
-        algorithms: {
-          kex: [
-            'ecdh-sha2-nistp256', 'ecdh-sha2-nistp384', 'ecdh-sha2-nistp521',
-            'diffie-hellman-group14-sha256', 'diffie-hellman-group14-sha1',
-            'diffie-hellman-group1-sha1',
-          ],
-          cipher: [
-            'aes128-ctr', 'aes192-ctr', 'aes256-ctr',
-            'aes128-cbc', 'aes256-cbc', '3des-cbc',
-          ],
-          serverHostKey: [
-            'ssh-rsa', 'ssh-dss', 'ecdsa-sha2-nistp256',
-          ],
-          hmac: ['hmac-sha2-256', 'hmac-sha1', 'hmac-md5'],
+        ...(this.config.legacyAlgorithms ? { algorithms: SSH_LEGACY_ALGORITHMS } : {}),
+        // Host-key pinning: refuse unknown or changed keys unless the user accepted them.
+        hostVerifier: (key) => {
+          const fp = sshFingerprint(key);
+          this.hostFingerprint = fp;
+          this.hostKeyProblem = checkRouterIdentity('ssh', this.config, this.config.port, fp);
+          if (this.hostKeyProblem) {
+            // Key type (e.g. ssh-ed25519) so the user compares like with like in `ssh -v` output.
+            try { const n = key.readUInt32BE(0); this.hostKeyProblem.keyType = key.subarray(4, 4 + n).toString('ascii').slice(0, 40); } catch {}
+          }
+          return !this.hostKeyProblem;
         },
       });
     });
@@ -433,6 +487,7 @@ function _apiRowToKeyValue(row) {
 // RouterOS API low-level client
 class RouterOSAPIClient {
   constructor(config) {
+    this.config = config;
     this.host = config.host; this.port = config.apiPort || 8728;
     this.username = config.username; this.password = config.password;
     this.socket = null; this.buf = Buffer.alloc(0);
@@ -441,12 +496,24 @@ class RouterOSAPIClient {
 
   async connect() {
     return new Promise((resolve, reject) => {
-      const sock = net.createConnection(this.port, this.host);
+      // API-SSL (8729): TLS, with the router's certificate pinned like an SSH host key.
+      // RouterOS uses self-signed certificates, so CA validation is replaced by the pin.
+      const sock = this.config.apiSsl
+        ? require('tls').connect({ host: this.host, port: this.port, rejectUnauthorized: false, servername: net.isIP(this.host) ? undefined : this.host })
+        : net.createConnection(this.port, this.host);
       let settled = false;
       const done = (fn, arg) => { if (!settled) { settled = true; fn(arg); } };
       const timer = setTimeout(() => { sock.destroy(); done(reject, new Error('API connection timeout (30s)')); }, 30000);
-      sock.on('connect', async () => {
+      sock.on(this.config.apiSsl ? 'secureConnect' : 'connect', async () => {
         clearTimeout(timer);
+        if (this.config.apiSsl) {
+          const cert = sock.getPeerCertificate();
+          if (!cert || !cert.fingerprint256) { sock.destroy(); return done(reject, new Error('API-SSL: the router sent no certificate')); }
+          const fp = 'SHA256:' + cert.fingerprint256;
+          this.fingerprint = fp;
+          const problem = checkRouterIdentity('api-ssl', this.config, this.port, fp);
+          if (problem) { sock.destroy(); return done(reject, new HostKeyError(problem)); }
+        }
         this.socket = sock;
         try { await this._login(); done(resolve); }
         catch (e) { sock.destroy(); done(reject, e); }
@@ -517,7 +584,9 @@ class RouterAPIConnection {
     if (this._connectPromise) return this._connectPromise;
     this._connectPromise = (async () => {
       this.client = new RouterOSAPIClient(this.config);
-      await this.client.connect();
+      try { await this.client.connect(); }
+      catch (e) { this._connectPromise = null; this.hostFingerprint = this.client.fingerprint; throw e; }
+      this.hostFingerprint = this.client.fingerprint;
       this.isConnected = true; this._connectPromise = null;
     })();
     return this._connectPromise;
@@ -1333,9 +1402,15 @@ async function fetchTraffic(sessionId, conn) {
 }
 
 // Turn low-level connection errors into advice a non-technical user can act on.
-function friendlyConnectError(err, { host, port, useApi }) {
+function friendlyConnectError(err, { host, port, useApi, apiSsl, legacyAlgorithms }) {
   const m = String(err && err.message || err);
-  const via = useApi ? `the RouterOS API (port ${port})` : `SSH (port ${port})`;
+  const via = apiSsl ? `API-SSL (port ${port})` : useApi ? `the RouterOS API (port ${port})` : `SSH (port ${port})`;
+  if (!useApi && !legacyAlgorithms && /no matching|handshake failed|unsupported .*algorithm/i.test(m)) {
+    return `${host} only offers old SSH encryption. Turn on "Old RouterOS (6.x) compatibility" below, or better, update RouterOS (and set /ip ssh strong-crypto=yes).`;
+  }
+  if (apiSsl && /no certificate|SSL|TLS|alert|wrong version/i.test(m)) {
+    return `API-SSL on ${host} did not complete a secure connection. The router needs a certificate assigned to the api-ssl service (IP → Services → api-ssl). Use SSH if unsure.`;
+  }
   if (/authentication|auth fail|cannot log in|invalid user name or password|login failure/i.test(m)) return 'Wrong username or password.';
   if (/ECONNREFUSED/i.test(m)) return `${host} refused the connection. Check that ${via} is enabled on the MikroTik (IP → Services).`;
   if (/ETIMEDOUT|timed? ?out|EHOSTUNREACH|ENETUNREACH/i.test(m)) return `No answer from ${host}. Check the address and that this computer is on the same network as the MikroTik.`;
@@ -1467,21 +1542,51 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     if (!Number.isInteger(parsedPort)    || parsedPort    < 1 || parsedPort    > 65535) return res.status(400).json({ error: 'Invalid port number' });
     if (!Number.isInteger(parsedApiPort) || parsedApiPort < 1 || parsedApiPort > 65535) return res.status(400).json({ error: 'Invalid API port number' });
 
-    const useApi = connectionType === 'api';
+    if (!['ssh', 'api', 'api-ssl'].includes(connectionType)) return res.status(400).json({ error: 'connectionType must be ssh, api or api-ssl' });
+    const { acceptFingerprint, replacePin, legacyAlgorithms } = req.body || {};
+    if (acceptFingerprint !== undefined && (typeof acceptFingerprint !== 'string' || !/^SHA256:[A-Za-z0-9+/:=]{20,200}$/.test(acceptFingerprint))) {
+      return res.status(400).json({ error: 'Invalid fingerprint' });
+    }
+    const useApi = connectionType === 'api' || connectionType === 'api-ssl';
+    const apiSsl = connectionType === 'api-ssl';
+    const trust = { acceptFingerprint, replacePin: replacePin === true };
     const config = useApi
-      ? { host, apiPort: parsedApiPort, username, password }
-      : { host, port: parsedPort, username, password };
+      ? { host, apiPort: parsedApiPort, apiSsl, username, password, ...trust }
+      : { host, port: parsedPort, username, password, legacyAlgorithms: legacyAlgorithms === true, ...trust };
+    const pinKind = useApi ? 'api-ssl' : 'ssh';
+    const pinPort = useApi ? parsedApiPort : parsedPort;
 
     // Open the connection once and KEEP IT — don't open+close+open a second one
     const conn = useApi ? new RouterAPIConnection(config) : new RouterConnection(config);
     try {
       await conn.connect();
-      await conn.execute('/system identity print'); // verify credentials work
+      const out = await conn.execute('/system identity print'); // verify credentials work
+      if (useApi && /^failure:/.test(String(out).trim())) throw new Error(String(out).trim().slice(9));
     } catch (err) {
       try { conn.close(); } catch {}
+      if (err instanceof HostKeyError) {
+        // Not a failed password: the user has to look at the fingerprint and decide.
+        const h = err.hostKey;
+        const what = h.kind === 'ssh' ? 'SSH host key' : 'API-SSL certificate';
+        return res.status(409).json({
+          error: h.status === 'changed'
+            ? `WARNING: the ${what} of ${host} has CHANGED since you last trusted it. This happens after a reset, a RouterOS reinstall or a new key, but it can also mean someone is intercepting the connection. Do not continue unless you know why it changed.`
+            : `First connection to ${host}. Check the ${what} fingerprint before trusting it.`,
+          hostKey: h,
+        });
+      }
       noteTargetFailure(targetKey);
-      return res.status(401).json({ error: friendlyConnectError(err, { host, port: useApi ? parsedApiPort : parsedPort, useApi }) });
+      return res.status(401).json({ error: friendlyConnectError(err, { host, port: pinPort, useApi, apiSsl, legacyAlgorithms: config.legacyAlgorithms }) });
     }
+
+    // Login worked: remember the key the user accepted, and stop honouring the one-time
+    // acceptance so a later reconnect only trusts the stored pin.
+    let pinned = false;
+    if (acceptFingerprint && conn.hostFingerprint === acceptFingerprint) {
+      try { savePin(pinKind, host, pinPort, acceptFingerprint); pinned = true; }
+      catch (e) { console.warn(`Could not save ${KNOWN_HOSTS_PATH}: ${e.message}`); }
+    }
+    config.acceptFingerprint = undefined; config.replacePin = false;
 
     targetFailures.delete(targetKey);
     const sessionId = newSecureId();
@@ -1508,7 +1613,10 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     }, 30 * 60 * 1000);
     cleanupInterval.unref();
 
-    res.json({ sessionId, message: 'Connected successfully', router: `${host}:${connPort}`, connectionType });
+    const warnings = [];
+    if (connectionType === 'api') warnings.push('The RouterOS API on port 8728 is not encrypted: the password and all settings cross the network in plain text. Prefer SSH or API-SSL (8729).');
+    if (config.legacyAlgorithms) warnings.push('Old RouterOS compatibility is on: weak SSH algorithms are allowed for this connection. Update RouterOS and turn it off when you can.');
+    res.json({ sessionId, message: 'Connected successfully', router: `${host}:${connPort}`, connectionType, hostFingerprint: conn.hostFingerprint || null, pinned, warnings });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Internal server error' });
