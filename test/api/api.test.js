@@ -714,6 +714,27 @@ test('legacy NetForge items are shown and removed like XploBox ones', async () =
   assert.equal(router.config['/ip firewall filter'].filter(r => /pause-AA:BB:CC:00:00:02/.test(r.comment || '')).length, 0);
 });
 
+test('item 13: router refusals are reported, never "success"', async () => {
+  // torrent blocking used to ignore every refused filter rule
+  router.failOn.push(/p2p=all-p2p/);
+  let r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'torrents', block: true, blockMethod: 'layer7' } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500, JSON.stringify(r.body));
+  assert.match(r.body.error, /partial changes were removed/);
+  assert.equal(router.config['/ip firewall filter'].filter(e => e.comment === 'xplobox-svc-torrents').length, 0);
+  // un-pausing a device: a refused remove is an error, not "paused: false"
+  router.failOn.push(/filter remove \[find comment="xplobox-pause-/);
+  r = await j('/api/devices/pause', { method: 'POST', body: { mac: 'aa:bb:cc:00:00:01', paused: false } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  // block-domain: router refusal is a router error, with the router's line
+  router.failOn.push(/dns static add name="refused.example"/);
+  r = await j('/api/firewall/block-domain', { method: 'POST', body: { domain: 'refused.example' } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /Router refused: injected test failure/);
+});
+
 test('quick setup preview + apply on a factory router', async () => {
   const det = (await j('/api/setup/detect')).body;
   assert.equal(det.wan.iface, 'ether1');

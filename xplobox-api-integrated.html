@@ -173,6 +173,18 @@ const Prefs = {
   set(key, value) { try { localStorage.setItem('xplobox_pref_' + key, JSON.stringify(value)); } catch (e) {} },
 };
 const UI = {
+  // A list or panel that failed to load says so (instead of looking empty). Throttled so
+  // a screen that polls doesn't repeat the same toast; session-expired and server-down
+  // already have their own banner.
+  _loadErrSeen: new Map(),
+  loadError(what, err) {
+    const msg = String((err && err.message) || err || 'unknown error');
+    if (/Session expired|Cannot reach the XploBox server/.test(msg)) return;
+    const key = what + '|' + msg; const now = Date.now();
+    if (now - (this._loadErrSeen.get(key) || 0) < 30000) return;
+    this._loadErrSeen.set(key, now);
+    this.toast(`Couldn't load ${what}: ${msg}`, 'bad');
+  },
   toast(message, tone = 'info') {
     if (!message || message === CANCELLED) return;
     window.dispatchEvent(new CustomEvent('xplobox:toast', { detail: { message: String(message), tone } }));
@@ -2039,8 +2051,9 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
       if (wRes.status === 'fulfilled') setWans(wRes.value);
       if (dRes.status === 'fulfilled') setClientCount(Array.isArray(dRes.value) ? dRes.value.length : 0);
       if (kRes.status === 'fulfilled') setTalkers(Array.isArray(kRes.value) ? kRes.value : []);
+      if (sRes.status === 'rejected') UI.loadError('router status', sRes.reason);
       setLoading(false);
-    } catch {}
+    } catch (e) { UI.loadError('dashboard', e); }
     if (isManual) setRefreshing(false);
   }, [sessionId, timeRange]);
 
@@ -2263,7 +2276,7 @@ const InterfacesScreen = ({ sessionId }) => {
   const [macMsg, setMacMsg]         = React.useState('');
 
   const reload = React.useCallback(async () => {
-    try { const d = await API.getInterfaces(sessionId); setInterfaces(d); } catch {}
+    try { const d = await API.getInterfaces(sessionId); setInterfaces(d); } catch (e) { UI.loadError('interfaces', e); }
   }, [sessionId]);
 
   React.useEffect(() => {
@@ -3015,7 +3028,7 @@ const BandwidthScreen = ({ sessionId }) => {
     if (!sessionId) return;
     const fetch = async () => {
       setLoading(true);
-      try { const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch {}
+      try { const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('queues', e); }
       setLoading(false);
     };
     fetch();
@@ -3031,7 +3044,7 @@ const BandwidthScreen = ({ sessionId }) => {
       setAddMsg('✓ ' + result.message);
       setQName(''); setQTarget(''); setShowPanel(false);
       // Refresh queue list
-      try { const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch {}
+      try { const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('queues', e); }
     } catch (e) { setAddMsg('✗ ' + e.message); }
     setTimeout(() => setAddMsg(''), 3000);
   };
@@ -3417,7 +3430,8 @@ const HotspotScreen = ({ sessionId }) => {
         }
       }
       if (us.status === 'fulfilled') setUsers(Array.isArray(us.value) ? us.value : []);
-    } catch {}
+      else UI.loadError('hotspot users', us.reason);
+    } catch (e) { UI.loadError('hotspot', e); }
     setLoading(false);
   }, [sessionId]);
 
@@ -3576,7 +3590,7 @@ const WirelessScreen = ({ sessionId }) => {
     if (!sessionId) return;
     const fetch = async () => {
       setLoading(true);
-      try { const d = await API.getWireless(sessionId); setWireless(Array.isArray(d) ? d : []); } catch {}
+      try { const d = await API.getWireless(sessionId); setWireless(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('Wi-Fi', e); }
       setLoading(false);
     };
     fetch();
@@ -3673,7 +3687,7 @@ const ConnectionsTab = ({ sessionId }) => {
   const [loading, setLoading] = React.useState(true);
 
   const load = React.useCallback(async () => {
-    try { const r = await API.getFirewallConnections(sessionId); setData(r); } catch {} finally { setLoading(false); }
+    try { const r = await API.getFirewallConnections(sessionId); setData(r); } catch (e) { UI.loadError('connections', e); } finally { setLoading(false); }
   }, [sessionId]);
   React.useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
 
@@ -3723,7 +3737,7 @@ const AddressListsTab = ({ sessionId }) => {
   const [msg, setMsg] = React.useState('');
 
   const load = React.useCallback(async () => {
-    try { setEntries(await API.getAddressLists(sessionId)); } catch {} finally { setLoading(false); }
+    try { setEntries(await API.getAddressLists(sessionId)); } catch (e) { UI.loadError('address lists', e); } finally { setLoading(false); }
   }, [sessionId]);
   React.useEffect(() => { load(); }, [load]);
 
@@ -3761,7 +3775,7 @@ const AddressListsTab = ({ sessionId }) => {
                 <span style={{ fontFamily:'monospace', fontSize:12, flex:1 }}>{e.address}</span>
                 <span style={{ fontSize:11, color:A.textMuted, flex:1 }}>{e.comment}</span>
                 {e.dynamic ? <span style={{ fontSize:11, color:A.textMuted }}>(dynamic)</span> :
-                  <button onClick={async () => { try { await API.removeAddressListEntry(sessionId, e); load(); } catch {} }}
+                  <button onClick={async () => { try { await API.removeAddressListEntry(sessionId, e); load(); } catch (err) { UI.toast(err.message, 'bad'); } }}
                     style={{ background:'transparent', border:`1px solid ${A.bad}`, color:A.bad, borderRadius:5, padding:'2px 8px', cursor:'pointer', fontSize:11 }}>Remove</button>}
               </div>
             ))}
@@ -3779,7 +3793,7 @@ const GeoBlockTab = ({ sessionId }) => {
   const [msg, setMsg] = React.useState('');
 
   const load = React.useCallback(async () => {
-    try { const r = await API.getGeoBlocks(sessionId); setCountries(r.countries || []); } catch {} finally { setLoading(false); }
+    try { const r = await API.getGeoBlocks(sessionId); setCountries(r.countries || []); } catch (e) { UI.loadError('country blocks', e); } finally { setLoading(false); }
   }, [sessionId]);
   React.useEffect(() => { load(); }, [load]);
 
@@ -3906,8 +3920,8 @@ const VpnScreen = ({ sessionId }) => {
         setPptpEnabled(d.pptp?.enabled || false);
         setL2tpEnabled(d.l2tp?.enabled || false);
       }
-    } catch {}
-    try { const s = await API.getPppSecrets(sessionId); setPppSecrets(Array.isArray(s) ? s : []); } catch {}
+    } catch (e) { UI.loadError('VPN status', e); }
+    try { const s = await API.getPppSecrets(sessionId); setPppSecrets(Array.isArray(s) ? s : []); } catch (e) { UI.loadError('VPN users', e); }
     setLoading(false);
   }, [sessionId]);
 
@@ -4324,7 +4338,7 @@ const LogsScreen = ({ sessionId }) => {
     if (!sessionId) return;
     const fetch = async () => {
       setLoading(true);
-      try { const d = await API.getLogs(sessionId); setLogs(Array.isArray(d) ? d : []); } catch {}
+      try { const d = await API.getLogs(sessionId); setLogs(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('logs', e); }
       setLoading(false);
     };
     fetch();
@@ -4485,7 +4499,7 @@ const ScriptsScreen = ({ sessionId }) => {
     if (!sessionId) return;
     const fetch = async () => {
       setLoading(true);
-      try { const d = await API.getScripts(sessionId); setScripts(d); } catch {}
+      try { const d = await API.getScripts(sessionId); setScripts(d); } catch (e) { UI.loadError('scripts', e); }
       setLoading(false);
     };
     fetch();
@@ -4498,7 +4512,7 @@ const ScriptsScreen = ({ sessionId }) => {
         const r = await API.getScriptOutput(sessionId, executing);
         setExecOutput(r.output); setExecStatus(r.status); setExecElapsed(r.elapsed);
         if (r.status !== 'running') setTimeout(() => { setExecuting(null); setExecStatus('idle'); }, 5000);
-      } catch {}
+      } catch (e) { UI.loadError('script output', e); }
     };
     const iv = setInterval(poll, 500);
     return () => clearInterval(iv);
@@ -4535,7 +4549,7 @@ const ScriptsScreen = ({ sessionId }) => {
         const interval = schedule === 'startup' ? '0s' : schedule === 'hourly' ? '1h' : schedule === 'daily' ? '1d' : '7d';
         try {
           await API.addScheduler(sessionId, `sched-${newName.trim()}`, newName.trim(), startTime, interval, `XploBox: run ${newName.trim()}`);
-        } catch {}
+        } catch (e) { UI.toast(`Script saved, but scheduling it failed: ${e.message}`, 'bad'); }
       }
       setNewMsg('✓ Saved' + (schedule !== 'manual' ? ' + scheduled' : ''));
       setNewName(''); setShowNew(false);
@@ -4681,7 +4695,7 @@ const BackupScreen = ({ sessionId }) => {
 
   const load = React.useCallback(async () => {
     setLoading(true);
-    try { const d = await API.getBackups(sessionId); setBackups(Array.isArray(d) ? d : []); } catch {}
+    try { const d = await API.getBackups(sessionId); setBackups(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('backups', e); }
     setLoading(false);
   }, [sessionId]);
 
@@ -4730,7 +4744,7 @@ const BackupScreen = ({ sessionId }) => {
   const [snapMsg, setSnapMsg] = React.useState('');
 
   const loadSnapshots = React.useCallback(async () => {
-    try { setSnapshots(await API.getConfigSnapshots(sessionId)); } catch {}
+    try { setSnapshots(await API.getConfigSnapshots(sessionId)); } catch (e) { UI.loadError('snapshots', e); }
   }, [sessionId]);
 
   React.useEffect(() => { if (bTab === 'diff') loadSnapshots(); }, [bTab, loadSnapshots]);
@@ -5007,7 +5021,7 @@ const AutomationScreen = ({ sessionId }) => {
   const [activeTab, setActiveTab] = React.useState('recipes');
 
   const load = React.useCallback(async () => {
-    try { const d = await API.getScheduler(sessionId); setTasks(Array.isArray(d) ? d : []); } catch {}
+    try { const d = await API.getScheduler(sessionId); setTasks(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('scheduled tasks', e); }
     setLoading(false);
   }, [sessionId]);
 
@@ -5207,7 +5221,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
   const [activeTab, setActiveTab] = React.useState('ping');
 
   const loadNetwatch = React.useCallback(async () => {
-    try { const d = await API.getNetwatch(sessionId); setNetwatch(Array.isArray(d) ? d : []); } catch {}
+    try { const d = await API.getNetwatch(sessionId); setNetwatch(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('netwatch', e); }
   }, [sessionId]);
 
   React.useEffect(() => {
@@ -5420,7 +5434,7 @@ const PortForwardScreen = ({ sessionId }) => {
     try {
       const d = await API.getNat(sessionId);
       setRules((Array.isArray(d) ? d : []).filter(r => r.chain === 'dstnat' || r.action === 'dst-nat'));
-    } catch {}
+    } catch (e) { UI.loadError('port forwards', e); }
     setLoadingRules(false);
   }, [sessionId]);
 
@@ -5566,7 +5580,7 @@ const AccessControlScreen = ({ sessionId }) => {
 
   const load = async () => {
     setLoading(true);
-    try { const d = await API.getAccessStatus(sessionId); setStatus(d); } catch {}
+    try { const d = await API.getAccessStatus(sessionId); setStatus(d); } catch (e) { UI.loadError('access control', e); }
     setLoading(false);
   };
 
@@ -5609,11 +5623,11 @@ const AccessControlScreen = ({ sessionId }) => {
   };
 
   const handleRemoveIp = async (id) => {
-    try { await API.removeAllowedIp(sessionId, id); load(); } catch {}
+    try { await API.removeAllowedIp(sessionId, id); load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const handleUnblock = async (id) => {
-    try { await API.unblockIp(sessionId, id); load(); } catch {}
+    try { await API.unblockIp(sessionId, id); load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const isActive = status?.active;
@@ -5928,7 +5942,7 @@ const UsersScreen = ({ sessionId }) => {
 
   const load = React.useCallback(async () => {
     setLoading(true);
-    try { const d = await API.getUsers(sessionId); setUsers(Array.isArray(d) ? d : []); } catch {}
+    try { const d = await API.getUsers(sessionId); setUsers(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('users', e); }
     setLoading(false);
   }, [sessionId]);
 
@@ -6046,7 +6060,7 @@ const NotificationsPanel = ({ sessionId }) => {
         thresholds: {...prev.thresholds, ...(data.thresholds||{})},
         events: {...prev.events, ...(data.events||{})},
       }));
-    }).catch(() => {});
+    }).catch(e => UI.loadError('notification settings', e));
   }, [sessionId]);
 
   const C = A;
@@ -6516,7 +6530,7 @@ const IpAddressesScreen = ({ sessionId }) => {
       try {
         const ifData = await API.getInterfaces(sessionId);
         setIfaces(Array.isArray(ifData) ? ifData.map(i => i.name).filter(Boolean) : []);
-      } catch {}
+      } catch (e) { UI.loadError('interfaces', e); }
     };
     fetch();
   }, [sessionId]);
@@ -6781,7 +6795,9 @@ const DnsScreen = ({ sessionId }) => {
         setAllowRemote(dnsData.value.allowRemoteRequests || false);
       }
       if (statData.status === 'fulfilled') setStatics(Array.isArray(statData.value) ? statData.value : []);
-    } catch {}
+      else UI.loadError('static DNS entries', statData.reason);
+      if (dnsData.status === 'rejected') UI.loadError('DNS settings', dnsData.reason);
+    } catch (e) { UI.loadError('DNS', e); }
     setLoading(false);
   }, [sessionId]);
 

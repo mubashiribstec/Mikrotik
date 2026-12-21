@@ -2694,35 +2694,21 @@ const L7_TORRENT_REGEXP = `^(\\\\x13bittorrent protocol|azver\\\\x01\\$|get /scr
 
 
 async function blockTorrentsL7(conn) {
+  // The caller removed every rule with this comment first, so each "add" below is new and any
+  // router error is real (reported, not skipped).
   const comment = 'xplobox-svc-torrents';
-
-  // 1. Layer-7 protocol pattern
   const l7AddOut = await conn.execute(`/ip firewall layer7-protocol add name="xplobox-layer7-torrent" comment="${comment}" regexp="${L7_TORRENT_REGEXP}"`);
   if (rosError(l7AddOut)) {
-    await conn.execute(`/ip firewall layer7-protocol set [find name="xplobox-layer7-torrent"] regexp="${L7_TORRENT_REGEXP}" comment="${comment}"`);
+    await rosRun(conn, `/ip firewall layer7-protocol set [find name="xplobox-layer7-torrent"] regexp="${L7_TORRENT_REGEXP}" comment="${comment}"`, 'Torrent Layer-7 pattern');
   }
-
-  // 2. Mark L7-detected torrent sources into address list (skip if duplicate)
-  const f1Out = await conn.execute(`/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward layer7-protocol=xplobox-layer7-torrent comment="${comment}"`);
-  if (rosError(f1Out)) { /* already exists, skip */ }
-
-  // 3. Mark P2P-detected sources into address list
-  const f2Out = await conn.execute(`/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward p2p=all-p2p comment="${comment}"`);
-  if (rosError(f2Out)) { /* already exists, skip */ }
-
-  // 4. Drop TCP to non-standard ports for marked sources
-  const f3Out = await conn.execute(`/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=tcp src-address-list=xplobox-torrent-conn comment="${comment}"`);
-  if (rosError(f3Out)) { /* already exists, skip */ }
-
-  // 5. Drop UDP to non-standard ports for marked sources
-  const f4Out = await conn.execute(`/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=udp src-address-list=xplobox-torrent-conn comment="${comment}"`);
-  if (rosError(f4Out)) { /* already exists, skip */ }
-
-  // 6. Also DNS-block known torrent site domains
+  await rosRun(conn, `/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward layer7-protocol=xplobox-layer7-torrent comment="${comment}"`, 'Torrent L7 marking rule');
+  await rosRun(conn, `/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward p2p=all-p2p comment="${comment}"`, 'Torrent P2P marking rule');
+  await rosRun(conn, `/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=tcp src-address-list=xplobox-torrent-conn comment="${comment}"`, 'Torrent TCP drop rule');
+  await rosRun(conn, `/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=udp src-address-list=xplobox-torrent-conn comment="${comment}"`, 'Torrent UDP drop rule');
   for (const domain of (BLOCK_SERVICE_DOMAINS.torrents || [])) {
     const dnsOut = await conn.execute(`/ip dns static add name="${domain}" address=0.0.0.0 comment="${comment}"`);
     if (rosError(dnsOut)) {
-      await conn.execute(`/ip dns static set [find name="${domain}"] address=0.0.0.0 comment="${comment}"`);
+      await rosRun(conn, `/ip dns static set [find name="${domain}"] address=0.0.0.0 comment="${comment}"`, `DNS block ${domain}`);
     }
   }
 }
@@ -2965,7 +2951,7 @@ app.post('/api/firewall/block-domain', async (req, res) => {
     const conn = getConnection(sessionId);
     const d = domain.toLowerCase().trim();
 
-    const check = (out) => { if (rosError(out)) throw new Error(`Router refused: ${out.trim().split('\n')[0]}`); };
+    const check = (out) => { if (rosError(out)) throw new RouterError(`Router refused: ${rosErrorLine(out)}`); };
     if (method === 'L7') {
       const re = buildL7Regexp([d]);
       if (!re) return res.status(400).json({ error: 'Layer-7 blocking needs a full domain like example.com' });
@@ -4730,7 +4716,7 @@ app.post('/api/devices/pause', setupGuard(async (req, res, conn) => {
   if (ip && !ipv4Re.test(ip)) return res.status(400).json({ error: 'Invalid IP address' });
   const tag = PAUSE_TAG + mac;
 
-  await conn.execute(`/ip firewall filter remove [find comment="${tag}"]`);
+  await rosRun(conn, `/ip firewall filter remove [find comment="${tag}"]`, 'Remove pause rules');
   if (!paused) return res.json({ success: true, paused: false });
 
   // Put the rules first, so the "fasttrack"/"accept established" rules can't let traffic past.
