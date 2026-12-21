@@ -665,10 +665,11 @@ const API = {
     });
   },
 
-  async removeIpAddress(sessionId, id) {
+  // row: the item as listed (id + address, so the server can check it is still the same item)
+  async removeIpAddress(sessionId, row) {
     return this.call(sessionId, '/api/ip-addresses/remove', {
       method: 'POST',
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: row.id, address: row.address }),
     });
   },
 
@@ -721,18 +722,20 @@ const API = {
   },
 
   // Routes - Delete
-  async removeRoute(sessionId, id) {
+  // row: the item as listed (id + destination, so the server can check it is still the same item)
+  async removeRoute(sessionId, row) {
     return this.call(sessionId, '/api/routes/remove', {
       method: 'POST',
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: row.id, destination: row.destination }),
     });
   },
 
   // NAT - Delete
-  async removeNat(sessionId, id) {
+  // row: the item as listed (id + action, so the server can check it is still the same item)
+  async removeNat(sessionId, row) {
     return this.call(sessionId, '/api/nat/remove', {
       method: 'POST',
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: row.id, action: row.action }),
     });
   },
 
@@ -746,10 +749,11 @@ const API = {
       body: JSON.stringify({ name, address, type, matchSubdomain, comment }),
     });
   },
-  async removeDnsStatic(sessionId, id) {
+  // row: the item as listed (id + name, so the server can check it is still the same item)
+  async removeDnsStatic(sessionId, row) {
     return this.call(sessionId, '/api/dns/static/remove', {
       method: 'POST',
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: row.id, name: row.name }),
     });
   },
 
@@ -833,8 +837,8 @@ const API = {
   async addNetwatch(sessionId, host, interval, downScript, comment) {
     return this.call(sessionId, '/api/netwatch/add', { method: 'POST', body: JSON.stringify({ host, interval, downScript, comment }) });
   },
-  async removeNetwatch(sessionId, id) {
-    return this.call(sessionId, '/api/netwatch/remove', { method: 'POST', body: JSON.stringify({ id }) });
+  async removeNetwatch(sessionId, row) {
+    return this.call(sessionId, '/api/netwatch/remove', { method: 'POST', body: JSON.stringify({ id: row.id, host: row.host }) });
   },
 
   // Port forward
@@ -876,10 +880,10 @@ const API = {
     });
   },
 
-  async removeHotspotUser(sessionId, id) {
+  async removeHotspotUser(sessionId, user) {
     return this.call(sessionId, '/api/hotspot/user/remove', {
       method: 'POST',
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: user.id, name: user.name, type: user.type || 'hotspot' }),
     });
   },
   async getVlans(sessionId)           { return this.call(sessionId, '/api/vlans'); },
@@ -894,7 +898,7 @@ const API = {
     return this.call(sessionId, '/api/address-lists/add', { method:'POST', body: JSON.stringify({ list, address, comment }) });
   },
   async removeAddressListEntry(sessionId, id) {
-    return this.call(sessionId, '/api/address-lists/remove', { method:'POST', body: JSON.stringify({ id }) });
+    return this.call(sessionId, '/api/address-lists/remove', { method:'POST', body: JSON.stringify({ id: id.id, address: id.address }) });
   },
   async getGeoBlocks(sessionId)       { return this.call(sessionId, '/api/firewall/geo-blocks'); },
   async toggleGeoBlock(sessionId, country, block) {
@@ -3429,7 +3433,7 @@ const HotspotScreen = ({ sessionId }) => {
     try {
       await API.call(sessionId, '/api/hotspot/user/remove', {
         method: 'POST',
-        body: JSON.stringify({ id: user.id, type: user.type || 'hotspot' }),
+        body: JSON.stringify({ id: user.id, name: user.name, type: user.type || 'hotspot' }),
       });
       await loadUsers();
     } catch (e) { UI.toast(e.message, 'bad'); }
@@ -3757,7 +3761,7 @@ const AddressListsTab = ({ sessionId }) => {
                 <span style={{ fontFamily:'monospace', fontSize:12, flex:1 }}>{e.address}</span>
                 <span style={{ fontSize:11, color:A.textMuted, flex:1 }}>{e.comment}</span>
                 {e.dynamic ? <span style={{ fontSize:11, color:A.textMuted }}>(dynamic)</span> :
-                  <button onClick={async () => { try { await API.removeAddressListEntry(sessionId, e.id); load(); } catch {} }}
+                  <button onClick={async () => { try { await API.removeAddressListEntry(sessionId, e); load(); } catch {} }}
                     style={{ background:'transparent', border:`1px solid ${A.bad}`, color:A.bad, borderRadius:5, padding:'2px 8px', cursor:'pointer', fontSize:11 }}>Remove</button>}
               </div>
             ))}
@@ -5369,7 +5373,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
                 <APill tone={w.status === 'up' ? 'good' : w.status === 'down' ? 'bad' : 'dim'}>{w.status || '?'}</APill>
                 <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textDim }}>{w.interval}</span>
                 <span style={{ fontSize: 10, color: A.textFaint }}>{w.comment || '—'}</span>
-                <button onClick={() => API.removeNetwatch(sessionId, w.id).then(loadNetwatch)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
+                <button onClick={() => API.removeNetwatch(sessionId, w).then(loadNetwatch, e => UI.toast(e.message, 'bad'))} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
               </div>
             ))}
           </div>
@@ -5527,7 +5531,7 @@ const PortForwardScreen = ({ sessionId }) => {
                   </div>
                 </div>
                 <APill tone={r.disabled ? 'dim' : 'good'}>{r.disabled ? 'off' : 'active'}</APill>
-                <button onClick={() => API.removeNat(sessionId, r.id).then(loadRules)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
+                <button onClick={() => API.removeNat(sessionId, r).then(loadRules, e => UI.toast(e.message, 'bad'))} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
               </div>
             ))}
           </div>
@@ -6535,9 +6539,9 @@ const IpAddressesScreen = ({ sessionId }) => {
     }
   };
 
-  const handleRemove = async (id) => {
+  const handleRemove = async (row) => {
     try {
-      await API.removeIpAddress(sessionId, id);
+      await API.removeIpAddress(sessionId, row);
       const data = await API.getIpAddresses(sessionId);
       setIps(data);
     } catch (err) {
@@ -6594,7 +6598,7 @@ const IpAddressesScreen = ({ sessionId }) => {
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               {ip.disabled && <APill tone="dim">Disabled</APill>}
-              <button onClick={() => handleRemove(ip.id)} style={{
+              <button onClick={() => handleRemove(ip)} style={{
                 background: 'rgba(239,68,68,0.2)', color: 'var(--bad-text)', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500
               }}>Remove</button>
             </div>
@@ -6652,10 +6656,10 @@ const RoutesScreen = ({ sessionId }) => {
     }
   };
 
-  const handleDelete = async (id) => {
+  const handleDelete = async (row) => {
     if (!window.confirm('Delete this route?')) return;
     try {
-      await API.removeRoute(sessionId, id);
+      await API.removeRoute(sessionId, row);
       const data = await API.getRoutes(sessionId);
       setRoutes(data);
     } catch (err) {
@@ -6721,7 +6725,7 @@ const RoutesScreen = ({ sessionId }) => {
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <APill tone={route.disabled ? 'dim' : 'good'}>{route.distance}</APill>
-                      <button onClick={() => handleDelete(route.id)} style={{
+                      <button onClick={() => handleDelete(route)} style={{
                         background: 'rgba(239,68,68,0.2)', color: 'var(--bad-text)', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500, minWidth: 60
                       }}>Delete</button>
                     </div>
@@ -6809,8 +6813,8 @@ const DnsScreen = ({ sessionId }) => {
     setTimeout(() => setAddMsg(''), 3000);
   };
 
-  const handleRemoveStatic = async (id) => {
-    try { await API.removeDnsStatic(sessionId, id); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
+  const handleRemoveStatic = async (row) => {
+    try { await API.removeDnsStatic(sessionId, row); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
@@ -6868,7 +6872,7 @@ const DnsScreen = ({ sessionId }) => {
                 <span style={{ fontSize: 12, fontFamily: A.mono, color: s.disabled ? A.textFaint : A.text }}>{s.name}</span>
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: s.address === '0.0.0.0' ? A.bad : A.good }}>{s.address || '—'}</span>
                 <APill tone={s.matchSubdomain ? 'accent' : 'dim'}>{s.matchSubdomain ? 'yes' : 'no'}</APill>
-                <button onClick={() => handleRemoveStatic(s.id)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
+                <button onClick={() => handleRemoveStatic(s)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
               </div>
             ))}
           </div>
@@ -6953,10 +6957,10 @@ const NatScreen = ({ sessionId }) => {
     }
   };
 
-  const handleDelete = async (id) => {
+  const handleDelete = async (row) => {
     if (!window.confirm('Delete this NAT rule?')) return;
     try {
-      await API.removeNat(sessionId, id);
+      await API.removeNat(sessionId, row);
       const data = await API.getNat(sessionId);
       setRules(data);
     } catch (err) {
@@ -7022,7 +7026,7 @@ const NatScreen = ({ sessionId }) => {
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <APill tone={rule.disabled ? 'dim' : 'good'}>{rule.srcAddress || 'all'}</APill>
-                      <button onClick={() => handleDelete(rule.id)} style={{
+                      <button onClick={() => handleDelete(rule)} style={{
                         background: 'rgba(239,68,68,0.2)', color: 'var(--bad-text)', border: 'none', borderRadius: 4, padding: '4px 8px', cursor: 'pointer', fontSize: 11, fontWeight: 500, minWidth: 60
                       }}>Delete</button>
                     </div>

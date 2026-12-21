@@ -1,0 +1,91 @@
+# Mutating endpoints: input classes and error handling
+
+Every value from a request that reaches a RouterOS command goes through one validator in `V` (`server-enhanced.js`). It is either a checked token, or a string quoted and escaped by `rosEscape`. Every command is run through `rosRun`, which turns RouterOS error output into an HTTP error. The error text is the router's message; the command is never included.
+
+`test/api/api.test.js` has two item 12 tests:
+- "every field class rejects or escapes injection" checks each class below against the same set of payloads.
+- "endpoint table" sends every payload to every listed field of every endpoint here. It then checks that nothing reached the router unquoted and that no poisoned request got far enough to cause a router error (500).
+
+## Field classes
+
+| Class | Accepts | Used as |
+|---|---|---|
+| `id` | RouterOS internal id `*1A` | bare token |
+| `name` | `[A-Za-z0-9._@-]{1,64}` (interfaces, users, lists, scripts, queues, VLANs) | bare or quoted |
+| `text` | any text up to a limit (comments, hotspot user names) | `"escaped"` |
+| `secret` | passwords/keys, no control characters, length limits | `"escaped"`, never echoed |
+| `ipv4` | `a.b.c.d` | bare |
+| `cidr` | `a.b.c.d[/n]` (prefix required where it matters) | bare |
+| `addrOrRange` | CIDR or `a.b.c.d-e.f.g.h` | bare |
+| `int` / `port` | whole number in a range | bare |
+| `portList` | `80,443,8000-8100` | bare |
+| `mac` | normalised `AA:BB:CC:DD:EE:FF` | bare |
+| `hostname` | DNS name | quoted |
+| `oneOf` | value from a fixed list | bare |
+| `duration` | `30s`, `1h30m`, `1d`, `00:05:00` | bare |
+| `rate` | `10M`, `512k` | bare |
+
+## Removing items: `.id` plus a check
+
+SSH `print` shows console item numbers. Those only mean something in the console session that printed them, and the API has none. Lists therefore return the internal id:
+- over SSH, read with `:put [<menu> find]` and paired with `print terse`;
+- over the API, the row's `.id`.
+
+A remove sends the id together with one property the user saw (for example the address). The server first reads that property for the id, and refuses with **409** if the item is gone or different. Only then does it run `<menu> remove *ID`. The same ids are used for `place-before=` when rules must go first.
+
+UNVERIFIED-NEEDS-ROUTER: that `find` and `print` list items in the same order on every menu of RouterOS 6 and 7. If the counts differ, ids are left out, and a remove with the wrong pairing is refused by the check rather than removing the wrong item.
+
+## Table
+
+Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate or a lockout, 500 when the router refuses (with its message), 401 when there is no session.
+
+| Endpoint | Fields → class | Extra checks |
+|---|---|---|
+| `POST /api/ip-addresses/add` | address → cidr (prefix required), interface → name, comment → text | |
+| `POST /api/ip-addresses/remove` | id → id, address → cidr | id+address check |
+| `POST /api/routes/add` | destination → cidr, gateway → ipv4 or name, distance → int 1–255, comment → text | |
+| `POST /api/routes/remove` | id → id, destination → cidr | id+dst-address check |
+| `POST /api/dns/update` | servers → ipv4/ipv6 (1–10), allowRemoteRequests → bool | remote requests only together with the WAN port-53 drop |
+| `POST /api/nat/add` | chain/action/protocol → oneOf, addresses → addrOrRange, ports → portList, inInterface → name, comment → text | ports need a protocol |
+| `POST /api/nat/remove` | id → id, action → oneOf | id+action check |
+| `POST /api/dns/static/add` | name → hostname, type → oneOf A/AAAA/CNAME, address → ipv4/ipv6/hostname, ttl → duration, comment → text | |
+| `POST /api/dns/static/remove` | id → id, name | id+name check |
+| `POST /api/masquerade/toggle` | enabled → bool | 409 if there is no masquerade rule |
+| `POST /api/hotspot/user/add` | username → text, password → secret, profile → name, comment → text | |
+| `POST /api/hotspot/user/remove` | id → id + name (hotspot); name (pppoe) | existence check |
+| `POST /api/interfaces/toggle` | name → name, disable → bool | refuses to disable the interface carrying the XploBox connection |
+| `POST /api/interfaces/rename` | name, newName → name | existence check |
+| `POST /api/interfaces/reset-mac` | name → name | must be an Ethernet port |
+| `POST /api/scripts/add` | name → name, source → text (≤30000), policy → list of known policies | add or update |
+| `POST /api/scripts/remove` | name → name | existence check |
+| `POST /api/scripts/execute` | scriptName → name | must exist; router error → status `error` |
+| `POST /api/users/add` | name → name, password → secret (8+), group → name, comment → text | |
+| `POST /api/users/remove` | name → name | not your own account; not the last enabled full user |
+| `POST /api/users/set-password` | name → name, password → secret (8+) | own account: session keeps working |
+| `POST /api/bandwidth/queue/add` | name → name, target → cidr/name list, down/up → rate, priority → oneOf, burst/pcq → bool | max-limit in RouterOS order (upload/download) |
+| `POST /api/bandwidth/queue/remove` | name → name | existence check |
+| `POST /api/vpn/pptp/user/add`, `/l2tp/user/add` | name → text, password → secret (8+), profile → name | |
+| `POST /api/vpn/ppp-secret/remove` | name (≤64, escaped) | existence check |
+| `POST /api/dhcp/reserve` | mac → mac, ip → ipv4 | lease must exist |
+| `POST /api/scheduler/add` | name → name, onEvent → text (≤4000), startTime → HH:MM:SS/startup, interval → duration, comment → text | |
+| `POST /api/scheduler/remove`, `/toggle` | name → name | existence check |
+| `POST /api/automation/deploy-recipe`, `/remove-recipe` | recipeId → oneOf | rollback on failure |
+| `POST /api/network/ping` | host → IP, count → int 1–10, size → int 28–1500 | |
+| `POST /api/network/traceroute` | host → IP | |
+| `POST /api/netwatch/add` | host → ipv4, interval → duration, up/downScript → text (≤4000), comment → text | |
+| `POST /api/netwatch/remove` | id → id, host → ipv4 | id+host check |
+| `POST /api/nat/port-forward` | ports → port, internalIp → ipv4, protocol → oneOf, wanInterface → name, comment → text (≤100) | limited to the WAN list when there is no interface |
+| `POST /api/vlans/add` | name → name, vlanId → int 1–4094, interface → name, comment → text | |
+| `POST /api/vlans/remove` | name → name | existence check |
+| `POST /api/address-lists/add` | list → name, address → addrOrRange/hostname, comment → text | |
+| `POST /api/address-lists/remove` | id → id, address | id+address check |
+| `POST /api/firewall/geo-block` | country → known code, block → bool | clean re-apply; rollback on failure |
+| `POST /api/firewall/service/toggle` | serviceId → known service, blockMethod → oneOf, applyTo must be `all` | rollback (items 3, 6, 7) |
+| `POST /api/firewall/block-domain` | domain → hostname | full-domain L7 (item 3) |
+| `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
+| `POST /api/wan/apply-lb` etc. | names and weights only | plan with rollback (item 5) |
+| `POST /api/devices/pause`, `/rename` | mac → mac, ip → ipv4, name → text (≤60) | |
+| Access control | see item 14 | |
+| Backups | see item 16 | |
+| Notifications | see item 15 | |
+| Terminal | see Phase 3 | |

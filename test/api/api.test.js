@@ -7,6 +7,7 @@ const os = require('os'); const fs = require('fs'); const path = require('path')
 // Router pins (known-routers.json) go to a throwaway folder, never the repo.
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'xplobox-test-'));
 process.env.XPLOBOX_DATA_DIR = DATA;
+process.env.XPLOBOX_API_RATE_LIMIT = '100000'; // the injection table sends ~700 requests
 
 let router, srv, base, sid;
 const j = async (path, { method = 'GET', body, session = sid, headers = {} } = {}) => {
@@ -535,6 +536,147 @@ test('injection attempts are rejected or escaped', async () => {
   assert.ok(!newCmds.some(c => /^\s*\/system reboot/.test(c) || /[^\\]"\]\s*;\s*\/system/.test(c)), newCmds.join('\n'));
   assert.ok(newCmds.some(c => c.includes('comment="TV\\"] ; /system reboot"')));
   assert.equal(router.config['/ip dhcp-server lease'].find(l => l['mac-address'] === 'AA:BB:CC:00:00:02').comment, 'TV"] ; /system reboot');
+});
+
+// ---- Item 12: injection, one payload set per field class, across every mutating endpoint ----
+const PAYLOADS = ['x"; /system reboot; "', 'x [/system reboot]', 'x\n/system reboot', '$[/system reboot]', 'x" disabled=no /system reboot "', '*1;/system reboot', '1.2.3.4; /system reboot'];
+// Strip quoted strings (with \-escapes); what's left is what RouterOS would execute.
+function unquoted(cmd) { return cmd.replace(/"(?:[^"\\]|\\.)*"/g, '""'); }
+function quotedParts(cmd) { return cmd.match(/"(?:[^"\\]|\\.)*"/g) || []; }
+function assertSafe(cmds, label) {
+  for (const c of cmds) {
+    assert.ok(!/reboot/.test(unquoted(c)), `${label}: payload reached the command line unquoted:\n${c}`);
+    assert.ok(!/[\n\r]/.test(c), `${label}: raw newline in command:\n${c}`);
+    for (const q of quotedParts(c)) assert.ok(!/(^|[^\\])\$/.test(q), `${label}: unescaped $ inside a string:\n${c}`);
+  }
+}
+
+test('item 12: every field class rejects or escapes injection (unit)', () => {
+  const X = require('../../server-enhanced.js')._internals;
+  const { V } = X;
+  const strict = { id: (v) => V.id(v), name: (v) => V.name(v), ipv4: (v) => V.ipv4(v), cidr: (v) => V.cidr(v), addrOrRange: (v) => V.addrOrRange(v),
+    port: (v) => V.port(v), portList: (v) => V.portList(v), mac: (v) => V.mac(v), hostname: (v) => V.hostname(v), oneOf: (v) => V.oneOf(v, ['tcp', 'udp'], 'P'),
+    duration: (v) => V.duration(v), rate: (v) => V.rate(v), int: (v) => V.int(v, 'N', 1, 10) };
+  for (const [cls, fn] of Object.entries(strict)) {
+    for (const p of PAYLOADS) assert.throws(() => fn(p), (e) => e.status === 400, `${cls} must reject ${JSON.stringify(p)}`);
+  }
+  // Classes that accept any text must quote and escape it.
+  for (const p of PAYLOADS) {
+    for (const out of [V.text(p), V.secret(p.replace(/\n/g, ''))]) {
+      assert.ok(out.startsWith('"') && out.endsWith('"'));
+      assertSafe([`/x add comment=${out}`], 'text/secret');
+    }
+  }
+  assert.throws(() => V.secret('a\nb'), (e) => e.status === 400);
+  // Valid values still pass.
+  assert.equal(V.id('*1A'), '*1A'); assert.equal(V.cidr('10.0.0.0/8'), '10.0.0.0/8'); assert.equal(V.portList('80,443,8000-8100'), '80,443,8000-8100');
+  assert.equal(V.mac('aa-bb-cc-dd-ee-ff'), 'AA:BB:CC:DD:EE:FF'); assert.equal(V.hostname('Example.COM.'), 'example.com'); assert.equal(V.duration('1h30m'), '1h30m');
+});
+
+// Endpoint table: each mutating endpoint, a valid body, and which fields to poison.
+// (Access control, backups, notifications, terminal and the AI have their own tests.)
+const ENDPOINTS = [
+  ['/api/ip-addresses/add', { address: '10.9.9.1/24', interface: 'ether5', comment: 'c' }, ['address', 'interface', 'comment']],
+  ['/api/ip-addresses/remove', { id: '*1', address: '10.9.9.1/24' }, ['id', 'address']],
+  ['/api/routes/add', { destination: '10.20.0.0/16', gateway: '192.168.88.254', distance: 5, comment: 'c' }, ['destination', 'gateway', 'distance', 'comment']],
+  ['/api/routes/remove', { id: '*1', destination: '10.20.0.0/16' }, ['id', 'destination']],
+  ['/api/dns/update', { servers: ['1.1.1.1'] }, []],
+  ['/api/nat/add', { chain: 'dstnat', action: 'dst-nat', protocol: 'tcp', dstPort: '8080', toAddresses: '192.168.88.10', toPort: '80', comment: 'c' }, ['chain', 'action', 'protocol', 'dstPort', 'toAddresses', 'toPort', 'inInterface', 'comment', 'srcAddress']],
+  ['/api/nat/remove', { id: '*1', action: 'masquerade' }, ['id', 'action']],
+  ['/api/dns/static/add', { name: 'printer.lan', address: '192.168.88.20', comment: 'c', ttl: '1d' }, ['name', 'address', 'comment', 'ttl', 'type']],
+  ['/api/dns/static/remove', { id: '*1', name: 'printer.lan' }, ['id']],
+  ['/api/hotspot/user/add', { username: 'guest1', password: 'pw123456', profile: 'default', comment: 'c' }, ['username', 'password', 'profile', 'comment']],
+  ['/api/hotspot/user/remove', { id: '*1', name: 'guest1' }, ['id', 'name']],
+  ['/api/interfaces/toggle', { name: 'ether5', disable: false }, ['name']],
+  ['/api/interfaces/rename', { name: 'ether5', newName: 'ether5' }, ['name', 'newName']],
+  ['/api/interfaces/reset-mac', { name: 'ether5' }, ['name']],
+  ['/api/scripts/add', { name: 'test-script', source: ':log info "hi"' }, ['name', 'source', 'policy']],
+  ['/api/scripts/remove', { name: 'test-script' }, ['name']],
+  ['/api/users/add', { name: 'viewer', password: 'long-password-1', group: 'read', comment: 'c' }, ['name', 'password', 'group', 'comment']],
+  ['/api/users/set-password', { name: 'viewer', password: 'long-password-2' }, ['name', 'password']],
+  ['/api/users/remove', { name: 'viewer' }, ['name']],
+  ['/api/bandwidth/queue/add', { name: 'q1', target: '192.168.88.50', down: '10M', up: '5M' }, ['name', 'target', 'down', 'up', 'priority']],
+  ['/api/bandwidth/queue/remove', { name: 'q1' }, ['name']],
+  ['/api/vpn/ppp-secret/remove', { name: 'nobody' }, ['name']],
+  ['/api/dhcp/reserve', { mac: 'AA:BB:CC:00:00:02' }, ['mac', 'ip']],
+  ['/api/scheduler/add', { name: 'task1', onEvent: ':log info "x"', startTime: '02:00:00', interval: '1d', comment: 'c' }, ['name', 'onEvent', 'startTime', 'interval', 'comment']],
+  ['/api/scheduler/toggle', { name: 'task1', disabled: true }, ['name']],
+  ['/api/scheduler/remove', { name: 'task1' }, ['name']],
+  ['/api/automation/deploy-recipe', { recipeId: 'bandwidth-alert' }, ['recipeId']],
+  ['/api/automation/remove-recipe', { recipeId: 'bandwidth-alert' }, ['recipeId']],
+  ['/api/network/ping', { host: '1.1.1.1', count: 1, size: 56 }, ['host', 'count', 'size']],
+  ['/api/netwatch/add', { host: '9.9.9.9', interval: '30s', downScript: ':log warning "down"', comment: 'c' }, ['host', 'interval', 'upScript', 'downScript', 'comment']],
+  ['/api/netwatch/remove', { id: '*1', host: '9.9.9.9' }, ['id', 'host']],
+  ['/api/nat/port-forward', { externalPort: 2222, internalIp: '192.168.88.30', internalPort: 22, protocol: 'tcp', comment: 'ssh' }, ['externalPort', 'internalIp', 'internalPort', 'protocol', 'comment', 'wanInterface']],
+  ['/api/vlans/add', { name: 'vlan99', vlanId: 99, interface: 'bridge', comment: 'c' }, ['name', 'vlanId', 'interface', 'comment']],
+  ['/api/vlans/remove', { name: 'vlan99' }, ['name']],
+  ['/api/address-lists/add', { list: 'test-list', address: '10.1.2.3', comment: 'c' }, ['list', 'address', 'comment']],
+  ['/api/address-lists/remove', { id: '*1', address: '10.1.2.3' }, ['id', 'address']],
+  ['/api/firewall/geo-block', { country: 'xx', block: false }, ['country']],
+  ['/api/devices/rename', { mac: 'AA:BB:CC:00:00:02', name: 'TV' }, ['mac', 'name']],
+  ['/api/vpn/pptp/user/add', { name: 'u1', password: 'long-password-1' }, ['name', 'password', 'profile']],
+  ['/api/vpn/l2tp/user/add', { name: 'u2', password: 'long-password-1' }, ['name', 'password', 'profile']],
+];
+
+test('item 12: endpoint table — injection payloads never reach the router as commands', async () => {
+  const report = []; const report500 = [];
+  for (const [path, good, fields] of ENDPOINTS) {
+    for (const field of fields) {
+      for (const p of PAYLOADS) {
+        const before = router.log.length;
+        const r = await j(path, { method: 'POST', body: { ...good, [field]: p } });
+        assert.ok(r.status !== 401, `${path} ${field}: session lost`);
+        assertSafe(router.log.slice(before), `${path} ${field}=${JSON.stringify(p)} → ${r.status}`);
+        report.push(r.status);
+        if (r.status === 500) report500.push(`${path} ${field}=${JSON.stringify(p)}: ${r.body && r.body.error}`);
+      }
+    }
+  }
+  // Almost every poisoned request is refused outright; the rest were stored escaped.
+  const by = report.reduce((m, x) => (m[x] = (m[x] || 0) + 1, m), {});
+  assert.ok(by[400] > report.length * 0.6, `status counts ${JSON.stringify(by)}`);
+  // A 500 means a poisoned value got as far as the router: there must be none.
+  assert.deepEqual(report500, []);
+});
+
+test('item 12: removes use internal ids and refuse a stale or different item', async () => {
+  const add = await j('/api/ip-addresses/add', { method: 'POST', body: { address: '10.77.0.1/24', interface: 'ether7' } });
+  assert.equal(add.status, 200, JSON.stringify(add.body));
+  const list = (await j('/api/ip-addresses')).body;
+  const row = list.find(a => a.address === '10.77.0.1/24');
+  assert.match(row.id, /^\*[0-9A-F]+$/);
+  // Same id, different address (list out of date): refused, nothing removed.
+  const other = list.find(a => a.id !== row.id);
+  const before = router.log.length;
+  const wrong = await j('/api/ip-addresses/remove', { method: 'POST', body: { id: other.id, address: row.address } });
+  assert.equal(wrong.status, 409);
+  assert.ok(!router.log.slice(before).some(c => / remove /.test(c)));
+  const ok = await j('/api/ip-addresses/remove', { method: 'POST', body: { id: row.id, address: row.address } });
+  assert.equal(ok.status, 200);
+  assert.ok(sent(new RegExp(`^/ip address remove \\${row.id}$`)).length === 1);
+  assert.equal((await j('/api/ip-addresses/remove', { method: 'POST', body: { id: row.id, address: row.address } })).status, 409, 'already gone');
+  assert.equal(sent(/numbers=/).length, 0, 'no console item numbers are ever sent');
+});
+
+test('item 12: lockout guards on users and the management interface', async () => {
+  assert.equal((await j('/api/users/remove', { method: 'POST', body: { name: 'admin' } })).status, 409, 'own account');
+  const r = await j('/api/interfaces/toggle', { method: 'POST', body: { name: 'bridge', disable: true } });
+  // The mock router's LAN address lives on "bridge"; XploBox is connected to 127.0.0.1 here,
+  // so the guard can't know: either refused (409) or done; never a crash.
+  assert.ok([200, 409].includes(r.status));
+});
+
+test('item 12: simple queue limits are upload/download in RouterOS order; burst above the limit', async () => {
+  const r = await j('/api/bandwidth/queue/add', { method: 'POST', body: { name: 'kid-tablet', target: '192.168.88.77', down: '20M', up: '4M', burst: true, pcq: true } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const cmd = sent(/^\/queue simple add name="kid-tablet"/).pop();
+  assert.match(cmd, /max-limit=4M\/20M/);
+  assert.match(cmd, /burst-limit=8M\/40M/);
+  assert.match(cmd, /queue=pcq-upload-default\/pcq-download-default/);
+  const q = (await j('/api/bandwidth/queues')).body;
+  const row = (Array.isArray(q) ? q : q.queues || []).find(x => x.name === 'kid-tablet');
+  if (row) { assert.equal(row.down, '20M'); assert.equal(row.up, '4M'); }
+  await j('/api/bandwidth/queue/remove', { method: 'POST', body: { name: 'kid-tablet' } });
 });
 
 test('health check scores the router and fixes run the right commands', async () => {

@@ -239,10 +239,11 @@ const loginLimiter = rateLimit({
   skip: (req) => req.method !== 'POST',
 });
 
-// Rate limiting for all API calls — 600/min allows 5-sec polling on all screens
+// Rate limiting for all API calls — 600/min allows 5-sec polling on all screens.
+// XPLOBOX_API_RATE_LIMIT raises it (the test suite fires thousands of requests).
 const apiLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
-  limit: 600,
+  limit: Math.max(60, parseInt(process.env.XPLOBOX_API_RATE_LIMIT, 10) || 600),
   message: { error: 'Too many requests, please slow down.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -479,6 +480,7 @@ function _cliToApi(cmd) {
   const params = [];
   for (const t of rest) {
     if (/^\d+$/.test(t)) params.push(`=numbers=${t}`);
+    else if (/^\*[0-9A-Fa-f]+$/.test(t)) params.push(`=.id=${t}`);
     else if (t.includes('=')) { const eq = t.indexOf('='); params.push(`=${t.slice(0, eq)}=${t.slice(eq + 1)}`); }
     else if (t === 'detail') params.push('=detail=');
   }
@@ -1177,8 +1179,10 @@ async function fetchBandwidth(conn) {
     return {
       name:     q.name || 'queue',
       target:   q.target || 'all',
-      down:     q.max_limit ? q.max_limit.split('/')[0] : 'unlimited',
-      up:       q.max_limit ? q.max_limit.split('/')[1] : 'unlimited',
+      // RouterOS writes max-limit as upload/download (seen from the target device).
+      up:       q.max_limit ? q.max_limit.split('/')[0] : 'unlimited',
+      down:     q.max_limit ? q.max_limit.split('/')[1] : 'unlimited',
+      pcq:      /pcq/.test(q.queue || ''),
       priority: priorityLabel,
       util:     0,
       rxBytes,
@@ -1708,10 +1712,7 @@ app.get('/api/system-stats', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await fetchSystemStats(getConnection(sessionId), sessionId));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/interfaces', async (req, res) => {
@@ -1719,10 +1720,7 @@ app.get('/api/interfaces', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await fetchInterfaces(getConnection(sessionId)));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/wan-status', async (req, res) => {
@@ -1731,10 +1729,7 @@ app.get('/api/wan-status', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const data = await fetchWanStatus(getConnection(sessionId));
     res.json(data.length > 0 ? data : [{ name: 'ether2', status: 'unknown', util: 0, ip: 'not-configured' }]);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/firewall', async (req, res) => {
@@ -1742,10 +1737,7 @@ app.get('/api/firewall', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await fetchFirewall(getConnection(sessionId)));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/bandwidth', async (req, res) => {
@@ -1753,10 +1745,7 @@ app.get('/api/bandwidth', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await fetchBandwidth(getConnection(sessionId)));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/dhcp-clients', async (req, res) => {
@@ -1765,10 +1754,7 @@ app.get('/api/dhcp-clients', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const data = await fetchDhcpClients(getConnection(sessionId));
     res.json(data);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/wireless', async (req, res) => {
@@ -1777,10 +1763,7 @@ app.get('/api/wireless', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const data = await fetchWireless(getConnection(sessionId));
     res.json(data);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/vpn', async (req, res) => {
@@ -1788,10 +1771,7 @@ app.get('/api/vpn', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await fetchVpn(getConnection(sessionId)));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/logs', async (req, res) => {
@@ -1799,10 +1779,7 @@ app.get('/api/logs', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await fetchLogs(getConnection(sessionId)));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/scripts', async (req, res) => {
@@ -1825,10 +1802,7 @@ app.get('/api/scripts', async (req, res) => {
     }));
 
     res.json(data.length > 0 ? data : []);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/backups', async (req, res) => {
@@ -1865,136 +1839,62 @@ app.get('/api/backups', async (req, res) => {
     });
 
     res.json(data);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== IP ADDRESSES ==========
 
-app.get('/api/ip-addresses', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+app.get('/api/ip-addresses', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintWithIds(conn, '/ip address');
+  res.json(rows.map(a => ({
+    id: a.id || '', address: a.address || '', network: a.network || '', interface: a.interface || '',
+    disabled: !!a.disabled, dynamic: !!a.dynamic, comment: a.comment || '',
+  })));
+}));
 
-    const conn = getConnection(sessionId);
-    const output = await conn.execute('/ip address print');
-    const addresses = parseRouterOSOutput(output);
+app.post('/api/ip-addresses/add', setupGuard(async (req, res, conn) => {
+  const { address, interface: iface, comment } = req.body;
+  const addr = V.cidr(address, 'Address', { requirePrefix: true });
+  const ifc = V.name(iface, 'Interface');
+  await rosRun(conn, `/ip address add address=${addr} interface=${ifc}${comment ? ` comment=${V.text(comment, 'Comment')}` : ''}`, 'Add address');
+  res.json({ success: true, message: 'IP address added' });
+}));
 
-    const data = addresses.map(addr => ({
-      id: addr.numbers || '',
-      address: addr.address || '',
-      interface: addr.interface || '',
-      disabled: addr.disabled === 'true',
-      comment: addr.comment || '',
-    }));
-
-    res.json(data);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/ip-addresses/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { address, interface: iface, comment } = req.body;
-    if (!address || !iface) return res.status(400).json({ error: 'Address and interface required' });
-    if (!/^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(address)) return res.status(400).json({ error: 'Invalid IP address format' });
-
-    const conn = getConnection(sessionId);
-    await conn.execute(`/ip address add address=${address} interface=${iface}${comment ? ` comment="${comment}"` : ''}`);
-
-    res.json({ success: true, message: 'IP address added' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/ip-addresses/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: 'ID required' });
-
-    await getConnection(sessionId).execute(`/ip address remove numbers=${id}`);
-    res.json({ success: true, message: 'IP address removed' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Body: { id, address } — address is what the user saw, checked before removing.
+app.post('/api/ip-addresses/remove', setupGuard(async (req, res, conn) => {
+  const { id, address } = req.body;
+  await rosById(conn, '/ip address', 'remove', id, { check: { prop: 'address', value: V.cidr(address, 'Address') }, step: 'Remove address' });
+  res.json({ success: true, message: 'IP address removed' });
+}));
 
 // ========== ROUTES ==========
 
-app.get('/api/routes', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+app.get('/api/routes', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintWithIds(conn, '/ip route');
+  res.json(rows.map(r => ({
+    id: r.id || '', destination: r.dst_address || '', gateway: r.gateway || '', distance: r.distance || '0',
+    disabled: !!r.disabled, dynamic: !!r.dynamic, active: !!r.active, comment: r.comment || '',
+  })));
+}));
 
-    const conn = getConnection(sessionId);
-    const output = await conn.execute('/ip route print');
-    const routes = parseRouterOSOutput(output);
+app.post('/api/routes/add', setupGuard(async (req, res, conn) => {
+  const { destination, gateway, distance, comment } = req.body;
+  const dst = V.cidr(destination, 'Destination');
+  const gwRaw = String(gateway ?? '').trim();
+  const gw = ipv4Re.test(gwRaw) ? gwRaw : V.name(gwRaw, 'Gateway (IP address or interface)');
+  let cmd = `/ip route add dst-address=${dst} gateway=${gw}`;
+  if (distance !== undefined && distance !== '') cmd += ` distance=${V.int(distance, 'Distance', 1, 255)}`;
+  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
+  await rosRun(conn, cmd, 'Add route');
+  res.json({ success: true, message: 'Route added' });
+}));
 
-    const data = routes.map(route => ({
-      id: route.numbers || '',
-      destination: route.dst_address || '',
-      gateway: route.gateway || '',
-      distance: route.distance || '0',
-      disabled: route.disabled === 'true',
-      comment: route.comment || '',
-    }));
-
-    res.json(data);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/routes/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { destination, gateway, distance, comment } = req.body;
-    if (!destination || !gateway) return res.status(400).json({ error: 'Destination and gateway required' });
-    if (!/^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(destination)) return res.status(400).json({ error: 'Invalid destination format' });
-
-    let cmd = `/ip route add dst-address=${destination} gateway=${gateway}`;
-    if (distance) cmd += ` distance=${distance}`;
-    if (comment) cmd += ` comment="${comment}"`;
-
-    await getConnection(sessionId).execute(cmd);
-    res.json({ success: true, message: 'Route added' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/routes/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: 'Route ID required' });
-
-    await getConnection(sessionId).execute(`/ip route remove numbers=${id}`);
-    res.json({ success: true, message: 'Route removed' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Body: { id, destination } — checked against dst-address before removing.
+app.post('/api/routes/remove', setupGuard(async (req, res, conn) => {
+  const { id, destination } = req.body;
+  await rosById(conn, '/ip route', 'remove', id, { check: { prop: 'dst-address', value: V.cidr(destination, 'Destination') }, step: 'Remove route' });
+  res.json({ success: true, message: 'Route removed' });
+}));
 
 // ========== DNS ==========
 
@@ -2014,178 +1914,93 @@ app.get('/api/dns', async (req, res) => {
       cacheMaxTtl: kv.cache_max_ttl || '1w',
       comment: kv.comment || '',
     });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/dns/update', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { servers, allowRemoteRequests, flush } = req.body;
-    const conn = getConnection(sessionId);
-
-    if (flush) {
-      await conn.execute('/ip dns cache flush');
-      return res.json({ success: true, message: 'DNS cache flushed' });
-    }
-
-    if (!Array.isArray(servers) || servers.length === 0) {
-      return res.status(400).json({ error: 'At least one DNS server required' });
-    }
-
-    const cmd = `/ip dns set servers=${servers.join(',')} allow-remote-requests=${allowRemoteRequests ? 'yes' : 'no'}`;
-    await conn.execute(cmd);
-    res.json({ success: true, message: 'DNS settings updated' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+app.post('/api/dns/update', setupGuard(async (req, res, conn) => {
+  const { servers, allowRemoteRequests, flush } = req.body;
+  if (flush) {
+    await rosRun(conn, '/ip dns cache flush', 'Flush DNS cache');
+    return res.json({ success: true, message: 'DNS cache flushed' });
   }
-});
+  if (!Array.isArray(servers) || servers.length === 0 || servers.length > 10) throw badInput('Give 1 to 10 DNS servers');
+  const list = servers.map(x => { const t = String(x).trim(); if (ipv4Re.test(t) || net.isIPv6(t)) return t; throw badInput(`DNS server "${t.slice(0, 50)}" is not an IP address`); });
+  // Answering DNS for others is only safe together with the WAN port-53 drop (item 7).
+  if (allowRemoteRequests) {
+    const steps = [];
+    await ensureDnsFoundation(conn, steps);
+  }
+  await rosRun(conn, `/ip dns set servers=${list.join(',')}${allowRemoteRequests ? '' : ' allow-remote-requests=no'}`, 'Save DNS servers');
+  res.json({ success: true, message: 'DNS settings updated' });
+}));
 
 // ========== NAT ==========
 
-app.get('/api/nat', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+app.get('/api/nat', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintWithIds(conn, '/ip firewall nat');
+  res.json(rows.map(r => ({
+    id: r.id || '', chain: r.chain || '', action: r.action || '', protocol: r.protocol || '',
+    srcAddress: r.src_address || '', dstAddress: r.dst_address || '', dstPort: r.dst_port || '',
+    toAddresses: r.to_addresses || '', toPort: r.to_ports || '', inInterface: r.in_interface || '',
+    outInterface: r.out_interface || '', disabled: !!r.disabled, comment: r.comment || '',
+  })));
+}));
 
-    const conn = getConnection(sessionId);
-    const output = await conn.execute('/ip firewall nat print');
-    const rules = parseRouterOSOutput(output);
+app.post('/api/nat/add', setupGuard(async (req, res, conn) => {
+  const { chain, action, protocol, srcAddress, dstAddress, dstPort, toAddresses, toPort, inInterface, comment } = req.body;
+  let cmd = `/ip firewall nat add chain=${V.oneOf(chain, ['srcnat', 'dstnat'], 'Chain')} action=${V.oneOf(action, ['masquerade', 'src-nat', 'dst-nat', 'netmap', 'redirect', 'accept'], 'Action')}`;
+  if (protocol)    cmd += ` protocol=${V.oneOf(protocol, ['tcp', 'udp', 'icmp'], 'Protocol')}`;
+  if (srcAddress)  cmd += ` src-address=${V.addrOrRange(srcAddress, 'Source address')}`;
+  if (dstAddress)  cmd += ` dst-address=${V.addrOrRange(dstAddress, 'Destination address')}`;
+  if ((dstPort || toPort) && !protocol) throw badInput('Ports need a protocol (tcp or udp)');
+  if (dstPort)     cmd += ` dst-port=${V.portList(dstPort, 'Destination port')}`;
+  if (toAddresses) cmd += ` to-addresses=${V.addrOrRange(toAddresses, 'To address')}`;
+  if (toPort)      cmd += ` to-ports=${V.portList(toPort, 'To port')}`;
+  if (inInterface) cmd += ` in-interface=${V.name(inInterface, 'In interface')}`;
+  if (comment)     cmd += ` comment=${V.text(comment, 'Comment')}`;
+  await rosRun(conn, cmd, 'Add NAT rule');
+  res.json({ success: true, message: 'NAT rule added' });
+}));
 
-    const data = rules.map(r => ({
-      id: r.numbers || '',
-      chain: r.chain || '',
-      action: r.action || '',
-      protocol: r.protocol || '',
-      srcAddress: r.src_address || '',
-      dstAddress: r.dst_address || '',
-      dstPort: r.dst_port || '',
-      toAddresses: r.to_addresses || '',
-      toPort: r.to_ports || '',
-      inInterface: r.in_interface || '',
-      disabled: r.disabled === 'true',
-      comment: r.comment || '',
-    }));
-
-    res.json(data.length > 0 ? data : []);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/nat/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { chain, action, protocol, srcAddress, dstAddress, dstPort, toAddresses, toPort, inInterface, comment } = req.body;
-    if (!chain || !action) return res.status(400).json({ error: 'Chain and action required' });
-
-    let cmd = `/ip firewall nat add chain=${chain} action=${action}`;
-    if (protocol)    cmd += ` protocol=${protocol}`;
-    if (srcAddress)  cmd += ` src-address=${srcAddress}`;
-    if (dstAddress)  cmd += ` dst-address=${dstAddress}`;
-    if (dstPort)     cmd += ` dst-port=${dstPort}`;
-    if (toAddresses) cmd += ` to-addresses=${toAddresses}`;
-    if (toPort)      cmd += ` to-ports=${toPort}`;
-    if (inInterface) cmd += ` in-interface="${inInterface}"`;
-    if (comment)     cmd += ` comment="${rosEscape(comment)}"`;
-
-    await getConnection(sessionId).execute(cmd);
-    res.json({ success: true, message: 'NAT rule added' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/nat/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: 'Rule ID required' });
-
-    await getConnection(sessionId).execute(`/ip firewall nat remove numbers=${id}`);
-    res.json({ success: true, message: 'NAT rule removed' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Body: { id, chain, action } — checked before removing.
+app.post('/api/nat/remove', setupGuard(async (req, res, conn) => {
+  const { id, action } = req.body;
+  await rosById(conn, '/ip firewall nat', 'remove', id, { check: { prop: 'action', value: V.oneOf(action, ['masquerade', 'src-nat', 'dst-nat', 'netmap', 'redirect', 'accept', 'same', 'jump', 'return', 'passthrough', 'log', 'endpoint-independent-nat'], 'Action') }, step: 'Remove NAT rule' });
+  res.json({ success: true, message: 'NAT rule removed' });
+}));
 
 // ========== DNS STATIC ENTRIES ==========
 
-app.get('/api/dns/static', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute('/ip dns static print');
-    const rows = parseRouterOSOutput(out);
-    res.json(rows.map(r => ({
-      id: r.numbers || '',
-      name: r.name || '',
-      address: r.address || r.data || '',
-      ttl: r.ttl || '',
-      type: r.type || 'A',
-      disabled: r.disabled === 'true',
-      matchSubdomain: r.match_subdomain === 'yes',
-      comment: r.comment || '',
-    })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.get('/api/dns/static', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintWithIds(conn, '/ip dns static');
+  res.json(rows.map(r => ({
+    id: r.id || '', name: r.name || r.regexp || '', address: r.address || r.data || r.cname || '', ttl: r.ttl || '',
+    type: r.type || 'A', disabled: !!r.disabled, matchSubdomain: r.match_subdomain === 'yes', comment: r.comment || '',
+  })));
+}));
 
-app.post('/api/dns/static/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, address, type = 'A', ttl, comment, matchSubdomain } = req.body;
-    if (!name || !address) return res.status(400).json({ error: 'Name and address required' });
-    if (!/^(\*\.)?[a-zA-Z0-9]([a-zA-Z0-9._-]{0,251}[a-zA-Z0-9])?$/.test(name) && name !== '*') {
-      return res.status(400).json({ error: 'Invalid domain name' });
-    }
+app.post('/api/dns/static/add', setupGuard(async (req, res, conn) => {
+  const { name, address, type = 'A', ttl, comment, matchSubdomain } = req.body;
+  const host = V.hostname(name, 'Name');
+  const t = V.oneOf(type, ['A', 'AAAA', 'CNAME'], 'Type');
+  let value;
+  if (t === 'A') value = `address=${V.ipv4(address, 'Address')}`;
+  else if (t === 'AAAA') { const a = String(address || '').trim(); if (!net.isIPv6(a)) throw badInput('Address must be an IPv6 address'); value = `address=${a} type=AAAA`; }
+  else value = `cname=${V.hostname(address, 'CNAME target')} type=CNAME`;
+  let cmd = `/ip dns static add name="${host}" ${value}`;
+  if (matchSubdomain) cmd += ' match-subdomain=yes';
+  if (ttl) cmd += ` ttl=${V.duration(ttl, 'TTL')}`;
+  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
+  await rosRun(conn, cmd, 'Add DNS entry');
+  res.json({ success: true, message: `DNS entry for ${host} added` });
+}));
 
-    const conn = getConnection(sessionId);
-    let cmd = `/ip dns static add name="${name}" address=${address} type=${type}`;
-    if (matchSubdomain) cmd += ' match-subdomain=yes';
-    if (ttl) cmd += ` ttl=${ttl}`;
-    if (comment) cmd += ` comment="${comment}"`;
-
-    const out = await conn.execute(cmd);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `DNS entry for ${name} added` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/dns/static/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: 'ID required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/ip dns static remove numbers=${id}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: 'DNS entry removed' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Body: { id, name } — checked before removing.
+app.post('/api/dns/static/remove', setupGuard(async (req, res, conn) => {
+  const { id, name } = req.body;
+  await rosById(conn, '/ip dns static', 'remove', id, { check: { prop: 'name', value: String(name ?? '').slice(0, 253) }, step: 'Remove DNS entry' });
+  res.json({ success: true, message: 'DNS entry removed' });
+}));
 
 // ========== MASQUERADE ==========
 
@@ -2210,26 +2025,16 @@ app.get('/api/masquerade', async (req, res) => {
     } else {
       res.json({ enabled: false, srcAddress: '', outInterface: '', protocols: [], comment: '' });
     }
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/masquerade/toggle', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { enabled } = req.body;
-    const cmd = `/ip firewall nat set [find action=masquerade] disabled=${enabled ? 'no' : 'yes'}`;
-    await getConnection(sessionId).execute(cmd);
-    res.json({ success: true, message: `Masquerade ${enabled ? 'enabled' : 'disabled'}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/masquerade/toggle', setupGuard(async (req, res, conn) => {
+  const enabled = V.bool(req.body.enabled);
+  const count = await conn.execute(':put [:len [/ip firewall nat find action=masquerade]]');
+  if (rosError(count) || !(parseInt(count, 10) > 0)) throw conflict('There is no masquerade rule on this router. Add one with Quick Setup or NAT → Add.');
+  await rosRun(conn, `/ip firewall nat set [find action=masquerade] disabled=${enabled ? 'no' : 'yes'}`, 'Masquerade');
+  res.json({ success: true, message: `Masquerade ${enabled ? 'enabled' : 'disabled'}` });
+}));
 
 // ========== HOTSPOT ==========
 
@@ -2260,10 +2065,7 @@ app.get('/api/hotspot', async (req, res) => {
       activeUsers,
       profiles,
     });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/hotspot/users', async (req, res) => {
@@ -2272,8 +2074,7 @@ app.get('/api/hotspot/users', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
 
     const conn = getConnection(sessionId);
-    const output = await conn.execute('/ip hotspot user print');
-    const users = parseRouterOSOutput(output);
+    const users = await rosPrintWithIds(conn, '/ip hotspot user');
 
     // Fetch active sessions to enrich with live IP and uptime
     let activeSessions = [];
@@ -2284,11 +2085,11 @@ app.get('/api/hotspot/users', async (req, res) => {
     const hsData = users.map(u => {
       const active = activeSessions.find(a => a.user === u.name);
       return {
-        id:       u.numbers || '',
+        id:       u.id || '',
         name:     u.name || '',
         type:     'hotspot',
         profile:  u.profile || 'default',
-        disabled: u.disabled === 'true',
+        disabled: !!u.disabled,
         comment:  u.comment || '',
         address:  active?.address || '',
         uptime:   active?.uptime  || '',
@@ -2322,55 +2123,32 @@ app.get('/api/hotspot/users', async (req, res) => {
     } catch (e) { /* PPPoE not configured */ }
 
     res.json([...hsData, ...pppoeData]);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/hotspot/user/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+app.post('/api/hotspot/user/add', setupGuard(async (req, res, conn) => {
+  const { username, password, profile, comment } = req.body;
+  if (!username) throw badInput('Username required');
+  let cmd = `/ip hotspot user add name=${V.text(username, 'Username', 64)} password=${V.secret(password, 'Password', { min: 1, max: 64 })} profile=${profile ? V.name(profile, 'Profile') : 'default'}`;
+  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
+  await rosRun(conn, cmd, 'Add hotspot user');
+  res.json({ success: true, message: 'Hotspot user added' });
+}));
 
-    const { username, password, profile, comment } = req.body;
-    if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
-    const safeProfile = rosToken(profile) || 'default';
-
-    let cmd = `/ip hotspot user add name="${rosEscape(username)}" password="${rosEscape(password)}" profile=${safeProfile}`;
-    if (comment) cmd += ` comment="${rosEscape(comment)}"`;
-
-
-    await getConnection(sessionId).execute(cmd);
-    res.json({ success: true, message: 'Hotspot user added' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+// Body: hotspot { id, name, type:'hotspot' } (id + name check) · pppoe { id: <secret name>, type:'pppoe' }
+app.post('/api/hotspot/user/remove', setupGuard(async (req, res, conn) => {
+  const { id, name, type } = req.body;
+  if (type === 'pppoe') {
+    const n = String(id ?? '');
+    if (!n || n.length > 64) throw badInput('PPPoE user name required');
+    const count = await conn.execute(`:put [:len [/ppp secret find name="${rosEscape(n)}"]]`);
+    if (!(parseInt(count, 10) > 0)) throw conflict('That PPPoE user no longer exists on the router. Reload the list.');
+    await rosRun(conn, `/ppp secret remove [find name="${rosEscape(n)}"]`, 'Remove PPPoE user');
+  } else {
+    await rosById(conn, '/ip hotspot user', 'remove', id, { check: { prop: 'name', value: String(name ?? '') }, step: 'Remove hotspot user' });
   }
-});
-
-app.post('/api/hotspot/user/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { id, type } = req.body;
-    if (!id) return res.status(400).json({ error: 'id required' });
-    const conn = getConnection(sessionId);
-    if (type === 'pppoe') {
-      // PPPoE users are /ppp secret entries — escape name to prevent bracket injection
-      await conn.execute(`/ppp secret remove [find name="${rosEscape(id)}"]`);
-    } else {
-      // hotspot user IDs are numeric item numbers from RouterOS print output
-      const numId = parseInt(id, 10);
-      if (!Number.isInteger(numId) || numId < 0) return res.status(400).json({ error: 'Invalid user ID' });
-      await conn.execute(`/ip hotspot user remove numbers=${numId}`);
-    }
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+  res.json({ success: true });
+}));
 
 // ========== SCRIPT EXECUTION ==========
 
@@ -2402,9 +2180,10 @@ app.post('/api/scripts/execute', async (req, res) => {
     (async () => {
       try {
         execution.output = await conn.execute(`/system script run "${scriptName}"`);
+        const failed = rosError(execution.output);
         if (!execution.output) execution.output = '(script completed — no output)';
-        execution.status = 'done';
-        execution.exitCode = 0;
+        execution.status = failed ? 'error' : 'done';
+        execution.exitCode = failed ? 1 : 0;
       } catch (err) {
         execution.output = `Error: ${err.message}`;
         execution.status = 'error';
@@ -2413,9 +2192,7 @@ app.post('/api/scripts/execute', async (req, res) => {
     })();
 
     res.json({ executionId, status: 'queued' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/scripts/:executionId/output', (req, res) => {
@@ -2454,10 +2231,7 @@ app.get('/api/traffic', async (req, res) => {
       perIfaceSliced[name] = { rx: slice(pi.rx), tx: slice(pi.tx) };
     }
     res.json({ rx: slice(data.rx), tx: slice(data.tx), perIface: perIfaceSliced });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/top-talkers', async (req, res) => {
@@ -2499,10 +2273,7 @@ app.get('/api/top-talkers', async (req, res) => {
       .slice(0, 5);
 
     res.json(data.length > 0 ? data : [{ ip: '0.0.0.0', mac: '', hostname: '', connections: 0, rx: 0, tx: 0 }]);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return '0.0.0'; } })();
@@ -2555,10 +2326,7 @@ app.get('/api/system/update', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     res.json(await readUpdateInfo(getConnection(sessionId), { check: req.query.check === '1' }));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // Download and install the latest RouterOS. The MikroTik reboots when done (about 2-5 minutes).
@@ -2579,181 +2347,130 @@ app.post('/api/system/update/install', async (req, res) => {
     // Install reboots the router, so don't wait for the command to return.
     conn.execute('/system package update install').catch(() => {});
     res.json({ success: true, message: `Installing RouterOS ${info.latest}. The MikroTik will reboot; reconnect in about 3 minutes.`, backupName: rosError(backup) ? null : 'xplobox-before-update.backup' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== INTERFACE TOGGLE ==========
 
-app.post('/api/interfaces/toggle', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { name, disable } = req.body;
-    if (!name || typeof name !== 'string') return res.status(400).json({ error: 'Interface name required' });
-
-    const action = disable ? 'disable' : 'enable';
-    await getConnection(sessionId).execute(`/interface ${action} "${name}"`);
-    res.json({ success: true, message: `Interface "${name}" ${action}d` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+// The interface XploBox reaches the router through can't be disabled from here:
+// that would cut this very connection (lockout).
+app.post('/api/interfaces/toggle', setupGuard(async (req, res, conn) => {
+  const { name, disable } = req.body;
+  const n = V.name(name, 'Interface');
+  if (V.bool(disable)) {
+    const ownIf = await interfaceForRouterAddress(conn, sessions.get(req.headers['x-session-id']));
+    if (ownIf && ownIf === n) throw conflict(`"${n}" carries this XploBox connection. Disabling it would disconnect you. Use another port or WinBox if you really need to.`);
   }
-});
+  const action = V.bool(disable) ? 'disable' : 'enable';
+  const count = await conn.execute(`:put [:len [/interface find name="${n}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw badInput(`No interface named "${n}"`);
+  await rosRun(conn, `/interface ${action} [find name="${n}"]`, `${action} ${n}`);
+  res.json({ success: true, message: `Interface "${n}" ${action}d` });
+}));
+
+// Which router interface owns the address XploBox connected to (null if unknown).
+async function interfaceForRouterAddress(conn, session) {
+  try {
+    if (!session || !ipv4Re.test(session.host)) return null;
+    const rows = await rosPrintSafe(conn, '/ip address');
+    const hit = rows.find(r => String(r.address || '').split('/')[0] === session.host);
+    if (!hit) return null;
+    // A bridge port can't be told apart cheaply; report the address's interface.
+    return hit.interface || null;
+  } catch { return null; }
+}
 
 // ========== INTERFACES — RENAME & MAC RESET ==========
 
-app.post('/api/interfaces/rename', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, newName } = req.body;
-    if (!name || !newName) return res.status(400).json({ error: 'name and newName required' });
-    if (!/^[a-zA-Z0-9._-]{1,30}$/.test(newName)) return res.status(400).json({ error: 'Invalid interface name' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/interface set [find name="${rosEscape(name)}"] name="${rosEscape(newName)}"`);
-    if (/failure|error|bad command/i.test(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Renamed ${name} → ${newName}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/interfaces/rename', setupGuard(async (req, res, conn) => {
+  const { name, newName } = req.body;
+  const from = V.name(name, 'Interface');
+  const to = V.name(newName, 'New name');
+  const count = await conn.execute(`:put [:len [/interface find name="${from}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw badInput(`No interface named "${from}"`);
+  await rosRun(conn, `/interface set [find name="${from}"] name="${to}"`, 'Rename interface');
+  res.json({ success: true, message: `Renamed ${from} → ${to}` });
+}));
 
-app.post('/api/interfaces/reset-mac', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Interface name required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/interface ethernet reset-mac-address [find name="${name}"]`);
-    if (/failure|error|bad command/i.test(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `MAC address reset for ${name}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/interfaces/reset-mac', setupGuard(async (req, res, conn) => {
+  const n = V.name(req.body.name, 'Interface');
+  const count = await conn.execute(`:put [:len [/interface ethernet find name="${n}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw badInput(`"${n}" is not an Ethernet port`);
+  await rosRun(conn, `/interface ethernet reset-mac-address [find name="${n}"]`, 'Reset MAC address');
+  res.json({ success: true, message: `MAC address reset for ${n}` });
+}));
 
 // ========== SCRIPTS — ADD/REMOVE ==========
 
-app.post('/api/scripts/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, source, policy } = req.body;
-    if (!name || !source) return res.status(400).json({ error: 'name and source required' });
-    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(name)) return res.status(400).json({ error: 'Invalid script name' });
-    const conn = getConnection(sessionId);
-    const pol = policy || 'read,write,policy,test';
-    // Upsert: try add, fall back to set if name already exists
-    const addOut = await conn.execute(`/system script add name="${name}" policy="${pol}" source="${source.replace(/"/g, '\\"')}"`);
-    if (rosError(addOut)) {
-      const setOut = await conn.execute(`/system script set [find name="${name}"] policy="${pol}" source="${source.replace(/"/g, '\\"')}"`);
-      if (rosError(setOut)) return res.status(500).json({ error: setOut.trim().split('\n')[0] || 'Failed to save script' });
-    }
-    res.json({ success: true, message: `Script "${name}" saved` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+const SCRIPT_POLICIES = ['ftp', 'reboot', 'read', 'write', 'policy', 'test', 'password', 'sniff', 'sensitive', 'romon'];
+app.post('/api/scripts/add', setupGuard(async (req, res, conn) => {
+  const { name, source, policy } = req.body;
+  const n = V.name(name, 'Script name');
+  if (typeof source !== 'string' || !source.trim()) throw badInput('Script source required');
+  if (source.length > 30000) throw badInput('Script is too long (max 30000 characters)');
+  const pols = String(policy || 'read,write,policy,test').split(',').map(x => x.trim()).filter(Boolean);
+  if (!pols.length || pols.some(x => !SCRIPT_POLICIES.includes(x))) throw badInput(`Policy must be a list of: ${SCRIPT_POLICIES.join(', ')}`);
+  // Source is stored literally: rosEscape also escapes $ so variables aren't expanded now.
+  const exists = parseInt(await conn.execute(`:put [:len [/system script find name="${n}"]]`), 10) > 0;
+  const body = `policy=${pols.join(',')} source="${rosEscape(source)}"`;
+  if (exists) await rosRun(conn, `/system script set [find name="${n}"] ${body}`, 'Update script');
+  else await rosRun(conn, `/system script add name="${n}" ${body}`, 'Add script');
+  res.json({ success: true, message: `Script "${n}" ${exists ? 'updated' : 'saved'}` });
+}));
 
-app.post('/api/scripts/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Script name required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/system script remove [find name="${name}"]`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Script "${name}" removed` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/scripts/remove', setupGuard(async (req, res, conn) => {
+  const n = V.name(req.body.name, 'Script name');
+  const count = await conn.execute(`:put [:len [/system script find name="${n}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw conflict(`Script "${n}" no longer exists. Reload the list.`);
+  await rosRun(conn, `/system script remove [find name="${n}"]`, 'Remove script');
+  res.json({ success: true, message: `Script "${n}" removed` });
+}));
 
 // ========== USERS — /user management (RouterOS top-level, NOT /ip user) ==========
 
-app.get('/api/users', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute('/user print');
-    const users = parseRouterOSOutput(out);
-    res.json(users.map(u => ({
-      id: u.numbers || '',
-      name: u.name || '',
-      group: u.group || 'read',
-      address: u.address || '',
-      disabled: u.disabled === 'true',
-      comment: u.comment || '',
-      lastLogin: u.last_logged_in || '',
-    })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.get('/api/users', setupGuard(async (req, res, conn) => {
+  const users = await rosPrintWithIds(conn, '/user');
+  res.json(users.map(u => ({
+    id: u.id || '', name: u.name || '', group: u.group || 'read', address: u.address || '',
+    disabled: !!u.disabled, comment: u.comment || '', lastLogin: u.last_logged_in || '',
+  })));
+}));
 
-app.post('/api/users/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, password, group = 'read', comment } = req.body;
-    if (!name || !password) return res.status(400).json({ error: 'name and password required' });
-    if (!/^[a-zA-Z0-9._-]{1,32}$/.test(name)) return res.status(400).json({ error: 'Invalid username' });
-    const conn = getConnection(sessionId);
-    const safeComment = (comment || '').replace(/["\\]/g, '');
-    let cmd = `/user add name="${name}" password="${password}" group="${group}"`;
-    if (safeComment) cmd += ` comment="${safeComment}"`;
-    const out = await conn.execute(cmd);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] || 'Failed to add user' });
-    res.json({ success: true, message: `User "${name}" added` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/users/add', setupGuard(async (req, res, conn) => {
+  const { name, password, group = 'read', comment } = req.body;
+  const n = V.name(name, 'Username');
+  const g = V.name(group, 'Group');
+  let cmd = `/user add name="${n}" password=${V.secret(password, 'Password', { min: 8, max: 128 })} group="${g}"`;
+  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
+  await rosRun(conn, cmd, 'Add user');
+  res.json({ success: true, message: `User "${n}" added` });
+}));
 
-app.post('/api/users/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Username required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/user remove [find name="${name}"]`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `User "${name}" removed` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Lockout guards: never remove the account XploBox is logged in with, or the last
+// enabled user with full rights.
+app.post('/api/users/remove', setupGuard(async (req, res, conn, session) => {
+  const n = V.name(req.body.name, 'Username');
+  if (session && n === session.username) throw conflict(`"${n}" is the account XploBox is logged in with. Log in as another full user to remove it.`);
+  const users = await rosPrint(conn, '/user');
+  const target = users.find(u => u.name === n);
+  if (!target) throw conflict(`User "${n}" no longer exists. Reload the list.`);
+  const fullLeft = users.filter(u => u.name !== n && u.group === 'full' && !u.disabled);
+  if (target.group === 'full' && fullLeft.length === 0) throw conflict(`"${n}" is the last enabled user with full rights. Removing it would lock everyone out.`);
+  await rosRun(conn, `/user remove [find name="${n}"]`, 'Remove user');
+  res.json({ success: true, message: `User "${n}" removed` });
+}));
 
-app.post('/api/users/set-password', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, password } = req.body;
-    if (!name || !password) return res.status(400).json({ error: 'name and password required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/user set [find name="${rosEscape(name)}"] password="${rosEscape(password)}"`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Password updated for ${name}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/users/set-password', setupGuard(async (req, res, conn, session) => {
+  const { name, password } = req.body;
+  const n = V.name(name, 'Username');
+  const pw = V.secret(password, 'Password', { min: 8, max: 128 });
+  const count = await conn.execute(`:put [:len [/user find name="${n}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw badInput(`No user named "${n}"`);
+  await rosRun(conn, `/user set [find name="${n}"] password=${pw}`, 'Set password');
+  // Our own account: keep the in-memory login in step so reconnects still work.
+  if (session && n === session.username && conn.config) conn.config.password = String(password);
+  res.json({ success: true, message: `Password updated for ${n}` });
+}));
 
 // ========== FIREWALL — SERVICE BLOCK/UNBLOCK ==========
 
@@ -2775,7 +2492,12 @@ function rosErrorLine(output) {
 // Run a command; throw RouterError if RouterOS reports an error. `step` is a human label.
 async function rosRun(conn, cmd, step) {
   const out = await conn.execute(cmd);
-  if (rosError(out)) throw new RouterError(`${step ? step + ': ' : ''}${rosErrorLine(out)}`, step);
+  if (rosError(out)) {
+    const line = rosErrorLine(out);
+    const e = new RouterError(`${step ? step + ': ' : ''}${line}`, step);
+    if (/already (exists|have)|such name exists/i.test(line)) e.status = 409; // duplicate: user's request, not a router fault
+    throw e;
+  }
   return out;
 }
 // Honest error response for handlers: 401 for a dead session, 400 for bad input,
@@ -2783,10 +2505,118 @@ async function rosRun(conn, cmd, step) {
 function sendError(res, err) {
   const msg = String(err && err.message || err);
   if (/Invalid or expired session/.test(msg)) return res.status(401).json({ error: msg });
-  if (err && err.status === 400) return res.status(400).json({ error: msg });
+  if (err && Number.isInteger(err.status) && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: msg });
   return res.status(500).json({ error: msg });
 }
 function badInput(message) { const e = new Error(message); e.status = 400; return e; }
+function conflict(message) { const e = new Error(message); e.status = 409; return e; }
+
+// " place-before=<id of the first item>" (or of item `index`), or '' for an empty list.
+// Uses internal ids, never console item numbers (those only exist after a print in the
+// same console session, and the API has none).
+async function placeBefore(conn, menu, index = 0) {
+  const rows = await rosPrintWithIds(conn, menu);
+  const row = rows[index];
+  return row && row.id ? ` place-before=${row.id}` : (row ? ` place-before=${index}` : '');
+}
+
+// ---------- Input validation, one function per field class (item 12) ----------
+// Every value from a request that reaches a RouterOS command goes through one of these.
+// Each returns a string that is safe to paste into a command (validated token, or a
+// quoted+escaped string) or throws a 400 with a message for the user.
+const V = {
+  // RouterOS internal id (*1A). SSH: from `:put [find]`; API: .id
+  id(v) { const s = String(v ?? ''); if (!/^\*[0-9A-Fa-f]{1,8}$/.test(s)) throw badInput('Invalid item id. Reload the list and try again.'); return s; },
+  // Names of interfaces, users, profiles, lists, scripts, queues
+  name(v, label = 'Name') { const s = rosToken(String(v ?? '').trim()); if (!s) throw badInput(`${label}: use letters, digits and . _ @ - (1–64 characters)`); return s; },
+  // Free text (comments, descriptions): always quoted and escaped
+  text(v, label = 'Text', max = 255) {
+    const s = String(v ?? '');
+    if (s.length > max) throw badInput(`${label} is too long (max ${max} characters)`);
+    return `"${rosEscape(s)}"`;
+  },
+  // Secret (passwords, keys): quoted and escaped; never echoed in errors
+  secret(v, label = 'Password', { min = 0, max = 128 } = {}) {
+    const s = String(v ?? '');
+    if (s.length < min || s.length > max) throw badInput(`${label} must be ${min}–${max} characters`);
+    if (/[\x00-\x1f\x7f]/.test(s)) throw badInput(`${label} contains control characters`);
+    return `"${rosEscape(s)}"`;
+  },
+  ipv4(v, label = 'IP address') { const s = String(v ?? '').trim(); if (!ipv4Re.test(s)) throw badInput(`${label} must be an IPv4 address like 192.168.88.10`); return s; },
+  cidr(v, label = 'Network', { requirePrefix = false } = {}) {
+    const s = String(v ?? '').trim();
+    const m = /^([^/]+)(?:\/(\d{1,2}))?$/.exec(s);
+    if (!m || !ipv4Re.test(m[1]) || (m[2] !== undefined && +m[2] > 32) || (requirePrefix && m[2] === undefined)) throw badInput(`${label} must look like 192.168.88.0/24`);
+    return s;
+  },
+  // Address or range "10.0.0.1-10.0.0.9" or CIDR
+  addrOrRange(v, label = 'Address') {
+    const s = String(v ?? '').trim();
+    const r = /^(.+)-(.+)$/.exec(s);
+    if (r && ipv4Re.test(r[1]) && ipv4Re.test(r[2])) return s;
+    return V.cidr(s, label);
+  },
+  int(v, label, min, max) { const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw badInput(`${label} must be a whole number from ${min} to ${max}`); return String(n); },
+  port(v, label = 'Port') { return V.int(v, label, 1, 65535); },
+  // "80", "80,443", "8000-8100"
+  portList(v, label = 'Ports') {
+    const s = String(v ?? '').replace(/\s+/g, '');
+    const ok = s && s.length <= 100 && s.split(',').every(p => { const m = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(p); return m && +m[1] >= 1 && +m[1] <= 65535 && (!m[2] || (+m[2] >= +m[1] && +m[2] <= 65535)); });
+    if (!ok) throw badInput(`${label} must be ports like 80,443 or 8000-8100`);
+    return s;
+  },
+  mac(v, label = 'MAC address') { const m = normMac(v); if (!m) throw badInput(`${label} must look like AA:BB:CC:DD:EE:FF`); return m; },
+  hostname(v, label = 'Domain') {
+    const s = String(v ?? '').trim().toLowerCase().replace(/\.$/, '');
+    if (s.length > 253 || !/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(s)) throw badInput(`${label} must be a domain like example.com`);
+    return s;
+  },
+  oneOf(v, list, label) { const s = String(v ?? ''); if (!list.includes(s)) throw badInput(`${label} must be one of: ${list.join(', ')}`); return s; },
+  // RouterOS time like 1d, 30m, 1h30m, 00:05:00, 1w
+  duration(v, label = 'Time') { const s = String(v ?? '').trim(); if (!/^(\d{1,5}[wdhms])+$|^\d{1,2}:\d{2}:\d{2}$|^\d{1,6}$/.test(s)) throw badInput(`${label} must look like 30m, 1h, 1d or 00:05:00`); return s; },
+  // Rate like 10M, 512k, 1G, or 10M/5M for queues
+  rate(v, label = 'Speed') { const s = String(v ?? '').trim(); if (!/^\d{1,6}[kKMG]?(\/\d{1,6}[kKMG]?)?$/.test(s)) throw badInput(`${label} must look like 10M or 10M/5M`); return s; },
+  bool(v) { return v === true || v === 'true' || v === 'yes' || v === 1; },
+};
+
+// SSH has no ".id" column in print output, so ids are read with `:put [<menu> find]`
+// (works on RouterOS 6 and 7) and paired with `print terse` rows. If the counts differ
+// (list changed between the two commands) rows come back without ids rather than wrong ones.
+async function rosPrintWithIds(conn, menu, opts = {}) {
+  const rows = await rosPrint(conn, menu, opts);
+  if (conn instanceof RouterAPIConnection) return rows;
+  const pathStr = menu.trim().replace(/\s+/g, ' ');
+  let findExpr = `[${pathStr} find]`;
+  if (opts.where) findExpr = `[${pathStr} find where ${Object.entries(opts.where).map(([k, v]) => `${k}="${rosEscape(v)}"`).join(' and ')}]`;
+  const out = await conn.execute(`:put ${findExpr}`);
+  if (rosError(out)) return rows;
+  const ids = String(out).trim().split(/[;,\s]+/).filter(x => /^\*[0-9A-Fa-f]+$/.test(x));
+  if (ids.length === rows.length) rows.forEach((r, i) => { r.id = ids[i]; });
+  return rows;
+}
+
+// Remove (or set/enable/disable) one item by internal id, after checking it is still the
+// item the user saw: `check` = { prop, value } compares a property first (409 if not).
+async function rosById(conn, menu, action, id, { check = null, params = '', step = 'Change' } = {}) {
+  const pathStr = menu.trim().replace(/\s+/g, ' ');
+  const safeId = V.id(id);
+  if (check) {
+    let current;
+    if (conn instanceof RouterAPIConnection) {
+      if (!conn.isConnected) await conn.connect();
+      const apiPath = '/' + pathStr.replace(/^\/+/, '').split(/[\/ ]+/).join('/') + '/print';
+      const rows = await conn.client.sendCommand([apiPath, `?.id=${safeId}`, `=.proplist=${check.prop}`]).catch(() => []);
+      const w = rows[0] && rows[0].find(x => x.startsWith(`=${check.prop}=`));
+      current = rows.length ? (w ? w.slice(check.prop.length + 2) : '') : null;
+    } else {
+      const out = await conn.execute(`:put [${pathStr} get ${safeId} ${check.prop}]`);
+      current = rosError(out) ? null : String(out).replace(/\r/g, '').replace(/\n$/, '');
+    }
+    if (current === null) throw conflict('That item no longer exists on the router. Reload the list.');
+    if (String(current) !== String(check.value)) throw conflict('That item changed on the router since the list was loaded. Reload the list and try again.');
+  }
+  return rosRun(conn, `${pathStr} ${action} ${safeId}${params ? ' ' + params : ''}`, step);
+}
 
 // Wraps a handler that needs a logged-in router: (req, res, conn, session, sessionId).
 // Errors become honest status codes via sendError (401 / 400 / 500).
@@ -2935,7 +2765,7 @@ async function ensureDnsFoundation(conn, steps) {
   for (const proto of ['udp', 'tcp']) {
     if (haveDrop(proto)) continue;
     // First in the input chain: drops DNS from the internet before any accept rule.
-    const place = filters.length ? ' place-before=0' : '';
+    const place = await placeBefore(conn, '/ip firewall filter');
     await rosRun(conn, `/ip firewall filter add chain=input in-interface-list=WAN protocol=${proto} dst-port=53 action=drop comment="${DNS_WAN_DROP}"${place}`, `Block DNS (${proto}) from the internet`);
   }
   steps.push({ ok: true, name: 'DNS from the internet is dropped (no open resolver)' });
@@ -2996,10 +2826,7 @@ app.get('/api/firewall/service-status', async (req, res) => {
     }
 
     res.json({ blocked, methods });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 async function removeServiceBlock(conn, serviceId) {
@@ -3159,10 +2986,7 @@ app.post('/api/firewall/block-domain', async (req, res) => {
     }
 
     res.json({ success: true, message: `Domain "${d}" blocked via ${method || 'DNS'}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // Check whether a domain is actually blocked on the router, and how.
@@ -3214,53 +3038,50 @@ app.get('/api/firewall/test-domain', async (req, res) => {
     if (resolvedTo === '0.0.0.0' && !methods.includes('dns')) { methods.push('dns'); details.push('Router DNS answers 0.0.0.0'); }
 
     res.json({ domain: d, blocked: methods.length > 0, methods, details, resolvedTo });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== BANDWIDTH — QUEUE MANAGEMENT ==========
 
-app.post('/api/bandwidth/queue/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+// RouterOS rate "10M" / "512k" / "1G" / "2000000" → bits per second
+function rateToBits(r) {
+  const m = /^(\d+(?:\.\d+)?)([kKMG]?)$/.exec(String(r).trim());
+  if (!m) return null;
+  return Math.round(parseFloat(m[1]) * ({ '': 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9 })[m[2]]);
+}
+const bitsToRate = (b) => b >= 1e9 && b % 1e9 === 0 ? `${b / 1e9}G` : b >= 1e6 && b % 1e6 === 0 ? `${b / 1e6}M` : b >= 1e3 && b % 1e3 === 0 ? `${b / 1e3}k` : String(b);
 
-    const { name, target, down, up, priority, burst } = req.body;
-    if (!name || !target) return res.status(400).json({ error: 'Name and target required' });
-    if (!/^[a-zA-Z0-9._\-/ ]{1,64}$/.test(name)) return res.status(400).json({ error: 'Invalid queue name' });
-
-    const prioMap = { high: 3, normal: 5, low: 7 };
-    const prioNum = prioMap[priority] || 5;
-    const maxLimit = `${down || '10M'}/${up || '10M'}`;
-
-    let cmd = `/queue simple add name="${name}" target=${target} max-limit=${maxLimit} priority=${prioNum}`;
-    if (burst) cmd += ' burst-time=8/8 burst-threshold=6M/6M burst-limit=20M/20M';
-
-    await getConnection(sessionId).execute(cmd);
-    res.json({ success: true, message: `Queue "${name}" created` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+// Simple queue. Note RouterOS order is upload/download (target's upload first).
+// pcq: share the limit fairly between the devices in `target` (pcq-*-default types exist
+// on RouterOS 6 and 7). burst: allow 2× the limit for short bursts.
+app.post('/api/bandwidth/queue/add', setupGuard(async (req, res, conn) => {
+  const { name, target, down = '10M', up = '10M', priority, burst, pcq } = req.body;
+  const n = V.name(name, 'Queue name');
+  const targets = String(target ?? '').split(',').map(t => t.trim()).filter(Boolean);
+  if (!targets.length || targets.length > 20) throw badInput('Target: 1 to 20 IP addresses, networks or interfaces');
+  const tgt = targets.map(t => (/^[\d./]+$/.test(t) ? V.cidr(t, 'Target') : V.name(t, 'Target interface'))).join(',');
+  if (String(down).includes('/') || String(up).includes('/')) throw badInput('Give download and upload limits separately, like 10M');
+  const dn = V.rate(down, 'Download limit'); const upr = V.rate(up, 'Upload limit');
+  const dBits = rateToBits(dn); const uBits = rateToBits(upr);
+  if (!dBits || !uBits) throw badInput('Limits must be greater than 0');
+  const prio = ({ high: 3, normal: 5, low: 7 })[priority || 'normal'];
+  if (!prio) throw badInput('Priority must be high, normal or low');
+  let cmd = `/queue simple add name="${n}" target=${tgt} max-limit=${upr}/${dn} priority=${prio}/${prio}`;
+  if (V.bool(burst)) {
+    cmd += ` burst-limit=${bitsToRate(uBits * 2)}/${bitsToRate(dBits * 2)} burst-threshold=${bitsToRate(Math.round(uBits * 3 / 4))}/${bitsToRate(Math.round(dBits * 3 / 4))} burst-time=8s/8s`;
   }
-});
+  if (V.bool(pcq)) cmd += ' queue=pcq-upload-default/pcq-download-default';
+  await rosRun(conn, cmd, 'Add queue');
+  res.json({ success: true, message: `Queue "${n}" created` });
+}));
 
-app.post('/api/bandwidth/queue/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Queue name required' });
-
-    await getConnection(sessionId).execute(`/queue simple remove [find name="${name}"]`);
-    res.json({ success: true, message: `Queue "${name}" removed` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/bandwidth/queue/remove', setupGuard(async (req, res, conn) => {
+  const n = V.name(req.body.name, 'Queue name');
+  const count = await conn.execute(`:put [:len [/queue simple find name="${n}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw conflict(`Queue "${n}" no longer exists. Reload the list.`);
+  await rosRun(conn, `/queue simple remove [find name="${n}"]`, 'Remove queue');
+  res.json({ success: true, message: `Queue "${n}" removed` });
+}));
 
 // ========== VPN — WIREGUARD ==========
 
@@ -3347,7 +3168,7 @@ app.post('/api/vpn/peer/add', async (req, res) => {
           // Before the default "drop all not coming from LAN" input rule.
           const filters = await rosPrintSafe(conn, '/ip firewall filter');
           const dropIdx = filters.findIndex(f => f.chain === 'input' && f.action === 'drop' && !f.disabled && !f.connection_state);
-          if (dropIdx >= 0) cmd += ` place-before=${filters[dropIdx].numbers}`;
+          if (dropIdx >= 0) cmd += await placeBefore(conn, '/ip firewall filter', dropIdx);
         }
         await rosRun(conn, cmd, c.label);
         added.push(c.id);
@@ -3435,8 +3256,7 @@ app.post('/api/vpn/pptp/user/add', async (req, res) => {
     if (!name || !password) return res.status(400).json({ error: 'name and password required' });
     if (typeof name !== 'string' || typeof password !== 'string' || name.length > 64 || password.length > 128) return res.status(400).json({ error: 'Invalid name or password' });
     const conn = getConnection(sessionId);
-    const safeProfile = rosToken(profile) || 'pptp-profile';
-    await rosRun(conn, `/ppp secret add name="${rosEscape(name)}" password="${rosEscape(password)}" service=pptp profile=${safeProfile}`, 'Add user');
+    await rosRun(conn, `/ppp secret add name=${V.text(name, 'Name', 64)} password=${V.secret(password, 'Password', { min: 8, max: 128 })} service=pptp profile=${V.name(profile, 'Profile')}`, 'Add user');
     res.json({ success: true, message: `PPTP user "${name}" added` });
   } catch (err) { sendError(res, err); }
 });
@@ -3479,8 +3299,7 @@ app.post('/api/vpn/l2tp/user/add', async (req, res) => {
     if (!name || !password) return res.status(400).json({ error: 'name and password required' });
     if (typeof name !== 'string' || typeof password !== 'string' || name.length > 64 || password.length > 128) return res.status(400).json({ error: 'Invalid name or password' });
     const conn = getConnection(sessionId);
-    const safeProfile = rosToken(profile) || 'l2tp-profile';
-    await rosRun(conn, `/ppp secret add name="${rosEscape(name)}" password="${rosEscape(password)}" service=l2tp profile=${safeProfile}`, 'Add user');
+    await rosRun(conn, `/ppp secret add name=${V.text(name, 'Name', 64)} password=${V.secret(password, 'Password', { min: 8, max: 128 })} service=l2tp profile=${V.name(profile, 'Profile')}`, 'Add user');
     res.json({ success: true, message: `L2TP user "${name}" added` });
   } catch (err) { sendError(res, err); }
 });
@@ -3492,26 +3311,17 @@ app.get('/api/vpn/ppp-secrets', async (req, res) => {
     const conn = getConnection(sessionId);
     const rows = parseRouterOSOutput(await conn.execute('/ppp secret print'));
     res.json(rows.map(r => ({ name: r.name, service: r.service, profile: r.profile, comment: r.comment })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/vpn/ppp-secret/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'name required' });
-    const conn = getConnection(sessionId);
-    await conn.execute(`/ppp secret remove [find name="${rosEscape(name)}"]`);
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/vpn/ppp-secret/remove', setupGuard(async (req, res, conn) => {
+  const n = String(req.body.name ?? '');
+  if (!n || n.length > 64) throw badInput('Name required');
+  const count = await conn.execute(`:put [:len [/ppp secret find name="${rosEscape(n)}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw conflict(`"${n}" no longer exists. Reload the list.`);
+  await rosRun(conn, `/ppp secret remove [find name="${rosEscape(n)}"]`, 'Remove VPN user');
+  res.json({ success: true });
+}));
 
 // ========== BACKUP — CREATE ==========
 
@@ -3527,44 +3337,23 @@ app.post('/api/backup/create', async (req, res) => {
     // Save binary backup
     await conn.execute(`/system backup save name="${name}"`);
     res.json({ success: true, message: `Backup saved as ${name}.backup` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== DHCP — MAKE LEASE STATIC (RESERVE IP) ==========
 
-app.post('/api/dhcp/reserve', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const mac = normMac(req.body.mac);
-    const ip = req.body.ip ? String(req.body.ip).trim() : '';
-    if (!mac) return res.status(400).json({ error: 'A valid MAC address is required' });
-    if (ip && !ipv4Re.test(ip)) return res.status(400).json({ error: 'Invalid IP address' });
-
-    const conn = getConnection(sessionId);
-
-    // Find the lease by MAC and make it static
-    const leases = await printRows(conn, '/ip dhcp-server lease');
-    const lease = leases.find(l => normMac(l.mac_address) === mac);
-    if (!lease) return res.status(404).json({ error: 'Lease not found for this MAC address' });
-
-    await conn.execute(`/ip dhcp-server lease make-static [find mac-address="${mac}" dynamic=yes]`);
-
-    // Optionally set a specific IP if provided
-    if (ip) {
-      await conn.execute(`/ip dhcp-server lease set [find mac-address="${mac}"] address=${ip}`);
-    }
-
-    res.json({ success: true, message: `IP reservation created for ${mac}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+app.post('/api/dhcp/reserve', setupGuard(async (req, res, conn) => {
+  const mac = V.mac(req.body.mac);
+  const ip = req.body.ip ? V.ipv4(req.body.ip, 'IP address') : '';
+  const leases = await printRows(conn, '/ip dhcp-server lease');
+  const lease = leases.find(l => normMac(l.mac_address) === mac);
+  if (!lease) return res.status(404).json({ error: 'No DHCP lease for this MAC address. The device must be connected first.' });
+  if (lease.dynamic || /D/.test(lease._flags || '')) {
+    await rosRun(conn, `/ip dhcp-server lease make-static [find mac-address="${mac}" dynamic=yes]`, 'Reserve address');
   }
-});
+  if (ip) await rosRun(conn, `/ip dhcp-server lease set [find mac-address="${mac}"] address=${ip}`, 'Set reserved address');
+  res.json({ success: true, message: `IP reservation created for ${mac}` });
+}));
 
 // ========== WAN — MULTI-WAN (load balance / failover) ==========
 //
@@ -3797,185 +3586,166 @@ app.get('/api/scheduler', async (req, res) => {
       comment: e.comment || '',
       nextRun: e.next_run || '',
     })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/scheduler/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, onEvent, startTime = '00:00:00', interval = '1d', comment, disabled = false } = req.body;
-    if (!name || !onEvent) return res.status(400).json({ error: 'name and onEvent required' });
-    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(name)) return res.status(400).json({ error: 'Invalid scheduler name' });
-    const conn = getConnection(sessionId);
-    let cmd = `/system scheduler add name="${name}" on-event="${onEvent.replace(/"/g, '\\"')}" start-time=${startTime} interval=${interval} policy="read,write,policy,test"`;
-    if (comment) cmd += ` comment="${comment}"`;
-    if (disabled) cmd += ' disabled=yes';
-    const out = await conn.execute(cmd);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Scheduler task "${name}" created` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/scheduler/add', setupGuard(async (req, res, conn) => {
+  const { name, onEvent, startTime = '00:00:00', interval = '1d', comment, disabled = false } = req.body;
+  const n = V.name(name, 'Task name');
+  if (typeof onEvent !== 'string' || !onEvent.trim() || onEvent.length > 4000) throw badInput('What to run (on-event): 1 to 4000 characters');
+  const st = String(startTime).trim();
+  if (!/^(startup|\d{2}:\d{2}:\d{2})$/.test(st)) throw badInput('Start time must be HH:MM:SS or "startup"');
+  let cmd = `/system scheduler add name="${n}" on-event="${rosEscape(onEvent)}" start-time=${st} interval=${V.duration(interval, 'Interval')} policy=read,write,policy,test`;
+  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
+  if (V.bool(disabled)) cmd += ' disabled=yes';
+  await rosRun(conn, cmd, 'Add scheduled task');
+  res.json({ success: true, message: `Scheduler task "${n}" created` });
+}));
 
-app.post('/api/scheduler/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Scheduler name required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/system scheduler remove [find name="${name}"]`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Scheduler task "${name}" removed` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+async function schedulerExists(conn, n) {
+  return parseInt(await conn.execute(`:put [:len [/system scheduler find name="${n}"]]`), 10) > 0;
+}
+app.post('/api/scheduler/remove', setupGuard(async (req, res, conn) => {
+  const n = V.name(req.body.name, 'Task name');
+  if (!(await schedulerExists(conn, n))) throw conflict(`Task "${n}" no longer exists. Reload the list.`);
+  await rosRun(conn, `/system scheduler remove [find name="${n}"]`, 'Remove scheduled task');
+  res.json({ success: true, message: `Scheduler task "${n}" removed` });
+}));
 
-app.post('/api/scheduler/toggle', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, disabled } = req.body;
-    if (!name) return res.status(400).json({ error: 'Scheduler name required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/system scheduler set [find name="${name}"] disabled=${disabled ? 'yes' : 'no'}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Task "${name}" ${disabled ? 'disabled' : 'enabled'}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/scheduler/toggle', setupGuard(async (req, res, conn) => {
+  const n = V.name(req.body.name, 'Task name');
+  const off = V.bool(req.body.disabled);
+  if (!(await schedulerExists(conn, n))) throw conflict(`Task "${n}" no longer exists. Reload the list.`);
+  await rosRun(conn, `/system scheduler set [find name="${n}"] disabled=${off ? 'yes' : 'no'}`, 'Change scheduled task');
+  res.json({ success: true, message: `Task "${n}" ${off ? 'disabled' : 'enabled'}` });
+}));
 
-// Deploy a pre-built automation recipe — creates script + scheduler entry
-app.post('/api/automation/deploy-recipe', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { recipeId } = req.body;
-    if (!recipeId) return res.status(400).json({ error: 'recipeId required' });
-
-    const conn = getConnection(sessionId);
-    const steps = [];
-
-    if (recipeId === 'daily-backup') {
-      const scriptSrc = `/system backup save name=("auto-backup-" . [/system clock get date]);`;
-      await conn.execute(`/system script remove [find name="nf-daily-backup"]`).catch(() => {});
-      const sOut = await conn.execute(`/system script add name="nf-daily-backup" policy="read,write,policy,test" source="${scriptSrc}"`);
-      if (!rosError(sOut)) steps.push('Script nf-daily-backup created');
-      await conn.execute(`/system scheduler remove [find name="nf-daily-backup"]`).catch(() => {});
-      const schOut = await conn.execute(`/system scheduler add name="nf-daily-backup" on-event="nf-daily-backup" start-time=02:00:00 interval=1d policy="read,write,policy,test" comment="XploBox: daily backup"`);
-      if (!rosError(schOut)) steps.push('Scheduler: runs daily at 02:00');
-
-    } else if (recipeId === 'wan-health-check') {
-      // Netwatch: restart PPPoE/LTE on failure
-      const ifaces = parseRouterOSOutput(await conn.execute('/interface print'));
-      const wanIface = ifaces.find(i => {
-        const t = (i.type || '').toLowerCase(); const n = (i.name || '').toLowerCase();
-        return t === 'pppoe-out' || t === 'lte' || n.includes('wan') || n.includes('pppoe');
-      });
-      const target = '1.1.1.1';
-      const downScript = wanIface
-        ? `/interface disable "${wanIface.name}";\n:delay 2;\n/interface enable "${wanIface.name}";\n/log info "XploBox: restarted ${wanIface.name} on WAN failure";`
-        : `/log warning "XploBox: WAN health check failed - no auto-restart (no PPPoE iface found)";`;
-      await conn.execute(`/system script remove [find name="nf-wan-down"]`).catch(() => {});
-      await conn.execute(`/system script add name="nf-wan-down" policy="read,write,policy,test" source="${downScript}"`);
-      await conn.execute(`/tool netwatch remove [find comment="xplobox-wan-health"]`).catch(() => {});
-      const nwOut = await conn.execute(`/tool netwatch add host=${target} interval=10s up-script="/system script run nf-wan-up" down-script="/system script run nf-wan-down" comment="xplobox-wan-health"`);
-      if (rosError(nwOut)) return res.status(500).json({ error: nwOut.trim().split('\n')[0] });
-      steps.push(`Netwatch: pings ${target} every 10s`);
-      steps.push(wanIface ? `On failure: restarts ${wanIface.name}` : 'On failure: logs warning');
-
-    } else if (recipeId === 'log-rotation') {
-      const scriptSrc = `/log info "XploBox: log rotation check";\n/system logging action set [find type=memory] memory-lines=300;`;
-      await conn.execute(`/system script remove [find name="nf-log-rotation"]`).catch(() => {});
-      await conn.execute(`/system script add name="nf-log-rotation" policy="read,write,policy,test" source="${scriptSrc}"`);
-      await conn.execute(`/system scheduler remove [find name="nf-log-rotation"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-log-rotation" on-event="nf-log-rotation" start-time=03:00:00 interval=7d policy="read,write,policy,test" comment="XploBox: weekly log rotation"`);
-      steps.push('Weekly log rotation at 03:00 Sunday');
-
-    } else if (recipeId === 'block-office-hours') {
-      // Block social media during office hours Mon-Fri 9am-5pm
-      const domains = [...(BLOCK_SERVICE_DOMAINS.youtube || []), ...(BLOCK_SERVICE_DOMAINS.facebook || []), ...(BLOCK_SERVICE_DOMAINS.tiktok || [])];
-      const blockScript = `/ip dns static remove [find comment="nf-office-block"];\n` +
-        domains.map(d => `/ip dns static add name="${d}" address=0.0.0.0 match-subdomain=yes comment="nf-office-block";`).join('\n') +
-        `\n/log info "XploBox: office-hours content block activated";`;
-      const unblockScript = `/ip dns static remove [find comment="nf-office-block"];\n/ip dns cache flush;\n/log info "XploBox: office-hours content block deactivated";`;
-      for (const n of ['nf-office-block', 'nf-office-unblock']) await conn.execute(`/system script remove [find name="${n}"]`).catch(() => {});
-      await conn.execute(`/system script add name="nf-office-block" policy="read,write,policy,test" source="${blockScript}"`);
-      await conn.execute(`/system script add name="nf-office-unblock" policy="read,write,policy,test" source="${unblockScript}"`);
-      for (const n of ['nf-block-weekday', 'nf-unblock-weekday']) await conn.execute(`/system scheduler remove [find name="${n}"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-block-weekday" on-event="nf-office-block" start-time=09:00:00 interval=1d day-of-week=mon,tue,wed,thu,fri policy="read,write,policy,test" comment="XploBox: block at 9am weekdays"`);
-      await conn.execute(`/system scheduler add name="nf-unblock-weekday" on-event="nf-office-unblock" start-time=17:00:00 interval=1d day-of-week=mon,tue,wed,thu,fri policy="read,write,policy,test" comment="XploBox: unblock at 5pm weekdays"`);
-      steps.push(`Content block: ${domains.length} domains`);
-      steps.push('Active: Mon-Fri 09:00 to 17:00');
-
-    } else if (recipeId === 'interface-watchdog') {
-      // Monitor all ethernet interfaces, restart if down for >30s
-      const scriptSrc = `:foreach i in=[/interface find type=ether disabled=no] do={\n  :if ([/interface get $i running] = false) do={\n    /interface disable $i;\n    :delay 3;\n    /interface enable $i;\n    /log warning ("XploBox: restarted iface " . [/interface get $i name]);\n  };\n};`;
-      await conn.execute(`/system script remove [find name="nf-iface-watchdog"]`).catch(() => {});
-      await conn.execute(`/system script add name="nf-iface-watchdog" policy="read,write,policy,test" source="${scriptSrc}"`);
-      await conn.execute(`/system scheduler remove [find name="nf-iface-watchdog"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-iface-watchdog" on-event="nf-iface-watchdog" start-time=startup interval=1m policy="read,write,policy,test" comment="XploBox: interface watchdog"`);
-      steps.push('Checks all ethernet interfaces every 60s');
-      steps.push('Auto-restarts any interface that is down');
-
-    } else if (recipeId === 'bandwidth-alert') {
-      // Alert when CPU > 85% or memory > 90%
-      const scriptSrc = `:local cpu [/system resource get cpu-load];\n:local mem [/system resource get free-memory];\n:local totMem [/system resource get total-memory];\n:local memPct (100 - (($mem * 100) / $totMem));\n:if ($cpu > 85) do={ /log warning ("XploBox CPU alert: " . $cpu . "%"); };\n:if ($memPct > 90) do={ /log warning ("XploBox MEM alert: " . $memPct . "%"); };`;
-      await conn.execute(`/system script remove [find name="nf-resource-alert"]`).catch(() => {});
-      await conn.execute(`/system script add name="nf-resource-alert" policy="read" source="${scriptSrc}"`);
-      await conn.execute(`/system scheduler remove [find name="nf-resource-alert"]`).catch(() => {});
-      await conn.execute(`/system scheduler add name="nf-resource-alert" on-event="nf-resource-alert" start-time=startup interval=5m policy="read,write,policy,test" comment="XploBox: resource alert"`);
-      steps.push('Checks CPU & memory every 5 minutes');
-      steps.push('Logs warning when CPU > 85% or memory > 90%');
-
-    } else {
-      return res.status(400).json({ error: `Unknown recipe: ${recipeId}` });
+// ---------- Automation recipes ----------
+// Each recipe is data: scripts, scheduled tasks and optionally a netwatch entry or
+// firewall rules, all named/commented "xplobox-…". Deploy removes an older copy (and the
+// pre-rename "nf-…" copy) first, adds everything with error checks, and removes what it
+// added if any step fails. Script sources are stored literally (rosEscape escapes " and $).
+// UNVERIFIED-NEEDS-ROUTER: recipe scripts are checked for syntax by RouterOS on a real device only.
+const RECIPE_POLICY = 'read,write,policy,test';
+async function routerMajor(conn) {
+  const v = parseVersion((String(await conn.execute('/system resource print')).match(/version:\s*(\S+)/) || [])[1]);
+  return v ? v[0] : 7;
+}
+async function buildRecipe(conn, recipeId) {
+  switch (recipeId) {
+    case 'daily-backup': {
+      // A daily configuration export WITHOUT secrets (no passwords or keys in the file),
+      // so it is safe to leave unencrypted on the router. A full encrypted backup needs a
+      // password, which would then have to be stored in a router script: we don't do that.
+      const major = await routerMajor(conn);
+      const src = major >= 7 ? '/export file=xplobox-daily-export' : '/export hide-sensitive file=xplobox-daily-export';
+      return {
+        scripts: [{ name: 'xplobox-daily-backup', source: src }],
+        schedulers: [{ name: 'xplobox-daily-backup', onEvent: 'xplobox-daily-backup', startTime: '02:00:00', interval: '1d', comment: 'XploBox: daily configuration export (no secrets)' }],
+        legacy: ['nf-daily-backup'],
+        steps: ['Script xplobox-daily-backup: exports the configuration without passwords or keys', 'Runs daily at 02:00 and keeps the latest copy as xplobox-daily-export.rsc'],
+      };
     }
-
-    res.json({ success: true, steps, message: `Recipe "${recipeId}" deployed (${steps.length} steps)` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/automation/remove-recipe', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { recipeId } = req.body;
-    const conn = getConnection(sessionId);
-    const prefixMap = {
-      'daily-backup':        ['nf-daily-backup'],
-      'wan-health-check':    ['nf-wan-down'],
-      'log-rotation':        ['nf-log-rotation'],
-      'block-office-hours':  ['nf-office-block', 'nf-office-unblock', 'nf-block-weekday', 'nf-unblock-weekday'],
-      'interface-watchdog':  ['nf-iface-watchdog'],
-      'bandwidth-alert':     ['nf-resource-alert'],
-    };
-    const names = prefixMap[recipeId] || [];
-    for (const n of names) {
-      await conn.execute(`/system scheduler remove [find name="${n}"]`).catch(() => {});
-      await conn.execute(`/system script remove [find name="${n}"]`).catch(() => {});
+    case 'wan-health-check': {
+      const members = await rosPrintSafe(conn, '/interface list member');
+      const ifaces = await printRows(conn, '/interface');
+      const wanNames = members.filter(m => (m.list || '').toUpperCase() === 'WAN' && !m.disabled).map(m => m.interface);
+      const wan = ifaces.find(i => wanNames.includes(i.name) && /pppoe-out|lte/.test(i.type || '')) || ifaces.find(i => wanNames.includes(i.name));
+      const wanName = wan ? rosToken(wan.name) : null;
+      const down = wanName
+        ? `/interface disable [find name="${wanName}"]\n:delay 2s\n/interface enable [find name="${wanName}"]\n/log warning "XploBox: internet check failed, restarted ${wanName}"`
+        : '/log warning "XploBox: internet check failed (no WAN interface to restart)"';
+      return {
+        scripts: [{ name: 'xplobox-wan-down', source: down }],
+        netwatch: { host: '1.1.1.1', interval: '10s', comment: 'xplobox-wan-health', up: '/log info "XploBox: internet is back"', down: '/system script run xplobox-wan-down' },
+        legacy: ['nf-wan-down'],
+        steps: ['Netwatch: pings 1.1.1.1 every 10s', wanName ? `When it fails: restarts ${wanName}` : 'When it fails: writes a warning to the log (no WAN interface found to restart)'],
+      };
     }
-    await conn.execute(`/ip dns static remove [find comment="nf-office-block"]`).catch(() => {});
-    await conn.execute(`/tool netwatch remove [find comment="xplobox-wan-health"]`).catch(() => {});
-    res.json({ success: true, message: `Recipe "${recipeId}" removed` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+    case 'log-rotation':
+      return {
+        scripts: [{ name: 'xplobox-log-rotation', source: '/system logging action set [find name=memory] memory-lines=300\n/log info "XploBox: log size check"' }],
+        schedulers: [{ name: 'xplobox-log-rotation', onEvent: 'xplobox-log-rotation', startTime: '03:00:00', interval: '7d', comment: 'XploBox: weekly log size check' }],
+        legacy: ['nf-log-rotation'],
+        steps: ['Keeps the in-memory log at 300 lines', 'Checked weekly at 03:00'],
+      };
+    case 'block-office-hours': {
+      // RouterOS's scheduler has no weekday setting, so this uses the firewall's own
+      // time matcher (router clock): Mon–Fri 09:00–17:00, LAN devices, full-domain L7 match.
+      const domains = [...BLOCK_SERVICE_DOMAINS.youtube, ...BLOCK_SERVICE_DOMAINS.facebook, ...(BLOCK_SERVICE_DOMAINS.tiktok || [])];
+      const re = buildL7Regexp(domains);
+      return {
+        l7: { name: 'xplobox-office-block', regexp: re },
+        filters: [
+          { params: 'chain=forward action=drop layer7-protocol=xplobox-office-block in-interface-list=LAN time=9h-17h,mon,tue,wed,thu,fri', comment: 'xplobox-office-block' },
+        ],
+        legacy: ['nf-office-block', 'nf-office-unblock', 'nf-block-weekday', 'nf-unblock-weekday'],
+        steps: [`Blocks ${domains.length} YouTube/Facebook/TikTok domains for LAN devices`, 'Active Mon–Fri 09:00–17:00 (router clock: check System → Clock)'],
+      };
+    }
+    case 'interface-watchdog':
+      return {
+        scripts: [{ name: 'xplobox-iface-watchdog', source: ':foreach i in=[/interface find type=ether disabled=no] do={\n  :if ([/interface get $i running] = false) do={\n    /interface disable $i\n    :delay 3s\n    /interface enable $i\n    /log warning ("XploBox: restarted interface " . [/interface get $i name])\n  }\n}' }],
+        schedulers: [{ name: 'xplobox-iface-watchdog', onEvent: 'xplobox-iface-watchdog', startTime: 'startup', interval: '1m', comment: 'XploBox: interface watchdog' }],
+        legacy: ['nf-iface-watchdog'],
+        steps: ['Checks every enabled Ethernet port every 60s', 'Restarts a port that is not running (also ports with nothing plugged in)'],
+      };
+    case 'bandwidth-alert':
+      return {
+        scripts: [{ name: 'xplobox-resource-alert', policy: 'read,write,test', source: ':local cpu [/system resource get cpu-load]\n:local free [/system resource get free-memory]\n:local total [/system resource get total-memory]\n:local used (100 - (($free * 100) / $total))\n:if ($cpu > 85) do={ /log warning ("XploBox CPU alert: " . $cpu . "%") }\n:if ($used > 90) do={ /log warning ("XploBox memory alert: " . $used . "%") }' }],
+        schedulers: [{ name: 'xplobox-resource-alert', onEvent: 'xplobox-resource-alert', startTime: 'startup', interval: '5m', comment: 'XploBox: resource alert' }],
+        legacy: ['nf-resource-alert'],
+        steps: ['Checks CPU and memory every 5 minutes', 'Logs a warning when CPU > 85% or memory > 90%'],
+      };
+    default: return null;
   }
-});
+}
+const RECIPE_IDS = ['daily-backup', 'wan-health-check', 'log-rotation', 'block-office-hours', 'interface-watchdog', 'bandwidth-alert'];
+
+// Remove everything a recipe owns (current and legacy names). Returns failures.
+async function removeRecipeItems(conn, r) {
+  const names = [...(r.scripts || []).map(x => x.name), ...(r.schedulers || []).map(x => x.name), ...(r.legacy || [])];
+  const cmds = [];
+  for (const n of new Set(names)) {
+    cmds.push(`/system scheduler remove [find name="${n}"]`, `/system script remove [find name="${n}"]`);
+  }
+  if (r.netwatch) cmds.push(`/tool netwatch remove [find comment="${r.netwatch.comment}"]`);
+  for (const f of r.filters || []) cmds.push(`/ip firewall filter remove [find comment="${f.comment}"]`);
+  if (r.l7) cmds.push(`/ip firewall layer7-protocol remove [find name="${r.l7.name}"]`);
+  if ((r.legacy || []).includes('nf-office-block')) cmds.push('/ip dns static remove [find comment="nf-office-block"]');
+  const failed = [];
+  for (const c of cmds) { const out = await conn.execute(c); if (rosError(out)) failed.push(rosErrorLine(out)); }
+  return failed;
+}
+
+app.post('/api/automation/deploy-recipe', setupGuard(async (req, res, conn) => {
+  const recipeId = V.oneOf(req.body.recipeId, RECIPE_IDS, 'Recipe');
+  const r = await buildRecipe(conn, recipeId);
+  if (r.filters) {
+    const lists = await rosPrintSafe(conn, '/interface list');
+    if (!lists.some(l => l.name === 'LAN')) throw badInput('This recipe needs the interface list "LAN" (Quick Setup creates it).');
+  }
+  await removeRecipeItems(conn, r);
+  try {
+    for (const sc of r.scripts || []) await rosRun(conn, `/system script add name="${sc.name}" policy=${sc.policy || RECIPE_POLICY} source="${rosEscape(sc.source)}"`, `Script ${sc.name}`);
+    for (const sh of r.schedulers || []) await rosRun(conn, `/system scheduler add name="${sh.name}" on-event="${sh.onEvent}" start-time=${sh.startTime} interval=${sh.interval} policy=${RECIPE_POLICY} comment="${rosEscape(sh.comment)}"`, `Schedule ${sh.name}`);
+    if (r.netwatch) { const n = r.netwatch; await rosRun(conn, `/tool netwatch add host=${n.host} interval=${n.interval} up-script="${rosEscape(n.up)}" down-script="${rosEscape(n.down)}" comment="${n.comment}"`, 'Netwatch'); }
+    if (r.l7) await rosRun(conn, `/ip firewall layer7-protocol add name="${r.l7.name}" regexp="${rosEscape(r.l7.regexp)}"`, 'Layer-7 pattern');
+    for (const f of r.filters || []) await rosRun(conn, `/ip firewall filter add ${f.params} comment="${f.comment}"${await placeBefore(conn, '/ip firewall filter')}`, 'Firewall rule');
+  } catch (err) {
+    const left = await removeRecipeItems(conn, r);
+    err.message += left.length ? ` (cleanup also failed: ${left[0]})` : ' (partial changes were removed)';
+    throw err;
+  }
+  res.json({ success: true, steps: r.steps, message: `Recipe "${recipeId}" deployed (${r.steps.length} steps)` });
+}));
+
+app.post('/api/automation/remove-recipe', setupGuard(async (req, res, conn) => {
+  const recipeId = V.oneOf(req.body.recipeId, RECIPE_IDS, 'Recipe');
+  const failed = await removeRecipeItems(conn, await buildRecipe(conn, recipeId));
+  if (failed.length) return res.status(500).json({ error: `Some parts could not be removed: ${failed[0]}` });
+  res.json({ success: true, message: `Recipe "${recipeId}" removed` });
+}));
 
 // ========== NETWORK HEALTH & DIAGNOSTICS ==========
 
@@ -3987,9 +3757,12 @@ app.post('/api/network/ping', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const { host = '1.1.1.1', count = 5, size = 56 } = req.body;
-    if (!/^[\w.\-:]+$/.test(host)) return res.status(400).json({ error: 'Invalid host' });
+    const h = String(host).trim();
+    if (!(ipv4Re.test(h) || net.isIPv6(h))) return res.status(400).json({ error: 'Ping target must be an IP address (RouterOS ping does not resolve names)' });
+    const n = V.int(count, 'Count', 1, 10); const sz = V.int(size, 'Packet size', 28, 1500);
     const conn = getConnection(sessionId);
-    const out = await conn.execute(`/tool ping address=${host} count=${Math.min(count, 10)} size=${size}`);
+    const out = await conn.execute(`/tool ping address=${h} count=${n} size=${sz}`);
+    if (rosError(out)) return res.status(500).json({ error: rosErrorLine(out) });
     // Parse RouterOS ping output: extract avg/min/max
     const lines = out.split('\n').filter(l => l.trim());
     const stats = {};
@@ -4007,130 +3780,90 @@ app.post('/api/network/ping', async (req, res) => {
       const recvMatch = line.match(/received=(\d+)/i);
       if (recvMatch) stats.received = parseInt(recvMatch[1]);
     }
-    stats.host = host;
+    stats.host = h;
     stats.raw = out.trim().split('\n').slice(-5).join('\n');
 
     // Store in history
     if (!pingHistory.has(sessionId)) pingHistory.set(sessionId, new Map());
     const sh = pingHistory.get(sessionId);
-    if (!sh.has(host)) sh.set(host, []);
-    const h = sh.get(host);
-    h.push({ ts: Date.now(), avg: stats.avg || 0, loss: stats.loss || 0 });
-    if (h.length > 60) h.shift();
+    if (!sh.has(h)) sh.set(h, []);
+    const hist = sh.get(h);
+    hist.push({ ts: Date.now(), avg: stats.avg || 0, loss: stats.loss || 0 });
+    if (hist.length > 60) hist.shift();
+    if (sh.size > 20) sh.delete(sh.keys().next().value);
 
-    res.json({ ...stats, history: sh.get(host) });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+    res.json({ ...stats, history: hist });
+  } catch (err) { sendError(res, err); }
 });
 
 app.post('/api/network/traceroute', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { host } = req.body;
-    if (!host || !/^[\w.\-:]+$/.test(host)) return res.status(400).json({ error: 'Invalid host' });
+    const host = String(req.body.host ?? '').trim();
+    if (!(ipv4Re.test(host) || net.isIPv6(host))) return res.status(400).json({ error: 'Traceroute target must be an IP address' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute(`/tool traceroute address=${host} max-hops=20 once`);
+    const out = await conn.execute(`/tool traceroute address=${host} max-hops=20 count=1`);
+    if (rosError(out)) return res.status(500).json({ error: rosErrorLine(out) });
     const hops = [];
     for (const line of out.split('\n')) {
       const m = line.match(/^\s*(\d+)\s+([\d.]+)\s+([.\d]+)ms/);
       if (m) hops.push({ hop: parseInt(m[1]), address: m[2], rtt: parseFloat(m[3]) });
     }
     res.json({ host, hops, raw: out.trim() });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/netwatch', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute('/tool netwatch print');
-    const rows = parseRouterOSOutput(out);
-    res.json(rows.map(r => ({
-      id: r.numbers || '',
-      host: r.host || '',
-      interval: r.interval || '10s',
-      status: r.status || 'unknown',
-      sinceTime: r.since || '',
-      disabled: r.disabled === 'true',
-      comment: r.comment || '',
-      upScript: r.up_script || '',
-      downScript: r.down_script || '',
-    })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.get('/api/netwatch', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintWithIds(conn, '/tool netwatch');
+  res.json(rows.map(r => ({
+    id: r.id || '', host: r.host || '', interval: r.interval || '10s', status: r.status || 'unknown',
+    sinceTime: r.since || '', disabled: !!r.disabled, comment: r.comment || '',
+    upScript: r.up_script || '', downScript: r.down_script || '',
+  })));
+}));
 
-app.post('/api/netwatch/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { host, interval = '10s', upScript = '', downScript = '', comment = '' } = req.body;
-    if (!host || !/^[\w.\-:]+$/.test(host)) return res.status(400).json({ error: 'Invalid host' });
-    const conn = getConnection(sessionId);
-    let cmd = `/tool netwatch add host=${host} interval=${interval}`;
-    if (upScript) cmd += ` up-script="${upScript.replace(/"/g, '\\"')}"`;
-    if (downScript) cmd += ` down-script="${downScript.replace(/"/g, '\\"')}"`;
-    if (comment) cmd += ` comment="${comment}"`;
-    const out = await conn.execute(cmd);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Netwatch added for ${host}` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+app.post('/api/netwatch/add', setupGuard(async (req, res, conn) => {
+  const { host, interval = '10s', upScript = '', downScript = '', comment = '' } = req.body;
+  const h = V.ipv4(host, 'Host');
+  let cmd = `/tool netwatch add host=${h} interval=${V.duration(interval, 'Interval')}`;
+  for (const [k, v] of [['up-script', upScript], ['down-script', downScript]]) {
+    if (!v) continue;
+    if (typeof v !== 'string' || v.length > 4000) throw badInput(`${k}: up to 4000 characters`);
+    cmd += ` ${k}="${rosEscape(v)}"`;
   }
-});
+  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
+  await rosRun(conn, cmd, 'Add netwatch');
+  res.json({ success: true, message: `Netwatch added for ${h}` });
+}));
 
-app.post('/api/netwatch/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: 'ID required' });
-    const conn = getConnection(sessionId);
-    await conn.execute(`/tool netwatch remove numbers=${id}`);
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Body: { id, host } — checked before removing.
+app.post('/api/netwatch/remove', setupGuard(async (req, res, conn) => {
+  const { id, host } = req.body;
+  await rosById(conn, '/tool netwatch', 'remove', id, { check: { prop: 'host', value: V.ipv4(host, 'Host') }, step: 'Remove netwatch' });
+  res.json({ success: true });
+}));
 
 // ========== PORT FORWARD WIZARD ==========
 
-app.post('/api/nat/port-forward', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { externalPort, internalIp, internalPort, protocol = 'tcp', comment = '', wanInterface = '' } = req.body;
-    if (!externalPort || !internalIp) return res.status(400).json({ error: 'externalPort and internalIp required' });
-
-    const extPort = parseInt(externalPort);
-    const intPort = parseInt(internalPort || externalPort);
-    if (isNaN(extPort) || extPort < 1 || extPort > 65535) return res.status(400).json({ error: 'External port must be 1–65535' });
-    if (isNaN(intPort) || intPort < 1 || intPort > 65535) return res.status(400).json({ error: 'Internal port must be 1–65535' });
-    const conn = getConnection(sessionId);
-    const label = rosEscape(comment || `port-forward-${externalPort}`);
-
-    let cmd = `/ip firewall nat add chain=dstnat protocol=${protocol} dst-port=${extPort} action=dst-nat to-addresses=${internalIp} to-ports=${intPort} comment="xplobox-${label}"`;
-    if (wanInterface) cmd += ` in-interface="${rosEscape(wanInterface)}"`;
-
-    const out = await conn.execute(cmd);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `Port forward ${extPort}→${internalIp}:${intPort} (${protocol}) created` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+app.post('/api/nat/port-forward', setupGuard(async (req, res, conn) => {
+  const { externalPort, internalIp, internalPort, protocol = 'tcp', comment = '', wanInterface = '' } = req.body;
+  const ext = V.port(externalPort, 'External port');
+  const int = V.port(internalPort || externalPort, 'Internal port');
+  const ip = V.ipv4(internalIp, 'Device address');
+  const proto = V.oneOf(protocol, ['tcp', 'udp'], 'Protocol');
+  if (String(comment).length > 100) throw badInput('Comment: up to 100 characters');
+  const label = rosEscape(comment || `port-forward-${ext}`);
+  // Without an in-interface the rule also catches LAN traffic to that port on any address.
+  let cmd = `/ip firewall nat add chain=dstnat protocol=${proto} dst-port=${ext} action=dst-nat to-addresses=${ip} to-ports=${int} comment="xplobox-${label}"`;
+  if (wanInterface) cmd += ` in-interface=${V.name(wanInterface, 'WAN interface')}`;
+  else {
+    const lists = await rosPrintSafe(conn, '/interface list');
+    if (lists.some(l => l.name === 'WAN')) cmd += ' in-interface-list=WAN';
   }
-});
+  await rosRun(conn, cmd, 'Add port forward');
+  res.json({ success: true, message: `Port forward ${ext}→${ip}:${int} (${proto}) created` });
+}));
 
 // ========== ACCESS CONTROL — RESTRICT ROUTER ACCESS ==========
 
@@ -4189,10 +3922,7 @@ app.get('/api/access/status', async (req, res) => {
     const bruteForceActive = mangleOut.includes('xplobox-brute');
 
     res.json({ allowedIps, blockedIps, active, bruteForceActive });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // POST /api/access/allowed-ip/add
@@ -4210,10 +3940,7 @@ app.post('/api/access/allowed-ip/add', async (req, res) => {
     const out = await conn.execute(`/ip firewall address-list add list=allowed_ips address=${address}${commentPart}`);
     if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
     res.json({ success: true, message: `${address} added to allowed_ips` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // POST /api/access/allowed-ip/remove
@@ -4227,10 +3954,7 @@ app.post('/api/access/allowed-ip/remove', async (req, res) => {
     const out = await conn.execute(`/ip firewall address-list remove numbers=${id}`);
     if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
     res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // POST /api/access/apply — deploy full ruleset matching the user's reference script
@@ -4295,10 +4019,7 @@ app.post('/api/access/apply', async (req, res) => {
     }
 
     res.json({ success: true, message: `Access control applied for ${selectedPorts.length} ports`, report });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // POST /api/access/remove — disable all access control
@@ -4309,10 +4030,7 @@ app.post('/api/access/remove', async (req, res) => {
     const conn = getConnection(sessionId);
     await cleanAccessRules(conn);
     res.json({ success: true, message: 'Access control rules removed' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // POST /api/access/unblock-ip
@@ -4326,10 +4044,7 @@ app.post('/api/access/unblock-ip', async (req, res) => {
     const out = await conn.execute(`/ip firewall address-list remove numbers=${id}`);
     if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
     res.json({ success: true, message: 'IP unblocked' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== TERMINAL — EXECUTE COMMAND ==========
@@ -4346,10 +4061,7 @@ app.post('/api/terminal/exec', async (req, res) => {
     const conn = getConnection(sessionId);
     const out = await conn.execute(command);
     res.json({ output: out || '(no output)' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== VLANs ==========
@@ -4359,59 +4071,36 @@ app.get('/api/vlans', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute('/interface vlan print');
-    const rows = parseRouterOSOutput(out);
+    const rows = await rosPrintWithIds(conn, '/interface vlan');
     res.json(rows.map(r => ({
-      id: r.numbers || '',
+      id: r.id || '',
       name: r.name || '',
       vlanId: parseInt(r.vlan_id) || 0,
       interface: r.interface || '',
-      running: r.running === 'true',
-      disabled: r.disabled === 'true',
+      running: !!r.running,
+      disabled: !!r.disabled,
       comment: r.comment || '',
       mtu: r.mtu || '1500',
     })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/vlans/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, vlanId, interface: iface, comment = '' } = req.body;
-    if (!name || !/^[a-zA-Z0-9._-]{1,30}$/.test(name)) return res.status(400).json({ error: 'Invalid VLAN name (alphanumeric/._- max 30 chars)' });
-    const vid = parseInt(vlanId);
-    if (!vid || vid < 1 || vid > 4094) return res.status(400).json({ error: 'VLAN ID must be 1-4094' });
-    if (!iface) return res.status(400).json({ error: 'Interface required' });
-    const conn = getConnection(sessionId);
-    const cmd = `/interface vlan add name="${rosEscape(name)}" vlan-id=${vid} interface="${rosEscape(iface)}"${comment ? ` comment="${rosEscape(comment)}"` : ''}`;
-    const out = await conn.execute(cmd);
-    if (rosError(out)) return res.status(400).json({ error: out.trim() });
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/vlans/add', setupGuard(async (req, res, conn) => {
+  const { name, vlanId, interface: iface, comment = '' } = req.body;
+  const n = V.name(name, 'VLAN name');
+  const vid = V.int(vlanId, 'VLAN ID', 1, 4094);
+  const ifc = V.name(iface, 'Interface');
+  await rosRun(conn, `/interface vlan add name="${n}" vlan-id=${vid} interface="${ifc}"${comment ? ` comment=${V.text(comment, 'Comment')}` : ''}`, 'Add VLAN');
+  res.json({ success: true });
+}));
 
-app.post('/api/vlans/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'Name required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/interface vlan remove [find name="${rosEscape(name)}"]`);
-    if (rosError(out)) return res.status(400).json({ error: out.trim() });
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/vlans/remove', setupGuard(async (req, res, conn) => {
+  const n = V.name(req.body.name, 'VLAN name');
+  const count = await conn.execute(`:put [:len [/interface vlan find name="${n}"]]`);
+  if (!(parseInt(count, 10) > 0)) throw conflict(`VLAN "${n}" no longer exists. Reload the list.`);
+  await rosRun(conn, `/interface vlan remove [find name="${n}"]`, 'Remove VLAN');
+  res.json({ success: true });
+}));
 
 // ========== FIREWALL EXTRAS ==========
 
@@ -4444,68 +4133,32 @@ app.get('/api/firewall/connections', async (req, res) => {
         replyBytes: r.repl_bytes || '0',
       })),
     });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/address-lists', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute('/ip firewall address-list print');
-    const rows = parseRouterOSOutput(out);
-    res.json(rows.map(r => ({
-      id: r.numbers || '',
-      list: r.list || '',
-      address: r.address || '',
-      comment: r.comment || '',
-      disabled: r.disabled === 'true',
-      dynamic: r.dynamic === 'true',
-    })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.get('/api/address-lists', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintWithIds(conn, '/ip firewall address-list');
+  res.json(rows.map(r => ({
+    id: r.id || '', list: r.list || '', address: r.address || '', comment: r.comment || '',
+    disabled: !!r.disabled, dynamic: !!r.dynamic, timeout: r.timeout || '',
+  })));
+}));
 
-app.post('/api/address-lists/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { list, address, comment = '' } = req.body;
-    if (!list || !address) return res.status(400).json({ error: 'list and address required' });
-    // Validate address is a bare IP or CIDR — no command chars allowed
-    if (!/^[0-9a-fA-F.:\/]{1,50}$/.test(address)) return res.status(400).json({ error: 'Invalid address format' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/ip firewall address-list add list="${rosEscape(list)}" address="${rosEscape(address)}"${comment ? ` comment="${rosEscape(comment)}"` : ''}`);
-    if (rosError(out)) return res.status(400).json({ error: out.trim() });
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+app.post('/api/address-lists/add', setupGuard(async (req, res, conn) => {
+  const { list, address, comment = '' } = req.body;
+  const l = V.name(list, 'List name');
+  const a = String(address ?? '').trim();
+  const addr = /^[\d./-]+$/.test(a) ? V.addrOrRange(a, 'Address') : V.hostname(a, 'Address');
+  await rosRun(conn, `/ip firewall address-list add list="${l}" address=${addr}${comment ? ` comment=${V.text(comment, 'Comment')}` : ''}`, 'Add to address list');
+  res.json({ success: true });
+}));
 
-app.post('/api/address-lists/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { id } = req.body;
-    if (!id) return res.status(400).json({ error: 'id required' });
-    const numId = parseInt(id, 10);
-    if (!Number.isInteger(numId) || numId < 0) return res.status(400).json({ error: 'Invalid ID' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/ip firewall address-list remove numbers=${numId}`);
-    if (rosError(out)) return res.status(400).json({ error: out.trim() });
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Body: { id, address } — checked before removing.
+app.post('/api/address-lists/remove', setupGuard(async (req, res, conn) => {
+  const { id, address } = req.body;
+  await rosById(conn, '/ip firewall address-list', 'remove', id, { check: { prop: 'address', value: String(address ?? '') }, step: 'Remove from address list' });
+  res.json({ success: true });
+}));
 
 app.get('/api/firewall/geo-blocks', async (req, res) => {
   try {
@@ -4517,36 +4170,38 @@ app.get('/api/firewall/geo-blocks', async (req, res) => {
     const blocked = {};
     for (const cc of Object.keys(GEO_BLOCKS)) blocked[cc] = rows.some(r => r.list === `xplobox-geo-${cc}`);
     res.json({ countries: Object.entries(GEO_BLOCKS).map(([cc, info]) => ({ cc, label: info.label, cidrCount: info.ranges.length, blocked: blocked[cc] || false })) });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/firewall/geo-block', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { country, block } = req.body;
-    if (!country || !GEO_BLOCKS[country]) return res.status(400).json({ error: 'Unknown country code' });
-    const conn = getConnection(sessionId);
-    const listName = `xplobox-geo-${country}`;
-    const comment = `xplobox-geo-${country}`;
-    if (block) {
-      for (const cidr of GEO_BLOCKS[country].ranges) {
-        await conn.execute(`/ip firewall address-list add list="${listName}" address="${cidr}" comment="${comment}"`);
-      }
-      await conn.execute(`/ip firewall filter add chain=forward src-address-list="${listName}" action=drop comment="${comment}" place-before=0`);
-    } else {
-      await conn.execute(`/ip firewall address-list remove [find comment="${comment}"]`);
-      await conn.execute(`/ip firewall filter remove [find comment="${comment}"]`);
+app.post('/api/firewall/geo-block', setupGuard(async (req, res, conn) => {
+  const { country, block } = req.body;
+  if (!country || !Object.prototype.hasOwnProperty.call(GEO_BLOCKS, country)) throw badInput('Unknown country code');
+  const tag = `xplobox-geo-${country}`;
+  const removeAll = async () => {
+    const failed = [];
+    for (const c of [`/ip firewall filter remove [find comment="${tag}"]`, `/ip firewall address-list remove [find comment="${tag}"]`]) {
+      const out = await conn.execute(c); if (rosError(out)) failed.push(rosErrorLine(out));
     }
-    res.json({ success: true });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+    return failed;
+  };
+  if (!V.bool(block)) {
+    const failed = await removeAll();
+    if (failed.length) throw new RouterError(`Unblock: ${failed[0]}`);
+    return res.json({ success: true });
   }
-});
+  await removeAll(); // start clean: no duplicates on a second click
+  try {
+    for (const cidr of GEO_BLOCKS[country].ranges) await rosRun(conn, `/ip firewall address-list add list="${tag}" address=${V.cidr(cidr)} comment="${tag}"`, 'Address list');
+    // Traffic FROM that country through the router (forward only: blocking input too
+    // could lock out someone managing the router from there).
+    await rosRun(conn, `/ip firewall filter add chain=forward src-address-list="${tag}" action=drop comment="${tag}"${await placeBefore(conn, '/ip firewall filter')}`, 'Drop rule');
+  } catch (err) {
+    const left = await removeAll();
+    err.message += left.length ? ` (cleanup also failed: ${left[0]})` : ' (partial changes were removed)';
+    throw err;
+  }
+  res.json({ success: true });
+}));
 
 // ========== WireGuard KEY GENERATION ==========
 
@@ -4569,10 +4224,7 @@ app.post('/api/vpn/wireguard/generate-keys', async (req, res) => {
       publicKey = spki.slice(-32).toString('base64');
     } catch { publicKey = ''; }
     res.json({ privateKey, publicKey });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== CONFIG DIFF & SNAPSHOTS ==========
@@ -4584,10 +4236,7 @@ app.get('/api/config/export', async (req, res) => {
     const conn = getConnection(sessionId);
     const out = await conn.execute('/export');
     res.json({ config: out });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // Save a text export of the router config (used for Config Diff and as a safety net).
@@ -4609,10 +4258,7 @@ app.post('/api/config/snapshot', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const snap = await takeConfigSnapshot(getConnection(sessionId), sessionId);
     res.json({ id: snap.id, ts: snap.ts, size: snap.size, lines: snap.text.split('\n').length });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/config/snapshots', async (req, res) => {
@@ -4622,10 +4268,7 @@ app.get('/api/config/snapshots', async (req, res) => {
     getConnection(sessionId);
     const snaps = configSnapshots.get(sessionId) || [];
     res.json(snaps.map(({ id, ts, size }) => ({ id, ts, size })));
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/config/snapshot/:id', async (req, res) => {
@@ -4637,10 +4280,7 @@ app.get('/api/config/snapshot/:id', async (req, res) => {
     const snap = snaps.find(s => s.id === req.params.id);
     if (!snap) return res.status(404).json({ error: 'Snapshot not found' });
     res.json({ id: snap.id, ts: snap.ts, text: snap.text });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== NOTIFICATIONS ==========
@@ -5095,10 +4735,7 @@ app.post('/api/devices/pause', setupGuard(async (req, res, conn) => {
 
   // Put the rules first, so the "fasttrack"/"accept established" rules can't let traffic past.
   const add = async (match) => {
-    const base = `/ip firewall filter add chain=forward ${match} action=drop comment="${tag}"`;
-    let out = await conn.execute(`${base} place-before=0`);
-    if (rosError(out)) out = await conn.execute(base); // empty filter table: nothing to place before
-    if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
+    await rosRun(conn, `/ip firewall filter add chain=forward ${match} action=drop comment="${tag}"${await placeBefore(conn, '/ip firewall filter')}`, 'Pause rule');
   };
   await add(`src-mac-address=${mac}`);
   if (ip) await add(`dst-address=${ip}`);
@@ -5690,7 +5327,7 @@ function start(port = PORT, host = HOST) {
 }
 
 module.exports = { app, server, start, _internals: {
-  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
 } };
 

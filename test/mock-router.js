@@ -179,7 +179,13 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
   }).privateKey;
 
+  // Internal ids like RouterOS (*1, *2 …), stable per row object.
+  const ids = new WeakMap(); let nextId = 1;
+  const idOf = (row) => { if (!ids.has(row)) ids.set(row, '*' + (nextId++).toString(16).toUpperCase()); return ids.get(row); };
+
   const selectRows = (rows, rest) => {
+    const byId = rest.find(t => /^\*[0-9A-Fa-f]+$/.test(t));
+    if (byId) return rows.filter(r => idOf(r) === byId.toUpperCase());
     const find = rest.find(t => t.startsWith('[find'));
     if (find) {
       const cond = kv(tokenize(find.replace(/^\[find\s*/, '').replace(/\]$/, '')));
@@ -235,6 +241,23 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const hit = config['/ip dns static'].find(e => !(e._flags || '').includes('X') && (e.name === name || (e['match-subdomain'] === 'yes' && name.endsWith('.' + e.name))));
       return (hit ? hit.address : '93.184.216.34') + '\n';
     }
+    // :put [<menu> find (where …)]  →  "*1;*2"     :put [<menu> get *1 prop]  →  value
+    // also :put [:len [<menu> find …]]  →  count
+    const putFind = c.match(/^:put \[(:len \[)?(\/[a-z0-9 /-]+?) find(?:\s+(?:where\s+)?(.*?))?\](\])?$/);
+    if (putFind && !!putFind[1] === !!putFind[4]) {
+      const menu = '/' + putFind[2].replace(/^\/+/, '').split(/[/ ]+/).filter(Boolean).join(' ');
+      const rows = config[menu]; if (!rows) return 'bad command name\n';
+      const cond = putFind[3] ? kv(tokenize(putFind[3]).filter(t => t !== 'and')) : null;
+      const hit = rows.filter(r => !cond || matches(r, cond));
+      return (putFind[1] ? String(hit.length) : hit.map(idOf).join(';')) + '\n';
+    }
+    const putGet = c.match(/^:put \[(\/[a-z0-9 /-]+?) get (\*[0-9A-Fa-f]+) ([a-z0-9.-]+)\]$/);
+    if (putGet) {
+      const menu = '/' + putGet[1].replace(/^\/+/, '').split(/[/ ]+/).filter(Boolean).join(' ');
+      const row = (config[menu] || []).find(r => idOf(r) === putGet[2].toUpperCase());
+      if (!row) return 'no such item\n';
+      return (row[putGet[3]] ?? '') + '\n';
+    }
     if (c.startsWith(':')) return '';
 
     const tokens = tokenize(c);
@@ -271,7 +294,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         if (menu === '/interface wireguard peers' && rows.some(r => r['public-key'] === props['public-key'])) return 'failure: peer with such public key already exists\n';
         if (props.disabled === 'yes') { row._flags = 'X'; delete row.disabled; }
         if ('place-before' in props) {
-          const at = parseInt(props['place-before'], 10);
+          const pb = String(props['place-before']);
+          const at = /^\*/.test(pb) ? rows.findIndex(r => idOf(r) === pb.toUpperCase()) : parseInt(pb, 10);
           delete row['place-before'];
           if (!(at >= 0 && at < rows.length)) return 'failure: no such item\n';
           rows.splice(at, 0, row);
