@@ -445,7 +445,9 @@ const API = {
 
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: response.statusText }));
-      throw new Error(err.error || response.statusText);
+      const e = new Error(err.error || response.statusText);
+      e.status = response.status; e.body = err; // details such as rollback results
+      throw e;
     }
 
     return await response.json();
@@ -628,11 +630,15 @@ const API = {
     });
   },
 
-  async applyLoadBalance(sessionId, wans, method, healthCheck, pinBanking, connMark, removeOnUninstall) {
-    return this.call(sessionId, '/api/wan/apply-lb', {
-      method: 'POST',
-      body: JSON.stringify({ wans, method, healthCheck, pinBanking, connMark, removeOnUninstall }),
-    });
+  // Only names and weights are sent: gateways are always read from the router.
+  async previewLoadBalance(sessionId, wans, method, healthCheck) {
+    return this.call(sessionId, '/api/wan/preview-lb', { method: 'POST', body: JSON.stringify({ wans: wans.map(w => ({ name: w.name, weight: w.weight })), method, healthCheck }) });
+  },
+  async applyLoadBalance(sessionId, wans, method, healthCheck) {
+    return this.call(sessionId, '/api/wan/apply-lb', { method: 'POST', body: JSON.stringify({ wans: wans.map(w => ({ name: w.name, weight: w.weight })), method, healthCheck }) });
+  },
+  async removeLoadBalance(sessionId) {
+    return this.call(sessionId, '/api/wan/remove-lb', { method: 'POST', body: '{}' });
   },
 
   async toggleInterface(sessionId, name, disable) {
@@ -2329,7 +2335,7 @@ const InterfacesScreen = ({ sessionId }) => {
 
 const LB_METHODS = [
   { id: 'pcc',      label: 'PCC',       sub: 'Per-connection',  desc: 'Same client → same WAN. Best for HTTPS, banking.' },
-  { id: 'nth',      label: 'NTH',       sub: 'Round-robin',     desc: 'Splits packet-by-packet. Highest aggregate speed.' },
+  { id: 'nth',      label: 'NTH',       sub: 'Round-robin',     desc: 'New connections take turns. Some sites may see you switch addresses.' },
   { id: 'failover', label: 'Failover',  sub: 'Primary + standby',desc: 'Use WAN1; switch to WAN2 if it dies.' },
 ];
 
@@ -2338,12 +2344,11 @@ const WANScreen = ({ sessionId }) => {
   const [wanConfig, setWanConfig] = React.useState({});
   const [loading, setLoading]     = React.useState(true);
   const [lbMethod, setLbMethod]   = React.useState('pcc');
-  const [pinBanking, setPinBanking]   = React.useState(true);
   const [healthCheck, setHealthCheck] = React.useState(true);
-  const [connMark, setConnMark]       = React.useState(true);
-  const [removeOnUninstall, setRemoveOnUninstall] = React.useState(true);
   const [applying, setApplying]   = React.useState(false);
   const [applyMsg, setApplyMsg]   = React.useState('');
+  const [applyFail, setApplyFail] = React.useState(null); // failure details incl. rollback
+  const [preview, setPreview]     = React.useState(null); // { commands, notes, routerOs } | { error }
   const alertCtx = React.useContext(AlertCtx);
   const wanAlertState = React.useRef(new Map());
 
@@ -2392,58 +2397,47 @@ const WANScreen = ({ sessionId }) => {
   const selectedWans = wans.filter(w => wanConfig[w.name]?.selected);
   const activeWans   = wans.filter(w => w.status === 'up');
 
+  // The preview is the exact plan the server will run (built from the router's own gateways
+  // and RouterOS version), not a client-side guess.
+  const wansWithWeights = selectedWans.map(w => ({ name: w.name, weight: wanConfig[w.name]?.weight || 1 }));
+  const previewKey = JSON.stringify([wansWithWeights, lbMethod, healthCheck]);
+  React.useEffect(() => {
+    if (!sessionId || wansWithWeights.length < 2) { setPreview(null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      API.previewLoadBalance(sessionId, wansWithWeights, lbMethod, healthCheck)
+        .then(p => { if (live) setPreview(p); })
+        .catch(e => { if (live) setPreview({ error: e.message }); });
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [sessionId, previewKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const routerOsPreview = () => {
-    const wList = selectedWans.length >= 2 ? selectedWans : activeWans.slice(0, 3);
-    if (wList.length < 2) return '# add at least 2 active WAN interfaces';
-
-    // gateway is what the server detected (default route, DHCP, or PPPoE).
-    // Show a clear placeholder if missing so the user knows apply will fail.
-    const gwOf = w => w.gateway || '<no-gateway>';
-
-    if (lbMethod === 'pcc' || lbMethod === 'nth') {
-      const S = wList.reduce((s, w) => s + (wanConfig[w.name]?.weight || 1), 0);
-      let lines = [
-        '# Remove previous xplobox-lb rules',
-        '/ip firewall mangle remove [find comment="xplobox-lb"]',
-        '/ip route remove [find comment="xplobox-lb"]',
-      ];
-      let bucket = 0;
-      wList.forEach(wan => {
-        const w = wanConfig[wan.name]?.weight || 1;
-        for (let k = 0; k < w; k++) {
-          if (lbMethod === 'nth') {
-            lines.push(`/ip firewall mangle add chain=prerouting connection-state=new nth=${S},${bucket + 1} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
-          } else {
-            lines.push(`/ip firewall mangle add chain=prerouting connection-state=new per-connection-classifier=both-addresses:${S}/${bucket} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
-          }
-          bucket++;
-        }
-        lines.push(`/ip firewall mangle add chain=prerouting connection-mark=${wan.name}-conn action=mark-routing new-routing-mark=to-${wan.name} comment="xplobox-lb"`);
-        lines.push(`/ip route add gateway=${gwOf(wan)} routing-mark=to-${wan.name} comment="xplobox-lb"`);
-      });
-      return lines.join('\n');
-    }
-
-    // failover
-    let lines = ['/ip route remove [find comment="xplobox-lb"]'];
-    wList.forEach((wan, idx) => {
-      lines.push(`/ip route add dst-address=0.0.0.0/0 gateway=${gwOf(wan)} distance=${idx+1} check-gateway=ping comment="xplobox-lb"`);
-    });
-    if (healthCheck) {
-      lines.push('/tool/netwatch add host=1.1.1.1 interval=5s comment="xplobox-lb"');
-    }
-    return lines.join('\n');
+    if (selectedWans.length < 2) return '# pick at least 2 internet connections';
+    if (!preview) return '# building preview…';
+    if (preview.error) return `# cannot apply: ${preview.error}`;
+    return [`# RouterOS ${preview.routerOs}`, ...(preview.notes || []).map(n => `# ${n}`), ...preview.commands.map(c => c.cmd)].join('\n');
   };
 
   const handleApply = async () => {
-    setApplying(true); setApplyMsg('Applying rules…');
+    const ok = await UI.confirm(`Apply ${lbMethod.toUpperCase()} on ${selectedWans.map(w => w.name).join(' + ')}? XploBox saves a configuration snapshot first. If any step fails, everything is undone.`, { title: 'Apply multi-WAN', okLabel: 'Apply', destructive: false, danger: false });
+    if (!ok) return;
+    setApplying(true); setApplyMsg('Applying…'); setApplyFail(null);
     try {
-      const wansWithWeights = selectedWans.map(w => ({ ...w, weight: wanConfig[w.name]?.weight || 1 }));
-      const result = await API.applyLoadBalance(sessionId, wansWithWeights, lbMethod, healthCheck, pinBanking, connMark, removeOnUninstall);
+      const result = await API.applyLoadBalance(sessionId, wansWithWeights, lbMethod, healthCheck);
       setApplyMsg('✓ ' + result.message);
-    } catch (e) { setApplyMsg('✗ ' + e.message); }
+      setTimeout(() => setApplyMsg(''), 6000);
+    } catch (e) {
+      setApplyMsg('✗ ' + e.message);
+      setApplyFail(e.body || null);
+    }
     setApplying(false);
-    setTimeout(() => setApplyMsg(''), 5000);
+  };
+
+  const handleRemove = async () => {
+    const ok = await UI.confirm('Remove all multi-WAN rules XploBox added (routes, marking, health checks)? DHCP/PPPoE route priorities go back to 1.', { title: 'Remove multi-WAN', okLabel: 'Remove' });
+    if (!ok) return;
+    try { const r = await API.removeLoadBalance(sessionId); setApplyMsg('✓ ' + r.message); setApplyFail(null); }
+    catch (e) { setApplyMsg('✗ ' + e.message); }
   };
 
   const toggleWanSelected = (name) => {
@@ -2477,10 +2471,17 @@ const WANScreen = ({ sessionId }) => {
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {selectedWans.length < 2 && <span style={{ fontSize: 11, color: A.warn, fontFamily: A.mono }}>Pick ≥ 2 WANs</span>}
-          {applyMsg && <span style={{ fontSize: 11, color: applyMsg.includes('✓') ? A.good : A.textDim, fontFamily: A.mono }}>{applyMsg}</span>}
-          <ABtn kind="primary" onClick={handleApply} disabled={applying || selectedWans.length < 2}>{applying ? 'Applying…' : 'Apply'}</ABtn>
+          <ABtn kind="secondary" onClick={handleRemove} disabled={applying}>Remove</ABtn>
+          <ABtn kind="primary" onClick={handleApply} disabled={applying || selectedWans.length < 2 || !!preview?.error}>{applying ? 'Applying…' : 'Apply'}</ABtn>
         </div>
       </div>
+
+      {applyMsg && (
+        <div role="status" style={{ margin: '0 20px 10px', padding: '8px 12px', borderRadius: 8, fontSize: 12, background: applyMsg.includes('✓') ? 'rgba(34,197,94,0.1)' : applyMsg.includes('✗') ? 'rgba(239,68,68,0.1)' : 'rgba(var(--ink),0.05)', color: applyMsg.includes('✓') ? 'var(--good-text)' : applyMsg.includes('✗') ? 'var(--bad-text)' : A.textDim }}>
+          {applyMsg}
+          {applyFail && <div style={{ marginTop: 4, color: A.textDim }}>{applyFail.rolledBack ? `${applyFail.appliedBeforeFailure || 0} earlier change(s) were undone; the router is as it was.` : `Undo did not finish (${applyFail.rollbackError || 'unknown error'}). Press Remove, or restore the snapshot in Backup.`}</div>}
+        </div>
+      )}
 
       <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', gap: 16 }}>
         {/* left column: WAN list + method + advanced */}
@@ -2563,12 +2564,10 @@ const WANScreen = ({ sessionId }) => {
 
           {/* Step 3: Advanced options */}
           <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>3 · Advanced options <span style={{ fontSize: 10, color: A.textFaint, fontWeight: 400 }}>safe defaults · tune if needed</span></div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>3 · Options</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <AToggleRow label="Pin banking & UPI to WAN1" sub="address-list: sticky-domains" on={pinBanking} onChange={setPinBanking} />
-              <AToggleRow label="Health-check via netwatch" sub="ping 1.1.1.1 every 5s" on={healthCheck} onChange={setHealthCheck} />
-              <AToggleRow label="Mark connection (mangle)" sub="conn-mark wan1-conn / wan2-conn" on={connMark} onChange={setConnMark} />
-              <AToggleRow label="Remove rules on uninstall" sub="adds comment=xplobox-lb" on={removeOnUninstall} onChange={setRemoveOnUninstall} />
+              <AToggleRow label="Switch off a connection when its internet is down" sub="netwatch pings a public server through each connection every 10 s" on={healthCheck} onChange={setHealthCheck} />
+              <div style={{ fontSize: 11, color: A.textFaint, lineHeight: 1.5 }}>Your own network (LAN addresses) is never load-balanced. Everything XploBox adds is tagged <code style={{ fontFamily: A.mono }}>xplobox-lb</code>; <b>Remove</b> takes it all out. Failover has been checked against a test router only — try it on your connections before relying on it.</div>
             </div>
           </ACard>
         </div>
@@ -2608,7 +2607,7 @@ const WANScreen = ({ sessionId }) => {
               </>
             )}
             <div style={{ marginTop: 4, paddingTop: 10, borderTop: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint }}>
-              Will run on Apply: Mangle + Routing · {lbMethod} · {selectedWans.length} wans
+              Apply runs {preview?.commands?.length || 0} commands · {lbMethod} · {selectedWans.length} connections
             </div>
           </ACard>
 
@@ -2623,11 +2622,6 @@ const WANScreen = ({ sessionId }) => {
             </div>
           </ACard>
 
-          {/* safe-mode note */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <APill tone="warn">safe-mode 60s</APill>
-            <span style={{ fontSize: 10, color: A.textFaint }}>changes auto-revert if connection drops</span>
-          </div>
         </div>
       </div>
     </div>

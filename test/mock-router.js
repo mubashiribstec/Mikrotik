@@ -97,6 +97,8 @@ function defaultConfig() {
     '/user': [{ name: 'admin', group: 'full' }],
     '/queue simple': [],
     '/system scheduler': [],
+    '/routing table': [{ name: 'main', _flags: 'D' }],
+    '/tool netwatch': [],
     '/log': [
       { time: '10:00:01', topics: 'system,info', message: 'router rebooted' },
       { time: '10:00:05', topics: 'dhcp,info', message: 'defconf assigned 192.168.88.20 for AA:BB:CC:00:00:01 Johns-iPhone' },
@@ -142,7 +144,11 @@ function tokenize(cmd) {
 
 const kv = (tokens) => {
   const o = {};
-  for (const t of tokens) { const eq = t.indexOf('='); if (eq > 0) o[t.slice(0, eq)] = t.slice(eq + 1); }
+  for (const t of tokens) {
+    const re = /^([a-z0-9.-]+)~(.*)$/i.exec(t);
+    if (re && !t.slice(0, t.indexOf('~')).includes('=')) { o[re[1] + '~'] = re[2]; continue; }
+    const eq = t.indexOf('='); if (eq > 0) o[t.slice(0, eq)] = t.slice(eq + 1);
+  }
   return o;
 };
 
@@ -154,6 +160,7 @@ function quote(v) {
 
 function matches(row, cond) {
   return Object.entries(cond).every(([k, v]) => {
+    if (k.endsWith('~')) return new RegExp(v).test(String(row[k.slice(0, -1)] ?? ''));
     if (k === 'disabled') return (row._flags || '').includes('X') === (v === 'yes' || v === 'true');
     if (k === 'dynamic') return (row._flags || '').includes('D') === (v === 'yes' || v === 'true');
     return String(row[k] ?? '') === v;
@@ -216,6 +223,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   function run(cmd) {
     const c = cmd.trim();
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
+    if (c === '/system resource print' && config._version) return SPECIAL[c].replace('7.16.1', config._version);
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
     const bk = c.match(/^\/system backup save name=(\S+)/);
     if (bk) { config['/file'].push({ name: `${bk[1]}.backup`, type: 'backup', size: '345.1KiB' }); return 'Configuration backup saved\n'; }

@@ -294,6 +294,54 @@ test('item 4: WireGuard peer needs a real public key; exact command; network gap
   assert.equal(r.status, 500);
 });
 
+test('item 5: multi-WAN apply / preview / rollback / remove against the mock', async () => {
+  // give the mock a second internet connection
+  const cfg = router.config;
+  cfg['/ip dhcp-client'].push({ interface: 'sfp-sfpplus1', 'add-default-route': 'yes', status: 'bound', address: '203.0.113.10/24', gateway: '203.0.113.1' });
+  cfg['/interface list member'].push({ list: 'WAN', interface: 'sfp-sfpplus1' });
+  cfg['/ip address'].push({ _flags: 'D', address: '203.0.113.10/24', network: '203.0.113.0', interface: 'sfp-sfpplus1' });
+  const body = { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'sfp-sfpplus1' }], healthCheck: true };
+  let r = await j('/api/wan/preview-lb', { method: 'POST', body });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.routerOs, '7.16.1');
+  assert.ok(r.body.commands.some(c => /routing-table=xplobox-lb-sfp-sfpplus1/.test(c.cmd)));
+  // bad input → 400, nothing sent
+  router.log.length = 0;
+  assert.equal((await j('/api/wan/apply-lb', { method: 'POST', body: { ...body, wans: [{ name: 'ether1' }, { name: 'nope' }] } })).status, 400);
+  assert.equal(sent(/ add /).length, 0);
+  // a failing command → 500, everything rolled back, distances restored
+  router.failOn.push(/netwatch add/);
+  r = await j('/api/wan/apply-lb', { method: 'POST', body });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /was not applied/);
+  assert.equal(r.body.rolledBack, true);
+  assert.ok(r.body.appliedBeforeFailure > 0);
+  const tagged = (menu) => (cfg[menu] || []).filter(x => /^xplobox-lb/.test(x.comment || '') || x.list === 'xplobox-lb-local');
+  for (const m of ['/ip route', '/ip firewall mangle', '/tool netwatch', '/routing table', '/ip firewall address-list', '/ip firewall nat']) assert.equal(tagged(m).length, 0, m + ' left behind');
+  assert.ok(cfg['/ip dhcp-client'].every(d => (d['default-route-distance'] || '1') === '1'));
+  // success
+  r = await j('/api/wan/apply-lb', { method: 'POST', body });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(tagged('/routing table').length, 2);
+  assert.equal(tagged('/tool netwatch').length, 2);
+  assert.equal(cfg['/ip dhcp-client'].find(d => d.interface === 'sfp-sfpplus1')['default-route-distance'], '2');
+  // remove
+  r = await j('/api/wan/remove-lb', { method: 'POST', body: {} });
+  assert.equal(r.status, 200);
+  for (const m of ['/ip route', '/ip firewall mangle', '/tool netwatch', '/routing table']) assert.equal(tagged(m).length, 0, m);
+  // RouterOS 6: no routing tables, routing-mark instead
+  cfg._version = '6.49.10';
+  r = await j('/api/wan/preview-lb', { method: 'POST', body });
+  cfg._version = undefined;
+  assert.ok(!r.body.commands.some(c => c.cmd.startsWith('/routing table')));
+  assert.ok(r.body.commands.some(c => /routing-mark=xplobox-lb-ether1/.test(c.cmd)));
+  // clean up the second WAN for later tests
+  cfg['/ip dhcp-client'] = cfg['/ip dhcp-client'].filter(d => d.interface !== 'sfp-sfpplus1');
+  cfg['/interface list member'] = cfg['/interface list member'].filter(d => d.interface !== 'sfp-sfpplus1');
+  cfg['/ip address'] = cfg['/ip address'].filter(d => d.interface !== 'sfp-sfpplus1');
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

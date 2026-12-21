@@ -367,10 +367,14 @@ function _cliToApi(cmd) {
   const findToken = rest.find(t => /^\[find/i.test(t));
   if (findToken) {
     const inner = findToken.replace(/^\[find\s*/i, '').replace(/\]$/, '');
-    const findQ = {};
-    _cliTokenize(inner).forEach(t => { const eq = t.indexOf('='); if (eq > 0) findQ[t.slice(0, eq)] = t.slice(eq + 1); });
+    const findQ = {}; const findRe = {};
+    _cliTokenize(inner.replace(/^where\s+/i, '')).forEach(t => {
+      const m = /^([a-z0-9.-]+)(~|=)(.*)$/i.exec(t);
+      if (!m) return;
+      if (m[2] === '~') findRe[m[1]] = m[3]; else findQ[m[1]] = m[3];
+    });
     const afterFind = rest.filter(t => t !== findToken && t.includes('='));
-    return { path: apiPath, params: [], findQuery: findQ, setAfterFind: afterFind };
+    return { path: apiPath, params: [], findQuery: findQ, findRegex: findRe, setAfterFind: afterFind };
   }
   const params = [];
   for (const t of rest) {
@@ -528,12 +532,18 @@ class RouterAPIConnection {
       const spec = _cliToApi(cmd.trim());
       if (!spec) return '';
 
-      // Two-step: [find ...] → get .id → execute
-      if (spec.findQuery && Object.keys(spec.findQuery).length > 0) {
+      // Two-step: [find ...] → get .id → execute. The API has no regex query, so
+      // key~"regex" conditions are applied here on the printed rows.
+      const reKeys = Object.keys(spec.findRegex || {});
+      if (spec.findQuery && (Object.keys(spec.findQuery).length > 0 || reKeys.length > 0)) {
         const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static)$/, '/print');
-        const qWords = [printPath, '=.proplist=.id'];
+        const qWords = [printPath, `=.proplist=${['.id', ...reKeys].join(',')}`];
         for (const [k, v] of Object.entries(spec.findQuery)) qWords.push(`?=${k}=${v}`);
-        const found = await this.client.sendCommand(qWords);
+        let found = await this.client.sendCommand(qWords);
+        for (const k of reKeys) {
+          const re = new RegExp(spec.findRegex[k]);
+          found = found.filter(row => { const w = row.find(x => x.startsWith(`=${k}=`)); return w ? re.test(w.slice(k.length + 2)) : false; });
+        }
         if (!found.length) return '';
         for (const row of found) {
           const idW = row.find(w => w.startsWith('=.id=')); if (!idW) continue;
@@ -611,7 +621,9 @@ async function legacyAwareExecute(conn, cmd) {
   const out = await conn._executeRaw(cmd);
   const c = String(cmd);
   if (/\sprint(\s|$)/.test(c)) return legacyRenameText(out);
-  if (c.includes(ROS_TAG) && /\s(set|remove|enable|disable|unset)\s+\[find\b/.test(c)) {
+  // Only when the command's OWN action is set/remove/... on a [find] — not when such text
+  // merely appears inside a quoted value (e.g. a netwatch script), which would re-run an add.
+  if (c.includes(ROS_TAG) && /^\s*\/[^"=[\]]*?\s(set|remove|enable|disable|unset)\s+\[find\b/.test(c)) {
     const legacyCmd = c.replace(/\[find[^\]]*\]/, m => m.split(ROS_TAG).join(ROS_LEGACY_TAG));
     if (legacyCmd !== c) { try { await conn._executeRaw(legacyCmd); } catch {} }
   }
@@ -2622,6 +2634,19 @@ function sendError(res, err) {
 }
 function badInput(message) { const e = new Error(message); e.status = 400; return e; }
 
+// Wraps a handler that needs a logged-in router: (req, res, conn, session, sessionId).
+// Errors become honest status codes via sendError (401 / 400 / 500).
+function setupGuard(handler) {
+  return async (req, res) => {
+    try {
+      const sessionId = req.headers['x-session-id'];
+      if (!sessionId) return res.status(401).json({ error: 'No session' });
+      const conn = getConnection(sessionId);
+      await handler(req, res, conn, sessions.get(sessionId), sessionId);
+    } catch (err) { sendError(res, err); }
+  };
+}
+
 // Server-authoritative domain lists — never trust client-sent domains.
 // match-subdomain=yes (RouterOS 7.6+) covers all subdomains per entry.
 const BLOCK_SERVICE_DOMAINS = {
@@ -3387,108 +3412,214 @@ app.post('/api/dhcp/reserve', async (req, res) => {
   }
 });
 
-// ========== WAN — APPLY LOAD BALANCE ==========
+// ========== WAN — MULTI-WAN (load balance / failover) ==========
+//
+// Everything XploBox adds is tagged "xplobox-lb" (per-WAN items "xplobox-lb-<wan>-…") so it
+// can be removed again. Live failover can only be proven on a router with two real
+// uplinks: UNVERIFIED-NEEDS-ROUTER. What IS verified (mock tests): the exact commands for
+// RouterOS 6 and 7, input validation, and rollback when any command fails.
 
-app.post('/api/wan/apply-lb', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+const LB_TAG = 'xplobox-lb';
+const LB_PROBE_HOSTS = ['1.1.1.1', '9.9.9.9', '8.8.4.4', '208.67.222.222', '1.0.0.1', '149.112.112.112', '8.8.8.8', '208.67.220.220'];
+const LB_GATEWAY_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|[a-zA-Z0-9._@-]{1,64})$/;
 
-    const { wans, method, healthCheck } = req.body;
-    if (!Array.isArray(wans) || wans.length < 2) {
-      return res.status(400).json({ error: 'At least 2 WANs required for load balancing' });
-    }
+async function detectMultiWan(conn) {
+  const [wans, res, addrs, nat, dhcp, pppoe, routes] = await Promise.all([
+    fetchWanStatus(conn),
+    conn.execute('/system resource print'),
+    rosPrintSafe(conn, '/ip address'),
+    rosPrintSafe(conn, '/ip firewall nat'),
+    rosPrintSafe(conn, '/ip dhcp-client'),
+    rosPrintSafe(conn, '/interface pppoe-client'),
+    rosPrintSafe(conn, '/ip route', { where: { 'dst-address': '0.0.0.0/0' } }),
+  ]);
+  const version = parseVersion((String(res).match(/version:\s*(\S+)/) || [])[1]);
+  const members = await rosPrintSafe(conn, '/interface list member');
+  const wanList = new Set(members.filter(m => (m.list || '').toUpperCase() === 'WAN' && !m.disabled).map(m => m.interface));
+  const connected = [...new Set(addrs.filter(a => !a.disabled).map(a => parseCidr(a.address)?.netCidr).filter(Boolean))];
+  return {
+    rosMajor: version ? version[0] : 7,
+    version: version ? version.join('.') : 'unknown',
+    wans: wans.map(w => ({ name: w.name, gateway: w.gateway, kind: w.kind, status: w.status })),
+    connected,
+    wanList,
+    masqLists: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled).map(r => r.out_interface_list).filter(Boolean)),
+    masqIfaces: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled && !(r.comment || '').startsWith(LB_TAG)).map(r => r.out_interface).filter(Boolean)),
+    dhcpDistance: Object.fromEntries(dhcp.filter(d => !d.disabled).map(d => [d.interface, d.default_route_distance || '1'])),
+    pppoeDistance: Object.fromEntries(pppoe.filter(p => !p.disabled).map(p => [p.name, p.default_route_distance || '1'])),
+    userDefaults: routes.filter(r => !r.dynamic && !(r.comment || '').startsWith(LB_TAG) && !r.disabled).map(r => r.gateway),
+  };
+}
 
-    // Validate gateways upfront — without them, route commands silently misbehave
-    const missing = wans.filter(w => !w.gateway || w.gateway === '—' || w.gateway === '');
-    if (missing.length > 0) {
-      return res.status(400).json({
-        error: `Gateway not detected for: ${missing.map(w => w.name).join(', ')}. Each WAN needs a default route or DHCP client lease.`,
-        missing: missing.map(w => w.name),
-      });
-    }
-
-    const conn = getConnection(sessionId);
-
-    // Clean up previous xplobox-lb rules — apply is idempotent
-    try { await conn.execute('/ip firewall mangle remove [find comment="xplobox-lb"]'); } catch {}
-    try { await conn.execute('/ip route remove [find comment="xplobox-lb"]'); } catch {}
-    try { await conn.execute('/tool netwatch remove [find comment="xplobox-lb"]'); } catch {}
-
-    const applied = [];
-    const failed  = [];
-
-    // RouterOS app-errors come back as resolved strings; detect them with rosError()
-    const exec = async (cmd) => {
-      const out = await conn.execute(cmd);
-      if (rosError(out)) {
-        failed.push({ cmd, error: out.trim().split('\n')[0] });
-        return null;
-      }
-      applied.push(cmd);
-      return out;
-    };
-
-    if (method === 'failover') {
-      for (let i = 0; i < wans.length; i++) {
-        const wan = wans[i];
-        await exec(`/ip route add dst-address=0.0.0.0/0 gateway="${wan.gateway}" distance=${i + 1} check-gateway=ping comment="xplobox-lb"`);
-      }
-    } else {
-      // RouterOS 7+ requires routing tables to be declared first; v6 auto-creates
-      // We try and ignore: if table already exists or command isn't recognized, no harm
-      for (const wan of wans) {
-        try { await conn.execute(`/routing table add name=to-${wan.name} fib`); } catch {}
-      }
-
-      // PCC or NTH — both use mangle mark-connection + mark-routing + route per WAN
-      // Total bucket count respects per-WAN weight
-      const S = wans.reduce((s, w) => s + (w.weight || 1), 0);
-      let bucket = 0;
-
-      for (const wan of wans) {
-        const w = wan.weight || 1;
-        for (let k = 0; k < w; k++) {
-          if (method === 'nth') {
-            // NTH: nth=<every>,<counter> — every=S, counter=bucket (1-based)
-            await exec(`/ip firewall mangle add chain=prerouting connection-state=new nth=${S},${bucket + 1} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
-          } else {
-            // PCC (default): both-addresses classifier
-            await exec(`/ip firewall mangle add chain=prerouting connection-state=new per-connection-classifier=both-addresses:${S}/${bucket} action=mark-connection new-connection-mark=${wan.name}-conn comment="xplobox-lb"`);
-          }
-          bucket++;
-        }
-        // Mark routing for this WAN's connections
-        await exec(`/ip firewall mangle add chain=prerouting connection-mark=${wan.name}-conn action=mark-routing new-routing-mark=to-${wan.name} comment="xplobox-lb"`);
-
-        // Add route in this WAN's routing table — use server-detected gateway only
-        await exec(`/ip route add gateway="${wan.gateway}" routing-mark=to-${wan.name} comment="xplobox-lb"`);
-      }
-    }
-
-    if (healthCheck) {
-      await exec('/tool netwatch add host=1.1.1.1 interval=5s comment="xplobox-lb"');
-    }
-
-    if (failed.length > 0 && applied.length === 0) {
-      return res.status(500).json({
-        error: `All ${failed.length} commands failed. First error: ${failed[0].error}`,
-        applied: 0,
-        failed,
-      });
-    }
-
-    res.json({
-      success: true,
-      message: `${method.toUpperCase()} applied — ${applied.length} ok${failed.length ? `, ${failed.length} failed` : ''}`,
-      commandsApplied: applied.length,
-      failed: failed.length > 0 ? failed : undefined,
-    });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+// Commands that remove everything multi-WAN added. RouterOS 6 has no /routing table.
+function buildMultiWanRemoval(det, { restoreDistances = null, distances = true } = {}) {
+  const t = `comment~"^${LB_TAG}"`;
+  const cmds = [
+    { cmd: `/tool netwatch remove [find ${t}]`, label: 'Remove health checks' },
+    { cmd: `/ip firewall mangle remove [find ${t}]`, label: 'Remove traffic marking' },
+    { cmd: `/ip firewall nat remove [find ${t}]`, label: 'Remove per-WAN masquerade' },
+    { cmd: `/ip firewall address-list remove [find list="${LB_TAG}-local"]`, label: 'Remove local-address list' },
+    { cmd: `/ip route remove [find ${t}]`, label: 'Remove load-balancing routes' },
+  ];
+  if (det.rosMajor >= 7) cmds.push({ cmd: `/routing table remove [find ${t}]`, label: 'Remove routing tables' });
+  if (!distances) return cmds;
+  // Put DHCP / PPPoE default-route distances back: to what they were before, or the RouterOS default 1.
+  for (const iface of Object.keys(det.dhcpDistance || {})) {
+    const to = restoreDistances ? restoreDistances.dhcp[iface] : '1';
+    if (rosToken(iface)) cmds.push({ cmd: `/ip dhcp-client set [find interface="${iface}"] default-route-distance=${parseInt(to, 10) || 1}`, label: `Restore ${iface} DHCP route priority` });
   }
-});
+  for (const iface of Object.keys(det.pppoeDistance || {})) {
+    const to = restoreDistances ? restoreDistances.pppoe[iface] : '1';
+    if (rosToken(iface)) cmds.push({ cmd: `/interface pppoe-client set [find name="${iface}"] default-route-distance=${parseInt(to, 10) || 1}`, label: `Restore ${iface} PPPoE route priority` });
+  }
+  return cmds;
+}
+
+// Pure: validated request + detected router state → ordered command list. Throws badInput.
+function buildMultiWanPlan(input, det) {
+  const method = input && input.method;
+  if (!['pcc', 'nth', 'failover'].includes(method)) throw badInput('Method must be pcc, nth or failover');
+  const list = Array.isArray(input.wans) ? input.wans : [];
+  if (list.length < 2) throw badInput('Pick at least 2 internet connections');
+  if (list.length > LB_PROBE_HOSTS.length) throw badInput(`At most ${LB_PROBE_HOSTS.length} connections`);
+  const seen = new Set();
+  const wans = list.map((w, i) => {
+    const name = rosToken(w && w.name, 32);
+    if (!name) throw badInput(`Connection ${i + 1}: invalid name`);
+    if (seen.has(name)) throw badInput(`${name} is listed twice`);
+    seen.add(name);
+    const d = det.wans.find(x => x.name === name);
+    if (!d) throw badInput(`${name} is not an internet connection on this router`);
+    // Gateway always comes from the router, never from the browser.
+    const gateway = String(d.gateway || '');
+    if (!gateway || !LB_GATEWAY_RE.test(gateway)) throw badInput(`No gateway detected for ${name}. It needs a DHCP lease, a PPPoE connection or a default route.`);
+    const weight = w.weight === undefined ? 1 : Number(w.weight);
+    if (!Number.isInteger(weight) || weight < 1 || weight > 10) throw badInput(`${name}: weight must be 1–10`);
+    return { name, gateway, weight, kind: d.kind, idx: i };
+  });
+
+  const v7 = det.rosMajor >= 7;
+  const tableArg = (t) => v7 ? `routing-table=${t}` : `routing-mark=${t}`;
+  const plan = [];
+  const add = (cmd, label) => plan.push({ cmd, label });
+  const notes = [];
+  if (!v7) notes.push('RouterOS 6 detected: routes use routing-mark= instead of routing tables.');
+  if (det.userDefaults && det.userDefaults.length) notes.push(`Your own default route(s) via ${det.userDefaults.join(', ')} are left as they are; they may take priority over XploBox's routes.`);
+
+  // 0. Start clean (apply is repeatable).
+  for (const c of buildMultiWanRemoval(det, { distances: false })) plan.push(c);
+
+  // 1. Main table: ordered default routes for anything not load-balanced (and for failover).
+  //    DHCP/PPPoE connections add their own default route; set its distance instead of
+  //    adding a duplicate.
+  wans.forEach((w, i) => {
+    const dist = i + 1;
+    if (w.kind === 'dhcp') add(`/ip dhcp-client set [find interface="${w.name}"] default-route-distance=${dist}`, `${w.name}: priority ${dist} (DHCP route)`);
+    else if (w.kind === 'pppoe') add(`/interface pppoe-client set [find name="${w.name}"] default-route-distance=${dist}`, `${w.name}: priority ${dist} (PPPoE route)`);
+    else add(`/ip route add dst-address=0.0.0.0/0 gateway=${w.gateway} distance=${dist} check-gateway=ping comment="${LB_TAG}-${w.name}-default"`, `${w.name}: default route, priority ${dist}`);
+  });
+
+  // 2. Per-WAN masquerade where the existing NAT doesn't already cover the interface.
+  for (const w of wans) {
+    const covered = det.masqIfaces.has(w.name) || (det.wanList.has(w.name) && det.masqLists.has('WAN'));
+    if (!covered) add(`/ip firewall nat add chain=srcnat out-interface=${w.name} action=masquerade comment="${LB_TAG}-${w.name}-nat"`, `${w.name}: share the connection (masquerade)`);
+  }
+
+  if (method !== 'failover') {
+    // 3. Routing tables (RouterOS 7 only) and per-WAN routes with fallback to the others.
+    for (const w of wans) if (v7) add(`/routing table add name=${LB_TAG}-${w.name} fib comment="${LB_TAG}"`, `Routing table for ${w.name}`);
+    for (const w of wans) {
+      add(`/ip route add dst-address=0.0.0.0/0 gateway=${w.gateway} ${tableArg(`${LB_TAG}-${w.name}`)} distance=1 check-gateway=ping comment="${LB_TAG}-${w.name}-default"`, `${w.name}: route for its share of traffic`);
+      let d = 2;
+      for (const o of wans) {
+        if (o.name === w.name) continue;
+        add(`/ip route add dst-address=0.0.0.0/0 gateway=${o.gateway} ${tableArg(`${LB_TAG}-${w.name}`)} distance=${d++} check-gateway=ping comment="${LB_TAG}-${w.name}-fallback"`, `${w.name}'s share falls back to ${o.name} if it is down`);
+      }
+    }
+    // 4. Local / LAN destinations are never load-balanced.
+    for (const net of det.connected) add(`/ip firewall address-list add list=${LB_TAG}-local address=${net} comment="${LB_TAG}"`, `Keep ${net} local`);
+    add(`/ip firewall mangle add chain=prerouting dst-address-list=${LB_TAG}-local action=accept comment="${LB_TAG}"`, 'Local traffic is not load-balanced');
+    // 5. Connections arriving on a WAN leave through the same WAN.
+    for (const w of wans) add(`/ip firewall mangle add chain=prerouting in-interface=${w.name} connection-mark=no-mark action=mark-connection new-connection-mark=${LB_TAG}-${w.name} passthrough=yes comment="${LB_TAG}"`, `Replies to ${w.name} go back out ${w.name}`);
+    // 6. Split new LAN connections.
+    const S = wans.reduce((s, w) => s + w.weight, 0);
+    let bucket = 0;
+    for (const w of wans) {
+      for (let k = 0; k < w.weight; k++) {
+        const match = method === 'pcc'
+          ? `per-connection-classifier=both-addresses:${S}/${bucket}`
+          // NTH with one counter per rule and passthrough=no: rule b takes 1/(S-b) of what
+          // reaches it, which gives every bucket an equal share.
+          : `nth=${S - bucket},1`;
+        add(`/ip firewall mangle add chain=prerouting in-interface-list=LAN connection-mark=no-mark dst-address-type=!local ${match} action=mark-connection new-connection-mark=${LB_TAG}-${w.name} passthrough=${method === 'nth' ? 'no' : 'yes'} comment="${LB_TAG}"`, `${method.toUpperCase()} share ${bucket + 1}/${S} → ${w.name}`);
+        bucket++;
+      }
+    }
+    // 7. Route marked connections (LAN traffic and the router's own replies).
+    for (const w of wans) {
+      add(`/ip firewall mangle add chain=prerouting in-interface-list=LAN connection-mark=${LB_TAG}-${w.name} action=mark-routing new-routing-mark=${LB_TAG}-${w.name} passthrough=no comment="${LB_TAG}"`, `${w.name}'s connections use its route`);
+      add(`/ip firewall mangle add chain=output connection-mark=${LB_TAG}-${w.name} action=mark-routing new-routing-mark=${LB_TAG}-${w.name} passthrough=no comment="${LB_TAG}"`, `Router's own replies on ${w.name} use its route`);
+    }
+  }
+
+  // 8. Health checks: ping a public host through each WAN; when it stops answering, turn that
+  //    WAN's default routes off (and back on when it answers again). check-gateway=ping only
+  //    notices a dead gateway, not a dead ISP behind it.
+  if (input.healthCheck) {
+    wans.forEach((w, i) => {
+      const host = LB_PROBE_HOSTS[i];
+      add(`/ip route add dst-address=${host}/32 gateway=${w.gateway} scope=10 comment="${LB_TAG}-${w.name}-probe"`, `${host} is always checked through ${w.name}`);
+      const sel = `[find comment="${LB_TAG}-${w.name}-default"]`;
+      // The DHCP/PPPoE route can't be disabled, so its priority is dropped to last instead.
+      const client = w.kind === 'dhcp' ? `/ip dhcp-client set [find interface="${w.name}"]` : w.kind === 'pppoe' ? `/interface pppoe-client set [find name="${w.name}"]` : null;
+      const down = `/ip route disable ${sel}${client ? `; ${client} default-route-distance=250` : ''}`;
+      const up = `/ip route enable ${sel}${client ? `; ${client} default-route-distance=${i + 1}` : ''}`;
+      add(`/tool netwatch add host=${host} interval=10s timeout=2s down-script="${rosEscape(down)}" up-script="${rosEscape(up)}" comment="${LB_TAG}-${w.name}-watch"`, `${w.name}: switch off when ${host} stops answering`);
+    });
+  }
+  return { method, wans: wans.map(({ name, gateway, weight }) => ({ name, gateway, weight })), routerOs: det.version, notes, commands: plan };
+}
+
+async function runMultiWanCommands(conn, cmds) {
+  const done = [];
+  for (const c of cmds) {
+    const out = await conn.execute(c.cmd);
+    if (rosError(out)) return { done, failed: { label: c.label, error: rosErrorLine(out) } };
+    done.push(c.label);
+  }
+  return { done, failed: null };
+}
+
+app.post('/api/wan/preview-lb', setupGuard(async (req, res, conn) => {
+  const det = await detectMultiWan(conn);
+  res.json(buildMultiWanPlan(req.body, det));
+}));
+
+app.post('/api/wan/apply-lb', setupGuard(async (req, res, conn, session, sessionId) => {
+  const det = await detectMultiWan(conn);
+  const plan = buildMultiWanPlan(req.body, det);
+  await takeConfigSnapshot(conn, sessionId, 'Before multi-WAN');
+  const { done, failed } = await runMultiWanCommands(conn, plan.commands);
+  if (!failed) {
+    return res.json({ success: true, message: `${plan.method.toUpperCase()} on ${plan.wans.map(w => w.name).join(' + ')}: ${done.length} changes applied`, applied: done.length, notes: plan.notes });
+  }
+  // Roll back: remove everything tagged and restore the route distances as they were.
+  const rb = await runMultiWanCommands(conn, buildMultiWanRemoval(det, { restoreDistances: { dhcp: det.dhcpDistance, pppoe: det.pppoeDistance } }));
+  res.status(500).json({
+    error: `Multi-WAN was not applied: "${failed.label}" failed (${failed.error}).`,
+    failed: [failed],
+    appliedBeforeFailure: done.length,
+    rolledBack: !rb.failed,
+    rollbackError: rb.failed ? `${rb.failed.label}: ${rb.failed.error}` : undefined,
+  });
+}));
+
+app.post('/api/wan/remove-lb', setupGuard(async (req, res, conn) => {
+  const det = await detectMultiWan(conn);
+  const { done, failed } = await runMultiWanCommands(conn, buildMultiWanRemoval(det));
+  if (failed) return res.status(500).json({ error: `Could not finish removing multi-WAN: "${failed.label}" failed (${failed.error})`, removed: done.length });
+  res.json({ success: true, message: 'Multi-WAN removed; DHCP/PPPoE route priorities set back to 1' });
+}));
 
 // ========== SCHEDULER / AUTOMATION ==========
 
@@ -4715,17 +4846,6 @@ async function runSetupCmd(conn, item) {
   return { show: item.show, ok: !failed, optional: !!item.optional, out: failed ? out.trim().split('\n')[0].slice(0, 200) : '' };
 }
 
-const setupGuard = (handler) => async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    await handler(req, res, conn, sessions.get(sessionId), sessionId);
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
-};
 
 app.get('/api/setup/detect', setupGuard(async (req, res, conn, session) => {
   res.json(await detectSetup(conn, session));
@@ -5408,7 +5528,7 @@ function start(port = PORT, host = HOST) {
 }
 
 module.exports = { app, server, start, _internals: {
-  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, noteTargetFailure, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
 } };
 

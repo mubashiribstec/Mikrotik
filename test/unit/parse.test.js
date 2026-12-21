@@ -145,3 +145,76 @@ test('item 3: Layer-7 patterns match full domains only', () => {
   assert.equal(X.buildL7Regexp([]), null);
   assert.ok(!/\(youtube\|/.test(X.buildL7Regexp(['youtube.com', 'x.org'])), 'no bare labels in the pattern');
 });
+
+const lbDet = (rosMajor) => ({
+  rosMajor, version: rosMajor === 7 ? '7.16.1' : '6.49.10',
+  wans: [
+    { name: 'ether1', gateway: '100.64.10.1', kind: 'dhcp' },
+    { name: 'pppoe-out1', gateway: 'pppoe-out1', kind: 'pppoe' },
+    { name: 'ether3', gateway: '203.0.113.1', kind: 'static' },
+  ],
+  connected: ['192.168.88.0/24', '100.64.10.0/24'],
+  wanList: new Set(['ether1', 'pppoe-out1']), masqLists: new Set(['WAN']), masqIfaces: new Set(),
+  dhcpDistance: { ether1: '1' }, pppoeDistance: { 'pppoe-out1': '1' }, userDefaults: [],
+});
+
+test('item 5: multi-WAN plan for RouterOS 7 (PCC)', () => {
+  const p = X.buildMultiWanPlan({ method: 'pcc', wans: [{ name: 'ether1', weight: 2 }, { name: 'ether3' }], healthCheck: true }, lbDet(7));
+  const c = p.commands.map(x => x.cmd);
+  assert.ok(c.includes('/routing table add name=xplobox-lb-ether1 fib comment="xplobox-lb"'));
+  assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=100.64.10.1 routing-table=xplobox-lb-ether1 distance=1 check-gateway=ping comment="xplobox-lb-ether1-default"'));
+  assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=203.0.113.1 routing-table=xplobox-lb-ether1 distance=2 check-gateway=ping comment="xplobox-lb-ether1-fallback"'), 'fallback inside the marked table');
+  assert.ok(!c.some(x => / routing-mark=/.test(x)), 'no ROS6 routing-mark on ROS7');
+  // local destinations excluded before classification
+  const iLocal = c.indexOf('/ip firewall mangle add chain=prerouting dst-address-list=xplobox-lb-local action=accept comment="xplobox-lb"');
+  const iPcc = c.findIndex(x => /per-connection-classifier/.test(x));
+  assert.ok(iLocal >= 0 && iLocal < iPcc);
+  assert.ok(c.includes('/ip firewall address-list add list=xplobox-lb-local address=192.168.88.0/24 comment="xplobox-lb"'));
+  // weights: 3 buckets, ether1 gets 2
+  assert.equal(c.filter(x => /both-addresses:3\/[01] .*new-connection-mark=xplobox-lb-ether1 /.test(x)).length, 2);
+  assert.equal(c.filter(x => /both-addresses:3\/2 .*new-connection-mark=xplobox-lb-ether3 /.test(x)).length, 1);
+  // DHCP default route handled by distance, static WAN gets its own route; ether3 not in WAN list → masquerade
+  assert.ok(c.includes('/ip dhcp-client set [find interface="ether1"] default-route-distance=1'));
+  assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=203.0.113.1 distance=2 check-gateway=ping comment="xplobox-lb-ether3-default"'));
+  assert.ok(c.includes('/ip firewall nat add chain=srcnat out-interface=ether3 action=masquerade comment="xplobox-lb-ether3-nat"'));
+  assert.ok(!c.some(x => /out-interface=ether1 action=masquerade/.test(x)), 'ether1 already covered by WAN-list masquerade');
+  // netwatch has real actions
+  const nw = c.find(x => x.startsWith('/tool netwatch add host=1.1.1.1'));
+  assert.match(nw, /down-script="\/ip route disable \[find comment=\\"xplobox-lb-ether1-default\\"\]; \/ip dhcp-client set \[find interface=\\"ether1\\"\] default-route-distance=250"/);
+  assert.match(nw, /up-script="\/ip route enable /);
+  assert.ok(c.includes('/ip route add dst-address=1.1.1.1/32 gateway=100.64.10.1 scope=10 comment="xplobox-lb-ether1-probe"'));
+});
+
+test('item 5: NTH uses passthrough=no and equal shares; RouterOS 6 uses routing-mark', () => {
+  const p = X.buildMultiWanPlan({ method: 'nth', wans: [{ name: 'ether1' }, { name: 'pppoe-out1' }, { name: 'ether3' }] }, lbDet(6));
+  const c = p.commands.map(x => x.cmd);
+  const nth = c.filter(x => / nth=/.test(x));
+  assert.deepEqual(nth.map(x => x.match(/nth=(\d+,\d+)/)[1]), ['3,1', '2,1', '1,1']);
+  assert.ok(nth.every(x => /passthrough=no/.test(x)));
+  assert.ok(!c.some(x => x.startsWith('/routing table')), 'no routing tables on ROS6');
+  assert.ok(c.some(x => /gateway=pppoe-out1 routing-mark=xplobox-lb-pppoe-out1 /.test(x)));
+  assert.ok(c.includes('/interface pppoe-client set [find name="pppoe-out1"] default-route-distance=2'));
+  assert.ok(!c.some(x => /netwatch add/.test(x)), 'no health check unless asked');
+  assert.match(p.notes.join(' '), /RouterOS 6/);
+});
+
+test('item 5: multi-WAN input is validated; gateway never comes from the browser', () => {
+  const d = lbDet(7);
+  const bad = [
+    { method: 'pcc', wans: [{ name: 'ether1' }] },
+    { method: 'balance', wans: [{ name: 'ether1' }, { name: 'ether3' }] },
+    { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether1' }] },
+    { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether9' }] },
+    { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether3"; /system reboot' }] },
+    { method: 'pcc', wans: [{ name: 'ether1', weight: 0 }, { name: 'ether3' }] },
+    { method: 'pcc', wans: [{ name: 'ether1', weight: 99 }, { name: 'ether3' }] },
+    { method: 'pcc', wans: [{ name: 'ether1', weight: '2;x' }, { name: 'ether3' }] },
+  ];
+  for (const b of bad) assert.throws(() => X.buildMultiWanPlan(b, d), (e) => e.status === 400, JSON.stringify(b));
+  const p = X.buildMultiWanPlan({ method: 'failover', wans: [{ name: 'ether1', gateway: '6.6.6.6' }, { name: 'ether3', gateway: '6.6.6.6' }] }, d);
+  assert.ok(!p.commands.some(x => /6\.6\.6\.6/.test(x.cmd)));
+  // failover: no mangle at all
+  assert.ok(!p.commands.some(x => /mangle add/.test(x.cmd)));
+  const noGw = { ...d, wans: [...d.wans, { name: 'lte1', gateway: '', kind: 'unknown' }] };
+  assert.throws(() => X.buildMultiWanPlan({ method: 'pcc', wans: [{ name: 'ether1' }, { name: 'lte1' }] }, noGw), /No gateway detected/);
+});
