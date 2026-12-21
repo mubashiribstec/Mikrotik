@@ -4,7 +4,9 @@ services:
     image: xplobox:latest
     container_name: xplobox
     ports:
-      - "4444:4444"
+      # Only this computer. For phones/tablets use "4444:4444" — but then anyone on this
+      # network can see the router password while you log in over HTTP.
+      - "127.0.0.1:4444:4444"
     environment:
       PORT: 4444
       # Router credentials are entered on the login page; nothing to configure here.

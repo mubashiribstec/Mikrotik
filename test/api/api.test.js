@@ -57,9 +57,92 @@ test('security headers, no CORS, private files not served', async () => {
   assert.equal((await fetch(base + '/vendor/react.production.min.js')).status, 200);
 });
 
-test('health endpoint names the app', async () => {
+test('item 1: health has no version; app-info needs a session', async () => {
   const r = await j('/api/health', { session: null });
-  assert.equal(r.body.app, 'XploBox');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status, 'ok');
+  assert.equal(r.body.version, undefined);
+  assert.ok(!JSON.stringify(r.body).match(/\d+\.\d+\.\d+/), 'no version-like string');
+  assert.equal((await j('/api/app-info', { session: null })).status, 401);
+  assert.match((await j('/api/app-info')).body.version, /^\d+\.\d+\.\d+/);
+});
+
+test('item 1: login validates the router address and limits failures per router', async () => {
+  for (const host of ['1.2.3.4; reboot', 'http://x', 'a b', '-oProxyCommand=x', '', 'x'.repeat(300)]) {
+    assert.equal((await login({ host })).status, 400, host);
+  }
+  // 8 failures against one router lock that router (whichever client tries). The failures are
+  // recorded directly so the per-client limiter (10 / 15 min) doesn't interfere.
+  const { _internals } = require('../../server-enhanced.js');
+  const target = 'locked.invalid';
+  for (let i = 0; i < 8; i++) _internals.noteTargetFailure(target);
+  const last = await j('/api/login', { method: 'POST', session: null, body: { host: 'LOCKED.invalid', port: 22, username: 'a', password: 'b' } });
+  assert.equal(last.status, 429);
+  assert.match(last.body.error, /Too many failed logins/);
+});
+
+test('item 1: WebSocket auth is in the first message, never the URL', async () => {
+  const WebSocket = require('ws');
+  const wsUrl = base.replace('http', 'ws') + '/ws';
+  const closeCode = (ws) => new Promise(res => ws.on('close', (c) => res(c)));
+  // query-string session id → closed
+  const q = new WebSocket(`${wsUrl}?sessionId=${sid}`);
+  assert.equal(await closeCode(q), 4001);
+  // bad first message → closed
+  const b = new WebSocket(wsUrl);
+  b.on('open', () => b.send(JSON.stringify({ action: 'auth', sessionId: 'nope' })));
+  assert.equal(await closeCode(b), 4001);
+  // good first message → auth-ok, then subscribe works
+  const g = new WebSocket(wsUrl);
+  const msgs = [];
+  await new Promise((res, rej) => {
+    g.on('open', () => { g.send(JSON.stringify({ action: 'auth', sessionId: sid })); g.send(JSON.stringify({ action: 'subscribe', endpoint: '/api/system/stats' })); });
+    g.on('message', (m) => { msgs.push(JSON.parse(m).type); if (msgs.length === 2) res(); });
+    g.on('close', (c) => rej(new Error('closed ' + c)));
+  });
+  assert.deepEqual(msgs, ['auth-ok', 'subscribed']);
+  g.close();
+});
+
+test('item 1: /api/discover needs a session unless the request is from this computer', async () => {
+  const lanIp = Object.values(require('os').networkInterfaces()).flat().find(a => a && a.family === 'IPv4' && !a.internal)?.address;
+  if (!lanIp) return; // no non-loopback address in this environment
+  const { app } = require('../../server-enhanced.js');
+  const http = require('http');
+  const lanSrv = http.createServer(app);
+  await new Promise(r => lanSrv.listen(0, lanIp, r));
+  try {
+    const url = `http://${lanIp}:${lanSrv.address().port}/api/discover`;
+    assert.equal((await fetch(url)).status, 401);
+    const ok = await fetch(url, { headers: { 'x-session-id': sid } });
+    assert.equal(ok.status, 200);
+  } finally { lanSrv.close(); }
+});
+
+test('item 1: started without HOST it listens on 127.0.0.1 only', async () => {
+  const { spawn } = require('child_process');
+  const path = require('path');
+  const net = require('net');
+  const port = 40000 + Math.floor(Math.random() * 20000);
+  const env = { ...process.env, PORT: String(port), XPLOBOX_DATA_DIR: require('os').tmpdir() };
+  delete env.HOST;
+  const child = spawn(process.execPath, [path.join(__dirname, '../../server-enhanced.js')], { env });
+  let out = '';
+  try {
+    await new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error('no start: ' + out)), 15000);
+      child.stdout.on('data', d => { out += d; if (/On this computer/.test(out)) { clearTimeout(t); res(); } });
+      child.stderr.on('data', d => { out += d; });
+    });
+    assert.match(out, /Local-only mode/);
+    const tryConnect = (host) => new Promise(res => {
+      const sock = net.connect(port, host, () => { sock.destroy(); res(true); });
+      sock.on('error', () => res(false));
+    });
+    assert.equal(await tryConnect('127.0.0.1'), true);
+    const lanIp = Object.values(require('os').networkInterfaces()).flat().find(a => a && a.family === 'IPv4' && !a.internal)?.address;
+    if (lanIp) assert.equal(await tryConnect(lanIp), false, 'must not listen on ' + lanIp);
+  } finally { child.kill(); }
 });
 
 test('WAN status from the WAN list + DHCP client', async () => {

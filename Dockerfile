@@ -11,6 +11,8 @@ COPY server-enhanced.js build.js xplobox-api-integrated.html ./
 RUN node build.js && mkdir -p /data && chown node:node /data
 
 # Notification settings live here (router passwords are never stored)
+# Inside the container XploBox must listen on all interfaces; who can reach it is decided by
+# the port mapping (docker-compose.yml publishes it on 127.0.0.1 only).
 ENV PORT=4444 HOST=0.0.0.0 XPLOBOX_DATA_DIR=/data
 VOLUME ["/data"]
 EXPOSE 4444

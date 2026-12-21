@@ -11,12 +11,14 @@ function Write-Warn($m) { Write-Host "[!]  $m" -ForegroundColor Yellow }
 function Write-Step($m) { Write-Host ""; Write-Host "==> $m" -ForegroundColor Cyan }
 
 function Read-XploSettings {
-  $s = @{ PORT = '4444'; HOST = '0.0.0.0'; XPLOBOX_DATA_DIR = $ConfigDir }
+  $s = @{ PORT = '4444'; HOST = '127.0.0.1'; LAN_OPT_IN = 'no'; XPLOBOX_DATA_DIR = $ConfigDir }
   if (Test-Path $EnvFile) {
     foreach ($line in Get-Content $EnvFile) {
       if ($line -match '^\s*([A-Z_]+)=(.*)$') { $s[$Matches[1]] = $Matches[2].Trim() }
     }
   }
+  # LAN access is only kept if it was chosen explicitly (-Lan); older installs defaulted to it.
+  if ($s.LAN_OPT_IN -ne 'yes') { $s.HOST = '127.0.0.1' }
   return $s
 }
 

@@ -126,6 +126,7 @@ const loginLimiter = rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
   standardHeaders: true,
   legacyHeaders: false,
+  skipSuccessfulRequests: true, // only failed logins count
   skip: (req) => req.method !== 'POST',
 });
 
@@ -1366,7 +1367,19 @@ function discoverRouters(timeoutMs = 3000) {
 
 const discoverLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Please wait a moment before searching again.' } });
 
+// Loopback = the browser runs on the same computer as XploBox.
+function isLoopbackReq(req) {
+  const a = String(req.socket && req.socket.remoteAddress || '');
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+}
+
+// Discovery lists every MikroTik on the network, so it needs a session — except from this
+// computer itself, where "Find my MikroTik" on the login page has no session yet.
 app.get('/api/discover', discoverLimiter, async (req, res) => {
+  const sid = req.headers['x-session-id'];
+  if (!isLoopbackReq(req) && !(sid && sessions.has(sid))) {
+    return res.status(401).json({ error: 'Log in first. (Searching without logging in only works on the computer running XploBox.)' });
+  }
   try {
     const routers = await discoverRouters(3000);
     routers.sort((a, b) => (a.identity || '').localeCompare(b.identity || ''));
@@ -1377,6 +1390,34 @@ app.get('/api/discover', discoverLimiter, async (req, res) => {
 });
 
 // ========== AUTH ENDPOINTS ==========
+
+// Router address: IPv4, IPv6 or a DNS host name. Rejects spaces, URLs, ports, shell characters.
+function isValidRouterHost(h) {
+  if (typeof h !== 'string') return false;
+  const s = h;
+  if (!s || s.length > 253) return false;
+  if (net.isIP(s)) return true;
+  return /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.?$/.test(s);
+}
+
+// Per-router limit on top of the per-client one: 8 failed logins to the same router in
+// 15 minutes locks that router out of XploBox for the rest of the window, whoever is trying.
+const TARGET_FAIL_LIMIT = 8;
+const TARGET_FAIL_WINDOW = 15 * 60 * 1000;
+const targetFailures = new Map(); // host -> [timestamps]
+function noteTargetFailure(key) {
+  const now = Date.now();
+  const list = (targetFailures.get(key) || []).filter(t => now - t < TARGET_FAIL_WINDOW);
+  list.push(now);
+  targetFailures.set(key, list);
+  if (targetFailures.size > 5000) targetFailures.delete(targetFailures.keys().next().value);
+}
+function targetLockedFor(key) {
+  const now = Date.now();
+  const list = (targetFailures.get(key) || []).filter(t => now - t < TARGET_FAIL_WINDOW);
+  if (list.length < TARGET_FAIL_LIMIT) return 0;
+  return TARGET_FAIL_WINDOW - (now - list[0]);
+}
 
 app.post('/api/login', loginLimiter, async (req, res) => {
   try {
@@ -1391,6 +1432,15 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
     if (host.length > 255 || username.length > 255 || password.length > 255) {
       return res.status(400).json({ error: 'Invalid input length' });
+    }
+
+    if (!isValidRouterHost(host)) {
+      return res.status(400).json({ error: 'Router address must be an IP address (e.g. 192.168.88.1) or a host name.' });
+    }
+    const targetKey = host.trim().toLowerCase();
+    const wait = targetLockedFor(targetKey);
+    if (wait > 0) {
+      return res.status(429).json({ error: `Too many failed logins to ${host}. Wait ${Math.ceil(wait / 60000)} minute(s) and try again.` });
     }
 
     const parsedPort    = parseInt(port,    10);
@@ -1410,9 +1460,11 @@ app.post('/api/login', loginLimiter, async (req, res) => {
       await conn.execute('/system identity print'); // verify credentials work
     } catch (err) {
       try { conn.close(); } catch {}
+      noteTargetFailure(targetKey);
       return res.status(401).json({ error: friendlyConnectError(err, { host, port: useApi ? parsedApiPort : parsedPort, useApi }) });
     }
 
+    targetFailures.delete(targetKey);
     const sessionId = newSecureId();
     const connPort = useApi ? parseInt(apiPort) : parseInt(port);
     sessions.set(sessionId, {
@@ -2282,8 +2334,15 @@ app.get('/api/top-talkers', async (req, res) => {
 
 const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return '0.0.0'; } })();
 
+// Public liveness check: deliberately no version number (don't help anyone fingerprint it).
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', app: 'XploBox', version: APP_VERSION, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+app.get('/api/app-info', (req, res) => {
+  const sid = req.headers['x-session-id'];
+  if (!sid || !sessions.has(sid)) return res.status(401).json({ error: 'Invalid session' });
+  res.json({ app: 'XploBox', version: APP_VERSION });
 });
 
 // ========== ROUTEROS UPDATES ==========
@@ -5121,14 +5180,30 @@ let wsManager;
 // ========== STARTUP ==========
 
 const PORT = parseInt(process.env.PORT, 10) || 4444;
-// HOST=0.0.0.0 (default) lets phones/tablets on your network open XploBox.
-// HOST=127.0.0.1 restricts it to this computer only.
-const HOST = process.env.HOST || '0.0.0.0';
-const server = http.createServer(app);
+// Default: only this computer can open XploBox. The router password travels from the
+// browser to XploBox on every login, so LAN access over plain HTTP is an explicit opt-in.
+const HOST = process.env.HOST || '127.0.0.1';
+const LAN_WARNING = 'Anyone on this network can see the router password while you log in over HTTP.';
+
+// Optional HTTPS with your own certificate: XPLOBOX_TLS_CERT and XPLOBOX_TLS_KEY (PEM files).
+// Never required for localhost. Create a self-signed pair with:
+//   openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=xplobox" -keyout key.pem -out cert.pem
+function createServer() {
+  const certFile = process.env.XPLOBOX_TLS_CERT, keyFile = process.env.XPLOBOX_TLS_KEY;
+  if (certFile && keyFile) {
+    return https.createServer({ cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) }, app);
+  }
+  return http.createServer(app);
+}
+const server = createServer();
+const USING_TLS = server instanceof https.Server;
 const wss = new WebSocket.Server({ server, path: '/ws' });
 
 wsManager = new WebSocketManager(wss);
 
+// WebSocket auth: the session id comes in the FIRST message ({action:'auth', sessionId}),
+// never in the URL, where it would end up in logs, history and Referer headers.
+const WS_AUTH_TIMEOUT = 5000;
 wss.on('connection', (ws, req) => {
   // Refuse cross-site WebSocket connections (another website opened in the browser).
   const origin = req.headers.origin;
@@ -5139,30 +5214,39 @@ wss.on('connection', (ws, req) => {
   }
 
   const url = new URL(req.url, 'http://localhost');
-  const sessionId = url.searchParams.get('sessionId');
-
-  if (!sessionId || !sessions.has(sessionId)) {
-    ws.close(4001, 'Invalid session');
+  if (url.searchParams.has('sessionId')) {
+    ws.close(4001, 'Session id in URL not allowed; send it in the first message');
     return;
   }
 
-  wsManager.addClient(sessionId, ws);
+  let sessionId = null;
   ws.isAlive = true;
+  const authTimer = setTimeout(() => { if (!sessionId) ws.close(4001, 'Authentication timeout'); }, WS_AUTH_TIMEOUT);
+  authTimer.unref();
 
   ws.on('message', (msg) => {
-    try {
-      const data = JSON.parse(msg);
-      if (data.action === 'subscribe') {
-        wsManager.subscribe(sessionId, data.endpoint);
-        ws.send(JSON.stringify({ type: 'subscribed', endpoint: data.endpoint }));
+    let data;
+    try { data = JSON.parse(msg); } catch { return; }
+    if (!sessionId) {
+      if (data && data.action === 'auth' && typeof data.sessionId === 'string' && sessions.has(data.sessionId)) {
+        sessionId = data.sessionId;
+        clearTimeout(authTimer);
+        ws.sessionId = sessionId;
+        wsManager.addClient(sessionId, ws);
+        ws.send(JSON.stringify({ type: 'auth-ok' }));
+      } else {
+        ws.close(4001, 'Invalid session');
       }
-    } catch (err) {
-      console.error('WS message error:', err.message);
+      return;
+    }
+    if (data.action === 'subscribe' && typeof data.endpoint === 'string') {
+      wsManager.subscribe(sessionId, data.endpoint);
+      ws.send(JSON.stringify({ type: 'subscribed', endpoint: data.endpoint }));
     }
   });
 
   ws.on('pong', () => { ws.isAlive = true; });
-  ws.on('close', () => { wsManager.removeClient(sessionId, ws); });
+  ws.on('close', () => { clearTimeout(authTimer); if (sessionId) wsManager.removeClient(sessionId, ws); });
   ws.on('error', (err) => { console.error('WS error:', err.message); });
 });
 
@@ -5173,6 +5257,8 @@ function lanAddresses() {
   }
   return out;
 }
+
+function isLoopbackHost(h) { return h === '127.0.0.1' || h === 'localhost' || h === '::1'; }
 
 function start(port = PORT, host = HOST) {
   // Heartbeat: drop dead connections
@@ -5189,12 +5275,15 @@ function start(port = PORT, host = HOST) {
     server.once('error', reject);
     server.listen(port, host, () => {
       const actual = server.address().port;
+      const scheme = USING_TLS ? 'https' : 'http';
       console.log(`XploBox is running.`);
-      console.log(`  On this computer:  http://localhost:${actual}`);
-      if (host === '0.0.0.0' || host === '::') {
-        for (const ip of lanAddresses()) console.log(`  On your network:   http://${ip}:${actual}`);
+      console.log(`  On this computer:  ${scheme}://localhost:${actual}`);
+      if (isLoopbackHost(host)) {
+        console.log('  Local-only mode: other devices cannot open it. (Use HOST=0.0.0.0 or install --lan for phones/tablets.)');
       } else {
-        console.log(`  (Local-only mode: HOST=${host})`);
+        const ips = (host === '0.0.0.0' || host === '::') ? lanAddresses() : [host];
+        for (const ip of ips) console.log(`  On your network:   ${scheme}://${ip}:${actual}`);
+        if (!USING_TLS) console.warn(`  WARNING: LAN mode over HTTP. ${LAN_WARNING}`);
       }
       resolve(server);
     });
@@ -5202,7 +5291,7 @@ function start(port = PORT, host = HOST) {
 }
 
 module.exports = { app, server, start, _internals: {
-  rosEscape, rosToken, normMac, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, isValidRouterHost, noteTargetFailure, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
 } };
 

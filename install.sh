@@ -3,8 +3,9 @@
 #
 #   ./install.sh                 install and start XploBox in the background
 #   ./install.sh --service       also start it automatically at boot (systemd, Linux)
-#   ./install.sh --local-only    only this computer can open it (no phones/tablets)
-#   ./install.sh --lan           phones/tablets on your network can open it (default)
+#   ./install.sh --local-only    only this computer can open it (default)
+#   ./install.sh --lan           phones/tablets on your network can open it too. WARNING: anyone on
+#                                this network can see the router password while you log in over HTTP.
 #   ./install.sh --port 8080     use another port (default 4444)
 #   ./install.sh --no-start      install only
 #
@@ -17,11 +18,12 @@ ENV_FILE="$CONFIG_DIR/xplobox.env"
 NODE_MIN=20
 NODE_WANT=24
 
-PORT=4444; HOST=0.0.0.0; SERVICE=0; START=1; YES=0
-# Re-running keeps the port/access you chose last time unless you pass new options
+PORT=4444; HOST=127.0.0.1; SERVICE=0; START=1; YES=0
+# Re-running keeps the port you chose last time. LAN access is kept only if it was chosen
+# explicitly with --lan (LAN_OPT_IN=yes); older installs that were on LAN by default go local.
 if [ -f "$ENV_FILE" ]; then
-  OLD_PORT="$(sed -n 's/^PORT=//p' "$ENV_FILE")"; OLD_HOST="$(sed -n 's/^HOST=//p' "$ENV_FILE")"
-  PORT="${OLD_PORT:-$PORT}"; HOST="${OLD_HOST:-$HOST}"
+  OLD_PORT="$(sed -n 's/^PORT=//p' "$ENV_FILE")"; PORT="${OLD_PORT:-$PORT}"
+  if grep -q '^LAN_OPT_IN=yes' "$ENV_FILE"; then HOST="$(sed -n 's/^HOST=//p' "$ENV_FILE")"; HOST="${HOST:-127.0.0.1}"; fi
 fi
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,7 +33,7 @@ while [ $# -gt 0 ]; do
     --port)       PORT="${2:?--port needs a number}"; shift ;;
     --no-start)   START=0 ;;
     -y|--yes)     YES=1 ;;
-    -h|--help)    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)"; exit 2 ;;
   esac
   shift
@@ -110,6 +112,7 @@ cat > "$ENV_FILE" <<EOF
 # XploBox settings. Change and run ./stop.sh && ./start.sh (or restart the service).
 PORT=$PORT
 HOST=$HOST
+LAN_OPT_IN=$([ "$HOST" = "127.0.0.1" ] && echo no || echo yes)
 XPLOBOX_DATA_DIR=$CONFIG_DIR
 EOF
 # keep notification settings from an older install
@@ -160,6 +163,9 @@ if [ "$HOST" != "127.0.0.1" ]; then
   for ip in $( (hostname -I 2>/dev/null || ipconfig getifaddr en0 2>/dev/null || true) | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | grep -v '^127\.' | head -3); do
     echo "  On your network:    http://$ip:$PORT   (phones, tablets)"
   done
+  echo "${Y}  WARNING: Anyone on this network can see the router password while you log in over HTTP.${N}"
+else
+  echo "  Only this computer can open it. For phones/tablets: ./install.sh --lan"
 fi
 echo
 echo "Log in with your MikroTik's address (usually 192.168.88.1), username and password."

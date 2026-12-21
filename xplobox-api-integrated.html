@@ -282,6 +282,9 @@ const A = {
   ui: 'Inter, "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif',
 };
 
+// True when this page was opened from another device over plain HTTP (LAN mode without TLS).
+const IS_PLAIN_LAN = window.location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(window.location.hostname);
+
 // ========== WEBSOCKET MANAGER ==========
 
 class WebSocketManagerClass {
@@ -299,10 +302,12 @@ class WebSocketManagerClass {
   connect() {
     try {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/ws?sessionId=${this.sessionId}`;
+      // The session id goes in the first message, never in the URL.
+      const url = `${protocol}//${window.location.host}/ws`;
 
       this.ws = new WebSocket(url);
       this.ws.onopen = () => {
+        this.ws.send(JSON.stringify({ action: 'auth', sessionId: this.sessionId }));
         this.isConnected = true;
         this.reconnectAttempts = 0;
         for (const endpoint of this.subscriptions.keys()) {
@@ -1647,7 +1652,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             </div>
             <div>
               <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>XploBox</div>
-              <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>easy mikrotik manager · v0.4.0</div>
+              <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>easy mikrotik manager</div>
             </div>
           </div>
 
@@ -1704,6 +1709,12 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
 
           <div style={{ fontSize: 11, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Connect to</div>
           <div style={{ fontSize: 22, fontWeight: 600, marginTop: 4, marginBottom: 24, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{deviceLabel}</div>
+
+          {IS_PLAIN_LAN && (
+            <div role="alert" style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, fontSize: 12, background: 'rgba(245,158,11,0.1)', color: 'var(--warn-text)', border: '1px solid rgba(245,158,11,0.3)' }}>
+              <b>LAN mode over HTTP.</b> Anyone on this network can see the router password while you log in over HTTP. Use XploBox on the computer it runs on, or set up HTTPS (see README).
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <ALabeledField label="Host" sub="ip address or hostname" value={host} onChange={e => { setHost(e.target.value); setActiveIdx(null); }} mono />
@@ -6224,7 +6235,7 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
   const setStartPage = (v) => { setStartPageState(v); Prefs.set('startPage', v); };
   const setConfirmDel = (v) => { setConfirmDelState(v); Prefs.set('confirmDestructive', v); };
   const setTheme = (v) => { setThemePref(v); Theme.set(v); };
-  React.useEffect(() => { fetch('/api/health').then(r => r.json()).then(d => setAppVersion(d.version || '')).catch(() => {}); }, []);
+  React.useEffect(() => { API.call(sessionId, '/api/app-info').then(d => setAppVersion(d.version || '')).catch(() => {}); }, [sessionId]);
   // connection fields
   const [host, setHost]         = React.useState(router?.host || '');
   const [port, setPort]         = React.useState(router?.port || 22);

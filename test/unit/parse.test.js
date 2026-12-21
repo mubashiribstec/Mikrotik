@@ -117,3 +117,9 @@ test('buildGuestPlan: refuses the internet port; rules go first in reverse', () 
   assert.match(fw[0], /chain=forward/); // added first → ends up last of the four
   assert.match(fw[3], /dst-port=53,67 action=accept/);
 });
+
+test('item 1: router address validation', () => {
+  const { isValidRouterHost } = X;
+  for (const ok of ['192.168.88.1', 'fe80::1', 'router.lan', 'my-router', 'a.b.c.d.example.com']) assert.equal(isValidRouterHost(ok), true, ok);
+  for (const bad of ['', ' 1.2.3.4', '1.2.3.4 ', 'a;b', 'http://x', '-oProxy', 'a..b', 'x'.repeat(254), 'a b', '$(id)']) assert.equal(isValidRouterHost(bad), false, bad);
+});

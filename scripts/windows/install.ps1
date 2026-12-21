@@ -1,7 +1,9 @@
 # XploBox - Easy MikroTik Manager: Windows installer.
 #   install.bat                 install, add shortcuts, start XploBox
 #   install.bat -Autostart      also start XploBox when you sign in to Windows
-#   install.bat -LocalOnly      only this PC can open it (no phones/tablets)
+#   install.bat -LocalOnly      only this PC can open it (default)
+#   install.bat -Lan            phones/tablets on your network can open it too. WARNING: anyone on
+#                               this network can see the router password while you log in over HTTP.
 #   install.bat -Port 8080      use another port (default 4444)
 #   install.bat -NoStart        install only
 # XploBox never asks for or stores your router password: you log in on the web page.
@@ -55,10 +57,12 @@ $s = Read-XploSettings   # keep what was chosen last time unless options say oth
 if ($Port -gt 0) { $s.PORT = "$Port" }
 if ($LocalOnly) { $s.HOST = '127.0.0.1' }
 if ($Lan) { $s.HOST = '0.0.0.0' }
+$s.LAN_OPT_IN = if ($s.HOST -eq '127.0.0.1') { 'no' } else { 'yes' }
 @(
   '# XploBox settings. Change them, then run stop.bat and start.bat.',
   "PORT=$($s.PORT)",
   "HOST=$($s.HOST)",
+  "LAN_OPT_IN=$($s.LAN_OPT_IN)",
   "XPLOBOX_DATA_DIR=$ConfigDir"
 ) | Set-Content -Path $EnvFile -Encoding ASCII
 $oldNotif = Join-Path $AppDir 'notif-config.json'
@@ -116,6 +120,9 @@ if ($s.HOST -ne '127.0.0.1') {
   Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
     Select-Object -First 3 | ForEach-Object { Write-Host "  On your network:   http://$($_.IPAddress):$($s.PORT)   (phones, tablets)" }
+  Write-Warn 'Anyone on this network can see the router password while you log in over HTTP.'
+} else {
+  Write-Host '  Only this PC can open it. For phones/tablets: install.bat -Lan'
 }
 Write-Host ''
 Write-Host "Log in with your MikroTik's address (usually 192.168.88.1), username and password."
