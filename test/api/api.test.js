@@ -145,6 +145,43 @@ test('item 1: started without HOST it listens on 127.0.0.1 only', async () => {
   } finally { child.kill(); }
 });
 
+test('item 2: L2TP never uses a built-in secret; generated once or 12+ chars; PPTP needs acknowledgement', async () => {
+  router.log.length = 0;
+  // too short → refused
+  let r = await j('/api/vpn/l2tp/toggle', { method: 'POST', body: { enabled: true, ipsecSecret: 'short' } });
+  assert.equal(r.status, 400);
+  assert.equal(sent(/l2tp-server server set enabled=yes/).length, 0);
+  // empty → generated, returned once, sent to the router
+  r = await j('/api/vpn/l2tp/toggle', { method: 'POST', body: { enabled: true } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.generatedSecret, /^[A-Za-z0-9_-]{24}$/);
+  assert.ok(sent(/ipsec-secret=/).some(c => c.includes(`ipsec-secret="${r.body.generatedSecret}"`)));
+  assert.ok(!router.log.some(c => /vpnsecret/.test(c)));
+  // user-provided → used as is, not echoed back
+  r = await j('/api/vpn/l2tp/toggle', { method: 'POST', body: { enabled: true, ipsecSecret: 'correct-horse-battery' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.generatedSecret, undefined);
+  // bad pool address → 400, nothing sent
+  const before = router.log.length;
+  r = await j('/api/vpn/l2tp/toggle', { method: 'POST', body: { enabled: true, remoteStart: '10.1.0.10;/system reboot' } });
+  assert.equal(r.status, 400);
+  assert.equal(router.log.length, before);
+  // router failure → honest 500
+  router.failOn.push(/l2tp-server server set enabled=yes/);
+  r = await j('/api/vpn/l2tp/toggle', { method: 'POST', body: { enabled: true } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /injected test failure/);
+  assert.ok(!/ipsec-secret/.test(r.body.error), 'error must not echo the command');
+  // PPTP: refused without acknowledgement
+  r = await j('/api/vpn/pptp/toggle', { method: 'POST', body: { enabled: true } });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.needsAcknowledge, true);
+  assert.match(r.body.error, /broken/);
+  r = await j('/api/vpn/pptp/toggle', { method: 'POST', body: { enabled: true, acknowledgeInsecure: true } });
+  assert.equal(r.status, 200);
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

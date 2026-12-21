@@ -90,6 +90,8 @@ function rosToken(val, maxLen = 64) {
   return s;
 }
 
+const ipv4Re = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+
 // Normalise a MAC address to AA:BB:CC:DD:EE:FF, or null if it isn't one.
 function normMac(val) {
   const s = String(val || '').trim().replace(/-/g, ':').toUpperCase();
@@ -2587,8 +2589,33 @@ app.post('/api/users/set-password', async (req, res) => {
 // RouterOS sends errors as stdout text (conn.execute always resolves).
 // This detects RouterOS application errors in command output.
 function rosError(output) {
-  return /^\s*(failure|bad command|no such item|syntax error|input does not match|invalid value)/im.test(output);
+  return /^\s*(failure|bad command|no such item|syntax error|input does not match|invalid value|expected |ambiguous value|not enough permissions|value of .* out of range|missing value|unknown parameter|already have|couldn't|could not|cannot )/im.test(String(output || ''));
 }
+
+// A RouterOS command that the router refused. The message is the router's own first error
+// line, never the command (which can contain passwords or secrets).
+class RouterError extends Error {
+  constructor(message, step) { super(message); this.name = 'RouterError'; this.step = step; }
+}
+function rosErrorLine(output) {
+  const line = String(output || '').split('\n').map(l => l.trim()).find(l => rosError(l));
+  return (line || 'the router refused the command').replace(/^failure:\s*/i, '').slice(0, 200);
+}
+// Run a command; throw RouterError if RouterOS reports an error. `step` is a human label.
+async function rosRun(conn, cmd, step) {
+  const out = await conn.execute(cmd);
+  if (rosError(out)) throw new RouterError(`${step ? step + ': ' : ''}${rosErrorLine(out)}`, step);
+  return out;
+}
+// Honest error response for handlers: 401 for a dead session, 400 for bad input,
+// 500 for router failures. Never echoes the command.
+function sendError(res, err) {
+  const msg = String(err && err.message || err);
+  if (/Invalid or expired session/.test(msg)) return res.status(401).json({ error: msg });
+  if (err && err.status === 400) return res.status(400).json({ error: msg });
+  return res.status(500).json({ error: msg });
+}
+function badInput(message) { const e = new Error(message); e.status = 400; return e; }
 
 // Server-authoritative domain lists — never trust client-sent domains.
 // match-subdomain=yes (RouterOS 7.6+) covers all subdomains per entry.
@@ -3093,36 +3120,47 @@ app.post('/api/vpn/wireguard/create', async (req, res) => {
   }
 });
 
-// ========== VPN — PPTP SERVER ==========
+// ========== VPN — PPTP / L2TP SERVERS ==========
+
+// Validated pool settings shared by PPTP and L2TP.
+function pppPoolArgs(body, defaults) {
+  const localAddress = body.localAddress || defaults.localAddress;
+  const remoteStart = body.remoteStart || defaults.remoteStart;
+  const remoteEnd = body.remoteEnd || defaults.remoteEnd;
+  for (const [k, v] of Object.entries({ localAddress, remoteStart, remoteEnd })) {
+    if (typeof v !== 'string' || !ipv4Re.test(v)) throw badInput(`${k} must be an IPv4 address`);
+  }
+  if (ipToInt(remoteStart) > ipToInt(remoteEnd)) throw badInput('Pool start must be before pool end');
+  return { localAddress, remoteStart, remoteEnd };
+}
+
+async function setupPppServer(conn, kind, { localAddress, remoteStart, remoteEnd }) {
+  const pool = `${kind}-pool`, prof = `${kind}-profile`;
+  const poolOut = await conn.execute(`/ip pool add name="${pool}" ranges=${remoteStart}-${remoteEnd}`);
+  if (rosError(poolOut)) await rosRun(conn, `/ip pool set [find name="${pool}"] ranges=${remoteStart}-${remoteEnd}`, 'IP pool');
+  const profOut = await conn.execute(`/ppp profile add name="${prof}" local-address=${localAddress} remote-address=${pool} use-encryption=yes`);
+  if (rosError(profOut)) await rosRun(conn, `/ppp profile set [find name="${prof}"] local-address=${localAddress} remote-address=${pool} use-encryption=yes`, 'PPP profile');
+}
+
+const PPTP_WARNING = 'PPTP is broken encryption (MS-CHAPv2): anyone who captures the traffic can recover the password and read the VPN. Use WireGuard or L2TP/IPsec instead.';
 
 app.post('/api/vpn/pptp/toggle', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { enabled, localAddress = '10.0.0.1', remoteStart = '10.0.0.10', remoteEnd = '10.0.0.20' } = req.body;
     const conn = getConnection(sessionId);
-    if (enabled) {
-      // Create IP pool if needed
-      const poolOut = await conn.execute(`/ip pool add name="pptp-pool" ranges=${remoteStart}-${remoteEnd}`);
-      if (rosError(poolOut)) {
-        await conn.execute(`/ip pool set [find name="pptp-pool"] ranges=${remoteStart}-${remoteEnd}`);
+    if (req.body.enabled) {
+      if (req.body.acknowledgeInsecure !== true) {
+        return res.status(400).json({ error: PPTP_WARNING, needsAcknowledge: true });
       }
-      // Create PPP profile
-      const profOut = await conn.execute(`/ppp profile add name="pptp-profile" local-address=${localAddress} remote-address=pptp-pool use-encryption=yes`);
-      if (rosError(profOut)) {
-        await conn.execute(`/ppp profile set [find name="pptp-profile"] local-address=${localAddress} remote-address=pptp-pool use-encryption=yes`);
-      }
-      // Enable PPTP server
-      await conn.execute('/interface pptp-server server set enabled=yes default-profile=pptp-profile');
-      res.json({ success: true, message: 'PPTP server enabled' });
+      await setupPppServer(conn, 'pptp', pppPoolArgs(req.body, { localAddress: '10.0.0.1', remoteStart: '10.0.0.10', remoteEnd: '10.0.0.20' }));
+      await rosRun(conn, '/interface pptp-server server set enabled=yes default-profile=pptp-profile', 'Enable PPTP');
+      res.json({ success: true, message: 'PPTP server enabled', warning: PPTP_WARNING });
     } else {
-      await conn.execute('/interface pptp-server server set enabled=no');
+      await rosRun(conn, '/interface pptp-server server set enabled=no', 'Disable PPTP');
       res.json({ success: true, message: 'PPTP server disabled' });
     }
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.post('/api/vpn/pptp/user/add', async (req, res) => {
@@ -3131,44 +3169,42 @@ app.post('/api/vpn/pptp/user/add', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const { name, password, profile = 'pptp-profile' } = req.body;
     if (!name || !password) return res.status(400).json({ error: 'name and password required' });
+    if (typeof name !== 'string' || typeof password !== 'string' || name.length > 64 || password.length > 128) return res.status(400).json({ error: 'Invalid name or password' });
     const conn = getConnection(sessionId);
     const safeProfile = rosToken(profile) || 'pptp-profile';
-    const out = await conn.execute(`/ppp secret add name="${rosEscape(name)}" password="${rosEscape(password)}" service=pptp profile=${safeProfile}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] || 'Failed to add user' });
+    await rosRun(conn, `/ppp secret add name="${rosEscape(name)}" password="${rosEscape(password)}" service=pptp profile=${safeProfile}`, 'Add user');
     res.json({ success: true, message: `PPTP user "${name}" added` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
-// ========== VPN — L2TP SERVER ==========
+// L2TP/IPsec pre-shared key: never a built-in default. The user types one (12+ characters)
+// or XploBox generates one and shows it once.
+function newIpsecSecret() { return crypto.randomBytes(18).toString('base64url'); } // 24 chars
+function checkIpsecSecret(v) {
+  if (typeof v !== 'string' || v.length < 12 || v.length > 128) return 'The IPsec secret must be 12–128 characters.';
+  if (/[\x00-\x1f\x7f]/.test(v)) return 'The IPsec secret cannot contain control characters.';
+  return null;
+}
 
 app.post('/api/vpn/l2tp/toggle', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { enabled, ipsecSecret = 'vpnsecret', localAddress = '10.1.0.1', remoteStart = '10.1.0.10', remoteEnd = '10.1.0.20' } = req.body;
     const conn = getConnection(sessionId);
-    if (enabled) {
-      const poolOut = await conn.execute(`/ip pool add name="l2tp-pool" ranges=${remoteStart}-${remoteEnd}`);
-      if (rosError(poolOut)) {
-        await conn.execute(`/ip pool set [find name="l2tp-pool"] ranges=${remoteStart}-${remoteEnd}`);
-      }
-      const profOut = await conn.execute(`/ppp profile add name="l2tp-profile" local-address=${localAddress} remote-address=l2tp-pool use-encryption=yes`);
-      if (rosError(profOut)) {
-        await conn.execute(`/ppp profile set [find name="l2tp-profile"] local-address=${localAddress} remote-address=l2tp-pool use-encryption=yes`);
-      }
-      await conn.execute(`/interface l2tp-server server set enabled=yes default-profile=l2tp-profile use-ipsec=yes ipsec-secret="${rosEscape(ipsecSecret)}"`);
-      res.json({ success: true, message: 'L2TP/IPsec server enabled' });
+    if (req.body.enabled) {
+      let { ipsecSecret } = req.body;
+      let generated = null;
+      if (ipsecSecret === undefined || ipsecSecret === null || ipsecSecret === '') { ipsecSecret = generated = newIpsecSecret(); }
+      const bad = checkIpsecSecret(ipsecSecret);
+      if (bad) return res.status(400).json({ error: bad });
+      await setupPppServer(conn, 'l2tp', pppPoolArgs(req.body, { localAddress: '10.1.0.1', remoteStart: '10.1.0.10', remoteEnd: '10.1.0.20' }));
+      await rosRun(conn, `/interface l2tp-server server set enabled=yes default-profile=l2tp-profile use-ipsec=yes ipsec-secret="${rosEscape(ipsecSecret)}"`, 'Enable L2TP/IPsec');
+      res.json({ success: true, message: 'L2TP/IPsec server enabled', ...(generated ? { generatedSecret: generated } : {}) });
     } else {
-      await conn.execute('/interface l2tp-server server set enabled=no');
+      await rosRun(conn, '/interface l2tp-server server set enabled=no', 'Disable L2TP');
       res.json({ success: true, message: 'L2TP/IPsec server disabled' });
     }
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.post('/api/vpn/l2tp/user/add', async (req, res) => {
@@ -3177,15 +3213,12 @@ app.post('/api/vpn/l2tp/user/add', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const { name, password, profile = 'l2tp-profile' } = req.body;
     if (!name || !password) return res.status(400).json({ error: 'name and password required' });
+    if (typeof name !== 'string' || typeof password !== 'string' || name.length > 64 || password.length > 128) return res.status(400).json({ error: 'Invalid name or password' });
     const conn = getConnection(sessionId);
     const safeProfile = rosToken(profile) || 'l2tp-profile';
-    const out = await conn.execute(`/ppp secret add name="${rosEscape(name)}" password="${rosEscape(password)}" service=l2tp profile=${safeProfile}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] || 'Failed to add user' });
+    await rosRun(conn, `/ppp secret add name="${rosEscape(name)}" password="${rosEscape(password)}" service=l2tp profile=${safeProfile}`, 'Add user');
     res.json({ success: true, message: `L2TP user "${name}" added` });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 app.get('/api/vpn/ppp-secrets', async (req, res) => {
@@ -4302,7 +4335,6 @@ const DNS_PRESETS = {
   isp:        { label: 'Use my internet provider\'s DNS',         servers: '' },
 };
 
-const ipv4Re = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 function ipToInt(ip) { return ip.split('.').reduce((a, o) => ((a << 8) + parseInt(o, 10)) >>> 0, 0); }
 function intToIp(n) { return [24, 16, 8, 0].map(s => (n >>> s) & 255).join('.'); }
 function parseCidr(cidr) {

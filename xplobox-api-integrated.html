@@ -969,7 +969,7 @@ const XploBoxMark = ({ size = 16, color = 'currentColor' }) => (
   </svg>
 );
 
-const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = false, style: styleProp }) => (
+const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = false, placeholder, style: styleProp }) => (
   <label style={{ display: 'flex', flexDirection: 'column', gap: 6, ...styleProp }}>
     <span style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
       <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
@@ -979,6 +979,7 @@ const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = fals
       type={type}
       value={value}
       onChange={onChange}
+      placeholder={placeholder}
       style={{
         padding: '9px 11px', background: A.surface, border: `1px solid rgba(var(--ink),0.12)`,
         borderRadius: 9, fontFamily: mono || type === 'password' ? A.mono : A.ui,
@@ -3831,7 +3832,8 @@ const VpnScreen = ({ sessionId }) => {
   const [l2tpLocal, setL2tpLocal]   = React.useState('10.1.0.1');
   const [l2tpStart, setL2tpStart]   = React.useState('10.1.0.10');
   const [l2tpEnd, setL2tpEnd]       = React.useState('10.1.0.20');
-  const [l2tpSecret, setL2tpSecret] = React.useState('vpnsecret');
+  const [l2tpSecret, setL2tpSecret] = React.useState(''); // empty → XploBox generates one
+  const [shownSecret, setShownSecret] = React.useState(null); // generated secret, shown once
   const [pppUser, setPppUser]   = React.useState('');
   const [pppPass, setPppPass]   = React.useState('');
   const [pppSecrets, setPppSecrets] = React.useState([]);
@@ -3898,7 +3900,11 @@ const VpnScreen = ({ sessionId }) => {
   const handlePptpToggle = async () => {
     setServerMsg('Applying…');
     try {
-      const r = await API.togglePptpServer(sessionId, !pptpEnabled, { localAddress: pptpLocal, remoteStart: pptpStart, remoteEnd: pptpEnd });
+      if (!pptpEnabled) {
+        const ok = await UI.confirm('PPTP is broken encryption (MS-CHAPv2): anyone who captures the traffic can recover the password and read the VPN. Use WireGuard or L2TP/IPsec instead. Enable PPTP anyway?', { title: 'PPTP is not secure', okLabel: 'Enable anyway', destructive: false });
+        if (!ok) { setServerMsg(''); return; }
+      }
+      const r = await API.togglePptpServer(sessionId, !pptpEnabled, { localAddress: pptpLocal, remoteStart: pptpStart, remoteEnd: pptpEnd, acknowledgeInsecure: !pptpEnabled });
       setPptpEnabled(!pptpEnabled);
       setServerMsg('✓ ' + r.message);
       await load();
@@ -3909,7 +3915,10 @@ const VpnScreen = ({ sessionId }) => {
   const handleL2tpToggle = async () => {
     setServerMsg('Applying…');
     try {
-      const r = await API.toggleL2tpServer(sessionId, !l2tpEnabled, { localAddress: l2tpLocal, remoteStart: l2tpStart, remoteEnd: l2tpEnd, ipsecSecret: l2tpSecret });
+      if (!l2tpEnabled && l2tpSecret && l2tpSecret.length < 12) { setServerMsg('✗ The IPsec secret must be at least 12 characters (or leave it empty to generate one).'); return; }
+      const r = await API.toggleL2tpServer(sessionId, !l2tpEnabled, { localAddress: l2tpLocal, remoteStart: l2tpStart, remoteEnd: l2tpEnd, ipsecSecret: l2tpSecret || undefined });
+      if (r.generatedSecret) setShownSecret(r.generatedSecret);
+      setL2tpSecret('');
       setL2tpEnabled(!l2tpEnabled);
       setServerMsg('✓ ' + r.message);
       await load();
@@ -4078,7 +4087,7 @@ const VpnScreen = ({ sessionId }) => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 600, color: A.text }}>PPTP Server</div>
-                    <div style={{ fontSize: 11, color: A.textFaint }}>Legacy VPN — not recommended for production</div>
+                    <div style={{ fontSize: 11, color: 'var(--bad-text)' }}>Not secure: PPTP encryption is broken. Use WireGuard or L2TP/IPsec.</div>
                   </div>
                   <ABtn kind={pptpEnabled ? 'danger' : 'primary'} onClick={handlePptpToggle}>{pptpEnabled ? 'Disable' : 'Enable'}</ABtn>
                 </div>
@@ -4141,8 +4150,18 @@ const VpnScreen = ({ sessionId }) => {
                   <ALabeledField label="Local address" value={l2tpLocal} onChange={e => setL2tpLocal(e.target.value)} mono style={{ flex: '1 1 120px' }} />
                   <ALabeledField label="Remote pool start" value={l2tpStart} onChange={e => setL2tpStart(e.target.value)} mono style={{ flex: '1 1 120px' }} />
                   <ALabeledField label="Remote pool end" value={l2tpEnd} onChange={e => setL2tpEnd(e.target.value)} mono style={{ flex: '1 1 120px' }} />
-                  <ALabeledField label="IPsec shared secret" value={l2tpSecret} onChange={e => setL2tpSecret(e.target.value)} mono style={{ flex: '2 1 200px' }} />
+                  <ALabeledField label="IPsec shared secret" sub="12+ characters · leave empty to generate" placeholder="generate a strong secret" type="password" value={l2tpSecret} onChange={e => setL2tpSecret(e.target.value)} mono style={{ flex: '2 1 200px' }} />
                 </div>
+                {shownSecret && (
+                  <div role="alert" style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', fontSize: 12 }}>
+                    <div style={{ fontWeight: 600, color: 'var(--warn-text)', marginBottom: 6 }}>IPsec secret — copy it now, it will not be shown again</div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <code style={{ fontFamily: A.mono, fontSize: 13, userSelect: 'all', wordBreak: 'break-all' }}>{shownSecret}</code>
+                      <ABtn kind="secondary" onClick={() => { navigator.clipboard?.writeText(shownSecret).then(() => UI.toast('Copied', 'good'), () => {}); }}>Copy</ABtn>
+                      <ABtn kind="ghost" onClick={() => setShownSecret(null)}>I saved it</ABtn>
+                    </div>
+                  </div>
+                )}
                 {serverMsg && <div style={{ fontSize: 11, marginTop: 10, color: serverMsg.includes('✓') ? A.good : A.bad }}>{serverMsg}</div>}
               </ACard>
 

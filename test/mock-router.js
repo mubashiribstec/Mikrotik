@@ -55,6 +55,8 @@ function defaultConfig() {
       { _flags: 'DAc', 'dst-address': '192.168.88.0/24', gateway: 'bridge', 'immediate-gw': 'bridge', distance: '0' },
     ],
     '/ip pool': [{ name: 'default-dhcp', ranges: '192.168.88.10-192.168.88.254' }],
+    '/ppp profile': [{ name: 'default' }, { name: 'default-encryption' }],
+    '/ppp secret': [],
     '/ip dhcp-server': [{ name: 'defconf', interface: 'bridge', 'address-pool': 'default-dhcp', 'lease-time': '30m' }],
     '/ip dhcp-server network': [{ address: '192.168.88.0/24', gateway: '192.168.88.1', 'dns-server': '192.168.88.1', comment: 'defconf' }],
     '/ip dhcp-server lease': [
@@ -208,8 +210,12 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     return out;
   }
 
+  // Tests can make the router refuse commands: router.failOn.push(/regex/).
+  const failOn = [];
+
   function run(cmd) {
     const c = cmd.trim();
+    if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
     const bk = c.match(/^\/system backup save name=(\S+)/);
     if (bk) { config['/file'].push({ name: `${bk[1]}.backup`, type: 'backup', size: '345.1KiB' }); return 'Configuration backup saved\n'; }
@@ -313,7 +319,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, user: USER, password: PASS,
+        port: actual, host, log, config, failOn, user: USER, password: PASS,
         close: () => new Promise(r => server.close(() => r())),
       });
     });
