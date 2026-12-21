@@ -342,6 +342,21 @@ test('item 5: multi-WAN apply / preview / rollback / remove against the mock', a
   cfg['/ip address'] = cfg['/ip address'].filter(d => d.interface !== 'sfp-sfpplus1');
 });
 
+test('item 9: logo files are served unchanged; nothing else under /brand', async () => {
+  const fs = require('fs'); const path = require('path');
+  for (const [url, file] of [['/favicon.ico', 'favicon.ico'], ['/brand/xplobox-favicon-32.png', 'xplobox-favicon-32.png'], ['/brand/xplobox-apple-touch-icon-180.png', 'xplobox-apple-touch-icon-180.png'], ['/brand/xplobox-logo-transparent-1024.png', 'xplobox-logo-transparent-1024.png']]) {
+    const r = await fetch(base + url);
+    assert.equal(r.status, 200, url);
+    const got = Buffer.from(await r.arrayBuffer());
+    assert.ok(got.equals(fs.readFileSync(path.join(__dirname, '../../assets/brand', file))), url + ' must be byte-identical');
+  }
+  assert.equal((await fetch(base + '/brand/LOGO-PACK.md')).status, 404);
+  assert.equal((await fetch(base + '/brand/..%2Fserver-enhanced.js')).status, 404);
+  const html = await (await fetch(base + '/')).text();
+  assert.match(html, /rel="icon" href="\/favicon.ico"/);
+  assert.match(html, /rel="apple-touch-icon"/);
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

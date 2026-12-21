@@ -5257,6 +5257,16 @@ app.get('/vendor/:file', (req, res) => {
   res.sendFile(f);
 });
 
+// Logo files from the XploBox logo pack, served unchanged.
+const BRAND_DIR = path.join(__dirname, 'assets', 'brand');
+const BRAND_FILES = new Set(['favicon.ico', 'xplobox-favicon-32.png', 'xplobox-apple-touch-icon-180.png', 'xplobox-logo-transparent-1024.png', 'xplobox-icon-512.png']);
+app.get('/favicon.ico', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=86400'); res.sendFile(path.join(BRAND_DIR, 'favicon.ico')); });
+app.get('/brand/:file', (req, res) => {
+  if (!BRAND_FILES.has(req.params.file)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(BRAND_DIR, req.params.file));
+});
+
 const APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",

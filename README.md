@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/brand/xplobox-logo-master-1600.png" alt="XploBox logo" width="200" /></p>
+
 # XploBox — Easy MikroTik Manager
 
 XploBox is management software for MikroTik devices running RouterOS, like WinBox but easy. It connects to your MikroTik over SSH or the RouterOS API and changes the device's configuration for you. XploBox is not a router and does not route any traffic: your MikroTik does all of that. XploBox runs on your computer and you use it in a web browser on that computer (or, if you choose LAN mode, from your phone).

@@ -4,6 +4,9 @@
   <meta charset="utf-8" />
   <title>XploBox — Easy MikroTik Manager</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/xplobox-favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/brand/xplobox-apple-touch-icon-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -966,6 +969,12 @@ const ABtn = ({ children, kind, variant, icon, onClick, disabled = false, full =
 
 // ===== NEW DESIGN COMPONENTS =====
 
+// The XploBox logo (transparent version from the logo pack), shown unchanged and square.
+const XploBoxLogo = ({ size = 16, style }) => (
+  <img src="/brand/xplobox-logo-transparent-1024.png" width={size} height={size} alt="XploBox" draggable="false" style={{ width: size, height: size, objectFit: 'contain', flexShrink: 0, display: 'block', ...style }} />
+);
+// Generic "network device" glyph for the connected MikroTik (not the XploBox logo:
+// XploBox is not the router).
 const XploBoxMark = ({ size = 16, color = 'currentColor' }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <rect x="5.5" y="1" width="5" height="3.5" rx="1" />
@@ -1109,7 +1118,7 @@ const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) =>
 const ATitleBar = ({ title }) => (
   <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'var(--bar)' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', color: A.textDim, fontSize: 12 }}>
-      <XploBoxMark size={14} color={A.accent} />
+      <XploBoxLogo size={16} />
       <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
       <span style={{ color: A.textFaint }}>·</span>
       <span>{title}</span>
@@ -1639,7 +1648,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       {/* Title bar */}
       <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'var(--bar)', padding: '0 12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: 12 }}>
-          <XploBoxMark size={14} color={A.accent} />
+          <XploBoxLogo size={16} />
           <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
           <span style={{ color: A.textFaint }}>·</span>
           <span>Connect</span>
@@ -1654,9 +1663,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
 
           {/* Logo */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 28 }}>
-            <div style={{ width: 36, height: 36, borderRadius: 10, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center', boxShadow: '0 8px 24px rgba(59,130,246,0.4)', flexShrink: 0 }}>
-              <XploBoxMark size={20} color="#fff" />
-            </div>
+            <XploBoxLogo size={44} />
             <div>
               <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>XploBox</div>
               <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>easy mikrotik manager</div>
@@ -6383,7 +6390,7 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
           {activeSection === 'about' && (
             <ACard pad={20}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 11, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center' }}><XploBoxMark size={22} color="#fff" /></div>
+                <XploBoxLogo size={44} />
                 <div>
                   <div style={{ fontSize: 16, fontWeight: 600 }}>XploBox {appVersion && <span style={{ fontSize: 12, color: A.textFaint, fontFamily: A.mono }}>v{appVersion}</span>}</div>
                   <div style={{ fontSize: 12, color: A.textDim }}>Easy MikroTik Manager</div>
@@ -7708,7 +7715,7 @@ const App = () => {
             </button>
           )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.textDim, fontSize: isMobile ? 14 : 12, minWidth: 0 }}>
-            <XploBoxMark size={14} color={A.accent} />
+            <XploBoxLogo size={16} />
             <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
             <span style={{ color: A.textFaint }}>·</span>
             <span>{pageLabel}</span>
