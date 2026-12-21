@@ -237,6 +237,63 @@ test('item 6: block scope other than "all" is refused, never applied to everyone
   assert.equal(router.log.length, 0, 'nothing sent to the router');
 });
 
+test('item 4: WireGuard peer needs a real public key; exact command; network gaps reported or fixed', async () => {
+  router.log.length = 0;
+  // no interface yet
+  const keys = (await j('/api/vpn/wireguard/generate-keys', { method: 'POST', body: {} })).body;
+  assert.match(keys.publicKey, /^[A-Za-z0-9+/]{43}=$/);
+  let r = await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Phone', allowedIps: '10.0.0.2/32', publicKey: keys.publicKey } });
+  assert.equal(r.status, 404);
+  // create interface: bad input refused, good input checked
+  assert.equal((await j('/api/vpn/wireguard/create', { method: 'POST', body: { name: 'wg"; /system reboot' } })).status, 400);
+  assert.equal((await j('/api/vpn/wireguard/create', { method: 'POST', body: { listenPort: 70000 } })).status, 400);
+  r = await j('/api/vpn/wireguard/create', { method: 'POST', body: { name: 'wireguard1', listenPort: 51820 } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.publicKey, /=$/);
+  const routerKey = r.body.publicKey;
+  // public key required / validated; nothing sent
+  router.log.length = 0;
+  for (const bad of [{}, { publicKey: '' }, { publicKey: 'not-a-key' }, { publicKey: keys.publicKey.slice(0, -2) + 'x=' }]) {
+    r = await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Phone', allowedIps: '10.0.0.2/32', ...bad } });
+    assert.equal(r.status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Phone', allowedIps: '10.0.0.2/32;/system reboot', publicKey: keys.publicKey } })).status, 400);
+  assert.equal((await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Phone', allowedIps: '10.0.0.0/24', publicKey: keys.publicKey } })).status, 400);
+  assert.equal((await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Phone', allowedIps: '10.0.0.2/32', publicKey: routerKey } })).status, 400);
+  assert.equal(sent(/peers add/).length, 0);
+  // report only (setupNetwork false)
+  r = await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Ali "phone"', allowedIps: '10.0.0.2/32', publicKey: keys.publicKey } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(sent(/peers add/), [`/interface wireguard peers add interface=wireguard1 public-key="${keys.publicKey}" allowed-address=10.0.0.2/32 comment="Ali \\"phone\\""`]);
+  assert.equal(r.body.router.publicKey, routerKey);
+  assert.equal(r.body.router.listenPort, 51820);
+  assert.deepEqual(r.body.network.filter(n => !n.ok).map(n => n.id).sort(), ['address', 'firewall', 'lan']);
+  assert.deepEqual(r.body.added, []);
+  assert.equal(sent(/ip address add|chain=input protocol=udp|list member add/).length, 0, 'nothing added without consent');
+  assert.equal(r.body.endpointHint.ip, '100.64.10.20');
+  assert.equal(r.body.endpointHint.private, true, 'CGNAT address flagged');
+  // duplicate key / address → 409
+  assert.equal((await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Again', allowedIps: '10.0.0.3/32', publicKey: keys.publicKey } })).status, 409);
+  // second peer with setupNetwork → adds the missing pieces, firewall before the LAN drop
+  const keys2 = (await j('/api/vpn/wireguard/generate-keys', { method: 'POST', body: {} })).body;
+  assert.equal((await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Laptop', allowedIps: '10.0.0.2/32', publicKey: keys2.publicKey } })).status, 409);
+  r = await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Laptop', allowedIps: '10.0.0.3/32', publicKey: keys2.publicKey, setupNetwork: true } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.added.sort(), ['address', 'firewall', 'lan']);
+  assert.ok(r.body.network.every(n => n.ok), JSON.stringify(r.body.network));
+  assert.ok(sent(/^\/ip address add address=10\.0\.0\.1\/24 interface=wireguard1/).length === 1);
+  const input = router.config['/ip firewall filter'].filter(f => f.chain === 'input');
+  const accIdx = input.findIndex(f => f.comment === 'xplobox-wg-wireguard1');
+  const dropIdx = input.findIndex(f => f.comment === 'defconf: drop all not coming from LAN');
+  assert.ok(accIdx >= 0 && accIdx < dropIdx, 'UDP accept must come before the drop');
+  // router refusal → honest 500
+  router.failOn.push(/peers add/);
+  const keys3 = (await j('/api/vpn/wireguard/generate-keys', { method: 'POST', body: {} })).body;
+  r = await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'X', allowedIps: '10.0.0.9/32', publicKey: keys3.publicKey } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

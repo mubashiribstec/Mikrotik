@@ -572,10 +572,10 @@ const API = {
     });
   },
 
-  async addVpnPeer(sessionId, name, allowedIps, interfaceName) {
+  async addVpnPeer(sessionId, { name, allowedIps, interfaceName, publicKey, setupNetwork }) {
     return this.call(sessionId, '/api/vpn/peer/add', {
       method: 'POST',
-      body: JSON.stringify({ name, allowedIps, interfaceName }),
+      body: JSON.stringify({ name, allowedIps, interfaceName, publicKey, setupNetwork }),
     });
   },
   async createWireguardInterface(sessionId, name, listenPort, mtu) {
@@ -3797,7 +3797,11 @@ const VpnScreen = ({ sessionId }) => {
   const [peerName, setPeerName]   = React.useState('');
   const [peerIp, setPeerIp]       = React.useState('');
   const [addMsg, setAddMsg]       = React.useState('');
-  const [genKeys, setGenKeys]     = React.useState(null);   // { privateKey, publicKey }
+  const [genKeys, setGenKeys]     = React.useState(null);   // { privateKey, publicKey } made for THIS peer
+  const [peerPub, setPeerPub]     = React.useState('');     // peer public key (generated or pasted)
+  const [setupNet, setSetupNet]   = React.useState(true);   // add missing address/firewall/LAN pieces
+  const [created, setCreated]     = React.useState(null);   // result of the last peer add
+  const [endpoint, setEndpoint]   = React.useState('');
   const [qrTarget, setQrTarget]   = React.useState(null);   // WireGuard config string
   // WireGuard create interface
   const [showCreateWg, setShowCreateWg] = React.useState(false);
@@ -3840,13 +3844,30 @@ const VpnScreen = ({ sessionId }) => {
   }, [sessionId, load]);
 
 
+  // Next free /32 in 10.0.0.x that no peer uses yet (router normally takes .1).
+  const suggestPeerIp = () => {
+    const used = new Set((vpn.wireguard?.peers || []).flatMap(p => String(p.allowedAddress || '').split(',')).map(a => a.trim()));
+    for (let i = 2; i < 255; i++) if (!used.has(`10.0.0.${i}/32`)) return `10.0.0.${i}/32`;
+    return '';
+  };
+  const openPeerPanel = async () => {
+    setShowPanel(true); setAddMsg(''); setCreated(null);
+    setPeerIp(p => p || suggestPeerIp());
+    if (!genKeys) await handleGenKeys();
+  };
+
   const handleCreate = async () => {
-    if (!peerName.trim()) { setAddMsg('Peer name required'); return; }
+    if (!peerName.trim()) { setAddMsg('✗ Peer name required'); return; }
+    if (!peerPub.trim()) { setAddMsg('✗ The peer needs a public key: press Generate keys or paste one'); return; }
     setAddMsg('Creating peer…');
     try {
-      const result = await API.addVpnPeer(sessionId, peerName.trim(), peerIp || '10.0.0.2/32', null);
+      const result = await API.addVpnPeer(sessionId, { name: peerName.trim(), allowedIps: peerIp.trim(), publicKey: peerPub.trim(), setupNetwork: setupNet });
+      // A client config only exists when XploBox made the key pair for this exact peer.
+      const ownKeys = genKeys && genKeys.publicKey === peerPub.trim() ? genKeys : null;
+      setCreated({ ...result, name: peerName.trim(), privateKey: ownKeys?.privateKey || null });
+      if (result.endpointHint?.ip && !endpoint) setEndpoint(result.endpointHint.ip);
       setAddMsg('✓ ' + result.message);
-      setPeerName(''); setPeerIp('');
+      setPeerName(''); setPeerIp(''); setPeerPub(''); setGenKeys(null);
       await load();
     } catch (e) { setAddMsg('✗ ' + e.message); }
   };
@@ -3862,19 +3883,19 @@ const VpnScreen = ({ sessionId }) => {
   };
 
   const handleGenKeys = async () => {
-    setAddMsg('Generating keys…');
     try {
       const k = await API.generateWgKeys(sessionId);
-      setGenKeys(k);
-      setAddMsg('✓ Keys generated — paste public key into router peer config');
+      if (!k.publicKey || !k.privateKey) throw new Error('Key generation failed');
+      setGenKeys(k); setPeerPub(k.publicKey);
     } catch (e) { setAddMsg('✗ ' + e.message); }
   };
 
-  const buildPeerConfig = (peer) => {
-    const wgIface = vpn.wireguard?.interfaces?.[0];
-    const endpoint = wgIface ? `<YOUR_ROUTER_IP>:${wgIface.port || 51820}` : '<YOUR_ROUTER_IP>:51820';
-    const privKey = genKeys?.privateKey || '<PASTE_PRIVATE_KEY>';
-    return `[Interface]\nPrivateKey = ${privKey}\nAddress = ${peer.allowedAddress || '10.0.0.2/32'}\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = ${wgIface?.publicKey || '<ROUTER_PUBLIC_KEY>'}\nAllowedIPs = 0.0.0.0/0\nEndpoint = ${endpoint}\nPersistentKeepalive = 25`;
+  // Client config from REAL keys only: the private key XploBox generated for this peer and the
+  // router's actual public key. Returns null when either is missing.
+  const buildClientConfig = (c) => {
+    if (!c || !c.privateKey || !c.router?.publicKey || !endpoint.trim()) return null;
+    const dns = (c.network || []).find(n => n.id === 'address')?.label.match(/(\d+\.\d+\.\d+\.\d+)\//)?.[1];
+    return `[Interface]\nPrivateKey = ${c.privateKey}\nAddress = ${c.peer.allowedAddress}\n${dns ? `DNS = ${dns}\n` : ''}\n[Peer]\nPublicKey = ${c.router.publicKey}\nAllowedIPs = 0.0.0.0/0\nEndpoint = ${endpoint.trim()}:${c.router.listenPort}\nPersistentKeepalive = 25\n`;
   };
 
   const handlePptpToggle = async () => {
@@ -3946,7 +3967,7 @@ const VpnScreen = ({ sessionId }) => {
             <ABtn kind="secondary" onClick={() => { setShowCreateWg(!showCreateWg); setAddMsg(''); }}>+ Create WG interface</ABtn>
           )}
           {activeProto === 'wireguard' && vpn.wireguard?.interfaces?.length > 0 && (
-            <ABtn kind="primary" onClick={() => { setShowPanel(!showPanel); setAddMsg(''); }}>+ New peer</ABtn>
+            <ABtn kind="primary" onClick={() => { if (showPanel) setShowPanel(false); else openPeerPanel(); }}>+ New peer</ABtn>
           )}
         </div>
       </div>
@@ -3970,7 +3991,35 @@ const VpnScreen = ({ sessionId }) => {
           })}
         </div>
 
-        {addMsg && <div style={{ fontSize: 11, padding: '8px 12px', borderRadius: 8, background: addMsg.includes('✓') ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)', color: addMsg.includes('✓') ? A.good : A.bad }}>{addMsg}</div>}
+        {addMsg && <div style={{ fontSize: 11, padding: '8px 12px', borderRadius: 8, background: addMsg.includes('✓') ? 'rgba(34,197,94,0.1)' : addMsg.includes('✗') ? 'rgba(239,68,68,0.1)' : 'rgba(var(--ink),0.05)', color: addMsg.includes('✓') ? A.good : addMsg.includes('✗') ? A.bad : A.textDim }}>{addMsg}</div>}
+
+        {activeProto === 'wireguard' && created && (
+          <ACard pad={16}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>Peer "{created.name}" — what the router has now</div>
+              <ABtn kind="ghost" onClick={() => setCreated(null)}>Close</ABtn>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
+              {(created.network || []).map(n => (
+                <div key={n.id} style={{ fontSize: 12, color: n.ok ? A.good : 'var(--warn-text)' }}>{n.ok ? '✓' : '!'} {n.label}{created.added?.includes(n.id) ? ' (added now)' : ''}</div>
+              ))}
+              {(created.network || []).some(n => !n.ok) && <div style={{ fontSize: 11, color: A.textFaint }}>Items marked ! still need fixing before the tunnel works{setupNet ? '' : ' — turn on "Set up what\'s missing" next time, or fix them in the Firewall / Addresses screens'}.</div>}
+            </div>
+            {created.privateKey ? (
+              <>
+                <ALabeledField label="Router's public address" sub="what the phone connects to" value={endpoint} onChange={e => setEndpoint(e.target.value)} mono />
+                {created.endpointHint?.private && <div style={{ fontSize: 11, color: 'var(--warn-text)', marginTop: 6 }}>The internet port has a private/carrier address ({created.endpointHint.ip}): the router is probably not reachable from the internet. Use your public IP or a DDNS name.</div>}
+                {buildClientConfig(created) ? (
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <ABtn kind="secondary" onClick={() => { navigator.clipboard?.writeText(buildClientConfig(created)).then(() => UI.toast('Config copied', 'good'), () => {}); }}>Copy config</ABtn>
+                    <ABtn kind="primary" onClick={() => setQrTarget(buildClientConfig(created))}>Show QR code</ABtn>
+                  </div>
+                ) : <div style={{ fontSize: 11, color: A.textFaint, marginTop: 8 }}>{created.router?.publicKey ? 'Enter the router\'s public address to get the config.' : "The router didn't report its public key, so no config can be made."}</div>}
+                <div style={{ fontSize: 10, color: A.textFaint, marginTop: 8 }}>This is the only time the config can be shown: the private key is not saved.</div>
+              </>
+            ) : <div style={{ fontSize: 11, color: A.textFaint }}>The device made its own keys: set the router's public key <code style={{ fontFamily: A.mono }}>{created.router?.publicKey}</code> and port {created.router?.listenPort} in its WireGuard app.</div>}
+          </ACard>
+        )}
 
         {/* WireGuard */}
         {activeProto === 'wireguard' && (
@@ -4022,10 +4071,7 @@ const VpnScreen = ({ sessionId }) => {
                       <span style={{ fontSize: 11, fontFamily: A.mono, color: A.good }}>{fmtBytes(p.rx)}</span>
                       <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accent }}>{fmtBytes(p.tx)}</span>
                       <APill tone={p.enabled !== false ? 'good' : 'dim'}>{p.enabled !== false ? 'active' : 'off'}</APill>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <button title="Copy config" onClick={() => { const c = buildPeerConfig(p); navigator.clipboard?.writeText(c).catch(() => {}); setAddMsg('✓ Config copied'); setTimeout(() => setAddMsg(''), 3000); }} style={{ padding: '3px 7px', borderRadius: 5, fontSize: 10, border: `1px solid ${A.border}`, background: 'transparent', color: A.textFaint, cursor: 'pointer' }}>Copy</button>
-                        <button title="Show QR code" onClick={() => setQrTarget(buildPeerConfig(p))} style={{ padding: '3px 7px', borderRadius: 5, fontSize: 10, border: `1px solid ${A.border}`, background: 'transparent', color: A.textFaint, cursor: 'pointer' }}>QR</button>
-                      </div>
+                      <span title="The router doesn't keep the peer's private key, so its config can only be shown right after it is created." style={{ fontSize: 10, color: A.textFaint }}>—</span>
                     </div>
                   ))}
                 </div>
@@ -4036,19 +4082,15 @@ const VpnScreen = ({ sessionId }) => {
                   <ACard pad={16}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>Add WireGuard peer</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <ALabeledField label="Peer name / comment" sub="any label" value={peerName} onChange={e => setPeerName(e.target.value)} />
-                      <ALabeledField label="Allowed IPs" sub="tunnel address (e.g. 10.0.0.2/32)" value={peerIp} onChange={e => setPeerIp(e.target.value)} mono />
-                      <ABtn kind="secondary" onClick={handleGenKeys}>Generate Keys</ABtn>
-                      {genKeys && (
-                        <div style={{ background: 'var(--sunken)', borderRadius: 8, padding: '8px 10px', fontSize: 10, fontFamily: A.mono }}>
-                          <div style={{ color: A.textFaint, marginBottom: 3 }}>Public key (paste into router):</div>
-                          <div style={{ color: A.good, wordBreak: 'break-all' }}>{genKeys.publicKey}</div>
-                          <div style={{ color: A.textFaint, marginTop: 6, marginBottom: 3 }}>Private key (for client config — keep secret):</div>
-                          <div style={{ color: A.warn, wordBreak: 'break-all' }}>{genKeys.privateKey}</div>
-                        </div>
-                      )}
+                      <ALabeledField label="Peer name" sub="e.g. Ali's phone" value={peerName} onChange={e => setPeerName(e.target.value)} />
+                      <ALabeledField label="Tunnel address" sub="one address, /32" value={peerIp} onChange={e => setPeerIp(e.target.value)} mono />
+                      <ALabeledField label="Peer public key" sub="generated, or paste from the app" value={peerPub} onChange={e => { setPeerPub(e.target.value); }} mono />
+                      <ABtn kind="secondary" onClick={handleGenKeys}>Generate new keys</ABtn>
+                      {genKeys && genKeys.publicKey === peerPub && <div style={{ fontSize: 10, color: A.textFaint }}>XploBox made this key pair, so it can show the phone config and QR code after you press Create. The private key is not stored anywhere.</div>}
+                      {peerPub && (!genKeys || genKeys.publicKey !== peerPub) && <div style={{ fontSize: 10, color: A.textFaint }}>Pasted key: the device keeps its own private key, so no config/QR is shown here.</div>}
+                      <AToggleRow label="Set up what's missing" sub="tunnel address, open UDP port, allow in LAN" on={setupNet} onChange={setSetupNet} />
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <ABtn kind="secondary" onClick={() => { setShowPanel(false); setGenKeys(null); }}>Cancel</ABtn>
+                        <ABtn kind="secondary" onClick={() => { setShowPanel(false); setGenKeys(null); setPeerPub(''); }}>Cancel</ABtn>
                         <ABtn kind="primary" onClick={handleCreate} full>Create</ABtn>
                       </div>
                     </div>

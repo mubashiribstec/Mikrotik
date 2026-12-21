@@ -254,6 +254,12 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         if (menu === '/interface bridge port' && rows.some(r => r.interface === props.interface)) return 'failure: device already added as bridge port\n';
         if (menu === '/ip kid-control device' && props.user && !config['/ip kid-control'].some(k => k.name === props.user)) return 'failure: input does not match any value of user\n';
         const row = { ...props };
+        if (menu === '/interface wireguard') {
+          if (rows.some(r => r.name === props.name)) return 'failure: already have interface with such name\n';
+          row['public-key'] = crypto.randomBytes(32).toString('base64');
+          row['listen-port'] = row['listen-port'] || '51820';
+        }
+        if (menu === '/interface wireguard peers' && rows.some(r => r['public-key'] === props['public-key'])) return 'failure: peer with such public key already exists\n';
         if (props.disabled === 'yes') { row._flags = 'X'; delete row.disabled; }
         if ('place-before' in props) {
           const at = parseInt(props['place-before'], 10);

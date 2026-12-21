@@ -3083,63 +3083,126 @@ app.post('/api/bandwidth/queue/remove', async (req, res) => {
   }
 });
 
-// ========== VPN — WIREGUARD PEER ==========
+// ========== VPN — WIREGUARD ==========
+
+// A WireGuard key is 32 bytes base64: 43 characters + "=", last character limited by padding.
+const WG_KEY_RE = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+
+// What a working WireGuard road-warrior setup needs on the router besides the peer itself.
+// Returns [{ id, ok, label, fix? }]; `fix` is the command that would add the missing piece.
+async function wireguardNetworkCheck(conn, iface, peerCidr) {
+  const [addrs, filters, members, nat] = await Promise.all([
+    rosPrintSafe(conn, '/ip address'), rosPrintSafe(conn, '/ip firewall filter'),
+    rosPrintSafe(conn, '/interface list member'), rosPrintSafe(conn, '/ip firewall nat'),
+  ]);
+  const checks = [];
+  const ifAddr = addrs.find(a => a.interface === iface.name && !a.disabled);
+  const peer = parseCidr(peerCidr);
+  let routerAddr = null;
+  if (!ifAddr && peer) routerAddr = `${intToIp(((peer.ip & 0xFFFFFF00) >>> 0) + 1)}/24`;
+  checks.push({ id: 'address', ok: !!ifAddr, label: ifAddr ? `Tunnel address ${ifAddr.address} on ${iface.name}` : `No IP address on ${iface.name}`,
+    fix: routerAddr && peer && routerAddr.split('/')[0] !== peer.ipStr ? `/ip address add address=${routerAddr} interface=${iface.name} comment="xplobox-wg"` : null });
+  const port = String(iface.listenPort);
+  const open = filters.some(f => f.chain === 'input' && f.action === 'accept' && !f.disabled && f.protocol === 'udp' && String(f.dst_port || '').split(',').includes(port));
+  checks.push({ id: 'firewall', ok: open, label: open ? `UDP ${port} is open on the router` : `UDP ${port} is not open: phones can't reach WireGuard from the internet`,
+    fix: `/ip firewall filter add chain=input protocol=udp dst-port=${port} action=accept comment="xplobox-wg-${iface.name}"` });
+  const inLan = members.some(m => m.list === 'LAN' && m.interface === iface.name);
+  checks.push({ id: 'lan', ok: inLan, label: inLan ? `${iface.name} is in the LAN list (can use the router and the internet)` : `${iface.name} is not in the LAN list: the default firewall drops tunnel traffic`,
+    fix: `/interface list member add list=LAN interface=${iface.name} comment="xplobox-wg"` });
+  const masq = nat.some(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled);
+  checks.push({ id: 'nat', ok: masq, label: masq ? 'Internet sharing (masquerade) is on' : 'No masquerade rule: tunnel clients get no internet', fix: null });
+  return checks;
+}
+
+// Public address to put in the client's Endpoint line (first WAN with an address).
+async function wireguardEndpointHint(conn) {
+  try {
+    const wans = await fetchWanStatus(conn);
+    const w = wans.find(x => x.ip && x.ip !== '—');
+    if (!w) return null;
+    const ip = w.ip.split('/')[0];
+    if (!ipv4Re.test(ip)) return null;
+    // Private or carrier-grade NAT (100.64/10): the router isn't reachable from the internet directly.
+    const n = ipToInt(ip);
+    return { ip, private: isPrivateIp(n) || (n >>> 22) === ((100 << 2) | 1) };
+  } catch { return null; }
+}
 
 app.post('/api/vpn/peer/add', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
+    const { name, allowedIps, interfaceName, publicKey, setupNetwork = false } = req.body;
 
-    const { name, allowedIps, interfaceName, publicKey } = req.body;
-    if (!name) return res.status(400).json({ error: 'Peer name required' });
+    if (typeof name !== 'string' || !name.trim() || name.length > 64) return res.status(400).json({ error: 'Peer name required (up to 64 characters)' });
+    if (typeof publicKey !== 'string' || !WG_KEY_RE.test(publicKey)) return res.status(400).json({ error: "The peer's public key is required. Press Generate keys, or paste the public key from the WireGuard app." });
+    const peer = parseCidr(allowedIps);
+    if (!peer) return res.status(400).json({ error: 'Tunnel address must look like 10.0.0.2/32' });
+    if (peer.prefix !== 32) return res.status(400).json({ error: 'A phone/laptop peer needs a single address: use /32 (e.g. 10.0.0.2/32)' });
 
     const conn = getConnection(sessionId);
+    const ifaces = await rosPrint(conn, '/interface wireguard');
+    if (!ifaces.length) return res.status(404).json({ error: 'No WireGuard interface yet. Create one first.' });
+    const ifRow = interfaceName ? ifaces.find(i => i.name === interfaceName) : ifaces[0];
+    if (!ifRow) return res.status(400).json({ error: `No WireGuard interface named "${interfaceName}"` });
+    if (!rosToken(ifRow.name)) return res.status(400).json({ error: 'Unsupported interface name' });
+    const iface = { name: ifRow.name, listenPort: parseInt(ifRow.listen_port, 10) || 51820, publicKey: ifRow.public_key || '' };
+    if (publicKey === iface.publicKey) return res.status(400).json({ error: "That is the router's own key, not the peer's" });
 
-    // Find the WireGuard interface
-    const wgIfaces = parseRouterOSOutput(await conn.execute('/interface wireguard print'));
-    if (wgIfaces.length === 0) return res.status(404).json({ error: 'No WireGuard interface found. Configure WireGuard first.' });
-
-    const wgIface = interfaceName || wgIfaces[0].name;
-    const ips = allowedIps || '10.0.0.2/32';
-
-    let peerCmd = `/interface wireguard peers add interface=${wgIface} allowed-address=${ips} comment="${name}"`;
-    if (publicKey && /^[A-Za-z0-9+/]{43}=$/.test(publicKey)) {
-      peerCmd += ` public-key="${publicKey}"`;
+    const existing = await rosPrintSafe(conn, '/interface wireguard peers');
+    if (existing.some(p => p.public_key === publicKey)) return res.status(409).json({ error: 'A peer with this public key already exists' });
+    if (existing.some(p => p.interface === iface.name && String(p.allowed_address || '').split(',').includes(peer.netCidr))) {
+      return res.status(409).json({ error: `${peer.netCidr} is already used by another peer` });
     }
-    await conn.execute(peerCmd);
-    // Fetch the newly created peer's info including public-key
-    const peers = parseRouterOSOutput(await conn.execute('/interface wireguard peers print'));
-    const newPeer = peers.find(p => (p.comment || '') === name) || {};
+
+    await rosRun(conn, `/interface wireguard peers add interface=${iface.name} public-key="${publicKey}" allowed-address=${peer.netCidr} comment="${rosEscape(name.trim())}"`, 'Add peer');
+
+    // Network pieces: add what's missing only when asked; otherwise report it.
+    let network = await wireguardNetworkCheck(conn, iface, peer.netCidr);
+    const added = [];
+    if (setupNetwork === true) {
+      for (const c of network) {
+        if (c.ok || !c.fix) continue;
+        let cmd = c.fix;
+        if (c.id === 'firewall') {
+          // Before the default "drop all not coming from LAN" input rule.
+          const filters = await rosPrintSafe(conn, '/ip firewall filter');
+          const dropIdx = filters.findIndex(f => f.chain === 'input' && f.action === 'drop' && !f.disabled && !f.connection_state);
+          if (dropIdx >= 0) cmd += ` place-before=${filters[dropIdx].numbers}`;
+        }
+        await rosRun(conn, cmd, c.label);
+        added.push(c.id);
+      }
+      network = await wireguardNetworkCheck(conn, iface, peer.netCidr);
+    }
+
     res.json({
       success: true,
-      message: `WireGuard peer "${name}" added to ${wgIface}`,
-      publicKey: newPeer.public_key || publicKey || '',
-      allowedAddress: newPeer.allowed_address || ips,
+      message: `WireGuard peer "${name.trim()}" added to ${iface.name}`,
+      peer: { publicKey, allowedAddress: peer.netCidr },
+      router: { publicKey: iface.publicKey, listenPort: iface.listenPort, interface: iface.name },
+      endpointHint: await wireguardEndpointHint(conn),
+      network: network.map(({ id, ok, label }) => ({ id, ok, label })),
+      added,
     });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { sendError(res, err); }
 });
-
-// ========== VPN — CREATE WIREGUARD INTERFACE ==========
 
 app.post('/api/vpn/wireguard/create', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const { name = 'wireguard1', listenPort = 51820, mtu = 1420 } = req.body;
+    const safeName = rosToken(name, 32);
+    const port = parseInt(listenPort, 10), m = parseInt(mtu, 10);
+    if (!safeName) return res.status(400).json({ error: 'Interface name: letters, digits, . _ - only' });
+    if (!(port >= 1 && port <= 65535)) return res.status(400).json({ error: 'Listen port must be 1–65535' });
+    if (!(m >= 1280 && m <= 1500)) return res.status(400).json({ error: 'MTU must be 1280–1500' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute(`/interface wireguard add name="${name}" listen-port=${listenPort} mtu=${mtu}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] || 'Failed to create interface' });
-    // Get the public key
-    const ifaces = parseRouterOSOutput(await conn.execute('/interface wireguard print'));
-    const iface = ifaces.find(i => i.name === name);
-    res.json({ success: true, message: `WireGuard interface "${name}" created`, publicKey: iface?.public_key || '' });
-  } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
-  }
+    await rosRun(conn, `/interface wireguard add name="${safeName}" listen-port=${port} mtu=${m}`, 'Create interface');
+    const iface = (await rosPrintSafe(conn, '/interface wireguard')).find(i => i.name === safeName);
+    res.json({ success: true, message: `WireGuard interface "${safeName}" created`, publicKey: iface?.public_key || '' });
+  } catch (err) { sendError(res, err); }
 });
 
 // ========== VPN — PPTP / L2TP SERVERS ==========
