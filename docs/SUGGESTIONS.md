@@ -35,6 +35,9 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B12 | **Telemetry/crash reporting** | Privacy decision; currently none, keep it that way unless the owner decides otherwise | — |
 | B13 | **Pricing/licensing keys for selling** | Money | — |
 | B14 | **Update `actions/checkout` / `setup-node` majors** when GitHub deprecates Node 20 runners | Routine; owner timing | Low / trivial |
+| B15 | **Interface-watchdog recipe**: it disables and re-enables every enabled Ethernet port that isn't running, every minute. A port with nothing plugged in is "not running", so it flaps empty ports and writes a log line each minute. Suggest: limit it to ports the owner picks (or to the WAN list) | Changes what an existing recipe does on routers that already run it | Low / low |
+| B16 | **Daily-backup recipe** now writes `/export` (no secrets) instead of a binary backup, because an unattended binary backup would need the router password stored in a script on the router. If the owner wants binary backups on a schedule, that needs a decision on where the password lives | Security trade-off | Medium / low |
+| B17 | **`XPLOBOX_API_RATE_LIMIT`** (default 600 requests/minute per IP, minimum 60) exists so the test suite can raise it. Document it as a support-only setting, or keep it undocumented | Docs wording | Low / trivial |
 
 ## C. Items stopped with evidence (rule 5)
 

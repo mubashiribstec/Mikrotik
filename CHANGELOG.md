@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased (safety round, 21 Dec 2026)
+
+Work on `claude/debug-mikrotik-connection-28O00`; nothing merged or released. Item numbers
+refer to the owner's prompt; details and evidence are in `docs/SUGGESTIONS.md`.
+
+### Safety (P0)
+- **1** XploBox listens on `127.0.0.1` by default. LAN access is opt-in (`--lan` /
+  `HOST=0.0.0.0`) and prints a warning that the router password crosses the LAN in plain HTTP.
+  WebSockets authenticate with their first message.
+- **2** No built-in L2TP/IPsec secret; PPTP needs an explicit "I understand it's insecure".
+- **3, 7** Website blocking uses full-domain Layer-7 patterns; DNS blocking never opens the
+  router as a resolver to the internet.
+- **4** WireGuard peers need a real public key; configs and QR codes only come from real keys.
+- **5** Multi-WAN is a checked plan with rollback, for RouterOS 6 and 7 syntax.
+- **6** Removed block scopes that did nothing ("specific group", "time schedule").
+- **8** Stale guides and mock files removed (`chats/` and `project/` stay until the owner decides).
+- **9** Every change the router refuses is reported as an error (no more false "Done").
+
+### Reliability and honesty (P1)
+- **10** SSH host keys are pinned on first use; a changed key needs explicit acceptance.
+  api-ssl works with a router certificate.
+- **11–12** Items are changed and removed by their RouterOS id, never by list position, and a
+  stale id is refused instead of hitting the wrong item.
+- **13** Screens show why data didn't load instead of silently staying empty.
+- **14** Access control: typed confirmation, refuses to lock out the computer running
+  XploBox, 3-minute automatic undo unless XploBox can still reach the router afterwards,
+  repeated-attempt blocking only on login ports left open.
+- **15** Alerts: only router admins can change them; webhooks can't target the computer
+  itself or local addresses; the Telegram token is masked.
+- **16** Backups are encrypted with a password you choose (or explicitly unencrypted), can be
+  downloaded, and restore needs typing RESTORE after an automatic snapshot.
+- **17** Removed buttons that only pretended (speed test, auto-disable); "Most active
+  devices" and Safe search are real.
+- **18** Sessions expire after 2 hours idle or 12 hours in total; logout and expiry close live
+  connections and wipe the password from memory.
+- **19** Automation recipes are named `xplobox-*`; old `nf-*` versions are detected on the
+  router and can be replaced.
+
+### Correction to 2.0.0 below
+- `chats/` and `project/` were restored in this round and are still in the repository,
+  pending the owner's decision (`docs/SUGGESTIONS.md` B1).
+
 ## 2.0.0 (21 Dec 2026)
 
 ### New
