@@ -52,6 +52,10 @@ Items created by older NetForge versions (`netforge-…` tags) are shown and rem
 
 Inside the page: `API.call` adds the session header, asks for confirmation on destructive endpoints (`CONFIRM_RULES`) and raises the "server unreachable" banner. `UI.toast` / `UI.confirm` replace browser dialogs. Colours are CSS variables, so light and dark themes switch without re-rendering. Below 860px the sidebar becomes a drawer.
 
+## AI assistant
+
+`lib/ai-assistant.js` registers `/api/ai/*` and gets everything it needs passed in. `ai-providers.js` talks to the AI service, `ai-context.js` chooses and cleans the data, `ai-operations.js` is the allow-list, `ai-guard.js` is the stand-in connection for preview and enforcement, `ai-store.js` keeps the encrypted key and the snapshots. Operations run through the normal routes, so register new ones there first. The design and its limits are in [AI.md](AI.md).
+
 ## Terminal
 
 - `lib/ros-commands.js`: curated command tree (completion, `?` help) and guide. Bump `TREE_VERSION` when it changes.

@@ -68,3 +68,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 22 | Several lines sent as one SSH exec run in order, and a menu line such as `/ip address` applies to the next lines |
 | 22 | `/system reboot`, `shutdown`, `reset-configuration` read their y/N answer from stdin (or don't ask) over SSH exec |
 | 22 | Command tree and guide were written from RouterOS documentation knowledge, not checked against a live RouterOS 6 and 7 console |
+| 21 | A live request to each AI service with a real key (needs the owner's own free key): address, streaming, token count, error texts, default model names |
+| 21 | How well small free models follow the plan format. A wrong format is refused, never guessed |
+| 21 | Windows key protection (DPAPI) runs only on Windows: covered by the Windows CI job, not by a local run |
+| 21 | `/export hide-sensitive` on RouterOS 6 and plain `/export` on 7 leave out every password (Wi-Fi, PPP, WireGuard) |

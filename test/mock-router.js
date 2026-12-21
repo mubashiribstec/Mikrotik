@@ -198,7 +198,7 @@ function matches(row, cond) {
   });
 }
 
-function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quiet = true, hostKey = null } = {}) {
+function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quiet = true, hostKey = null, password = PASS } = {}) {
   const config = defaultConfig();
   const log = [];
   if (logFile) fs.writeFileSync(logFile, '');
@@ -262,6 +262,12 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     const c = cmd.trim();
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
     if (c === '/system resource print' && config._version) return SPECIAL[c].replace('7.16.1', config._version);
+    // /ip dns has one set of values that `set` changes
+    const dnsSet = c.match(/^\/ip dns set (.+)$/);
+    if (dnsSet) { config._dns = { ...(config._dns || {}), ...kv(tokenize(dnsSet[1])) }; return ''; }
+    if (c === '/ip dns print' && config._dns) {
+      return SPECIAL[c].replace('servers: \n', `servers: ${config._dns.servers || ''}\n`).replace('allow-remote-requests: yes', `allow-remote-requests: ${config._dns['allow-remote-requests'] || 'yes'}`);
+    }
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
     // /system backup save name="x" [password="y"]  → a file whose content records the password
     const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)")?$/);
@@ -378,7 +384,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     clients.add(client); client.on('close', () => clients.delete(client));
     client.setNoDelay(true);
     client.on('authentication', (ctx) => {
-      if (ctx.method === 'password' && ctx.username === USER && ctx.password === PASS) ctx.accept();
+      if (ctx.method === 'password' && ctx.username === USER && ctx.password === password) ctx.accept();
       else ctx.reject(['password']);
     });
     client.on('ready', () => client.on('session', (accept) => {
@@ -428,7 +434,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, failOn, restored, streams, user: USER, password: PASS, hostKey: privateKey,
+        port: actual, host, log, config, failOn, restored, streams, user: USER, password, hostKey: privateKey,
         close: () => new Promise(r => { server.close(() => r()); for (const c of clients) { try { c.end(); } catch {} } }),
       });
     });

@@ -101,6 +101,8 @@
       .xb-main > .xb-term { height: 100% !important; min-height: 0; flex: 1 1 0 !important; overflow: hidden !important; }
       .xb-main .xb-term .xb-term-body { flex-wrap: nowrap !important; min-height: 0 !important; padding: 0 12px 12px !important; }
       .xb-main .xb-term .xb-term-console, .xb-main .xb-term .xb-term-panel { min-height: 0 !important; }
+      .xb-main > .xb-ai { height: 100% !important; min-height: 0; flex: 1 1 0 !important; overflow: hidden !important; }
+      .xb-main .xb-ai .xb-ai-input { padding: 10px 12px !important; }
       .xb-main .xb-term .xb-term-input { flex-wrap: nowrap !important; }
       input, select, textarea { font-size: 16px !important; } /* stop iOS zooming into fields */
     }
@@ -1189,6 +1191,7 @@ const ATopBar = ({ title, sub, right }) => (
 const NAV_ITEMS = [
   { label: 'Quick Setup',       page: 'QuickSetup',   sub: 'guided · 2 minutes',    icon: 'M3 8l3 3 7-7M2 14h12', simple: ['Quick Setup', 'set up internet in 2 min'] },
   { label: 'Dashboard',         page: 'Dashboard',    sub: 'overview',              icon: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z', simple: ['Home', 'is everything OK?'] },
+  { label: 'AI Assistant',      page: 'AI',           sub: 'ask · plan · approve',  icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6zM13 11v4M11 13h4', simple: ['AI helper', 'ask or set up by chat'] },
   { label: 'Interfaces',        page: 'Interfaces',   sub: 'ethernet · sfp',        icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
   { label: 'IP Addresses',      page: 'IP Addresses', sub: 'ip · cidr',             icon: 'M8 1l1.5 3h3l-2.5 2 1 3L8 7.5 5 9l1-3L3.5 4h3z' },
   { label: 'Routes',            page: 'Routes',       sub: 'routing',               icon: 'M2 13l4-8 4 4 4-8' },
@@ -5895,7 +5898,7 @@ const TermStore = {
   list(key) { const v = Prefs.get(key, []); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; },
 };
 // The transcript survives switching screens (memory only; gone after reload or logout).
-const TermSession = { id: null, entries: null, history: [] };
+const TermSession = { id: null, entries: null, history: [], draft: '' }; // draft: a command to put in the input, never run
 const TERM_WELCOME = [{ type: 'system', text: 'Commands go straight to your MikroTik. Tab completes, ? explains, Ctrl+R searches the history.' }];
 const TERM_MAX_TEXT = 300000;
 const TERM_ESCAPES = new RegExp(String.fromCharCode(27) + '\\[[0-9;?]*[A-Za-z]', 'g'); // colour codes
@@ -5906,7 +5909,7 @@ const TerminalScreen = ({ sessionId }) => {
   const [entries, setEntries] = React.useState(TermSession.entries);
   const [info, setInfo]       = React.useState(null);
   const [readOnly, setReadOnly] = React.useState(true);
-  const [input, setInput]     = React.useState('');
+  const [input, setInput]     = React.useState(() => { const d = TermSession.draft; TermSession.draft = ''; return d; });
   const [running, setRunning] = React.useState(null);   // { id, stream }
   const [confirm, setConfirm] = React.useState(null);   // what the server wants confirmed
   const [suggest, setSuggest] = React.useState(null);   // { from, end, items, active }
@@ -6355,12 +6358,351 @@ const UsersScreen = ({ sessionId }) => {
   );
 };
 
+// ========== AI ASSISTANT (item 21) ==========
+// Optional. The page only shows and asks: plans are checked, approved and run by the server.
+
+const AI_EXAMPLES = [
+  { text: 'Why is internet slow?', mode: 'ask' },
+  { text: 'Is my router safe?', mode: 'ask' },
+  { text: 'Create guest Wi-Fi', mode: 'change' },
+  { text: 'Block TikTok on office network', mode: 'change' },
+  { text: 'Forward port 8080 to 192.168.1.50', mode: 'change' },
+];
+const AI_RISK = { low: { label: 'Low risk', tone: 'good' }, medium: { label: 'Medium risk', tone: 'warn' }, high: { label: 'High risk', tone: 'bad' } };
+const AI_STEP = { waiting: ['Waiting', 'dim'], running: ['Working…', 'accent'], applied: ['Applied', 'good'], failed: ['Failed', 'bad'], 'not run': ['Not run', 'dim'] };
+// The conversation is kept in this browser only. Plans are not: they belong to the login.
+const AiChat = { id: null, key: '', list: [] };
+const aiSave = () => Prefs.set(AiChat.key, AiChat.list.slice(-40).map(m => ({ role: m.role, text: m.text + (m.plan ? `\n[Plan: ${m.plan.steps.map(s => `${s.title}, ${s.status}`).join('; ')}. ${m.plan.status}]` : '') })).filter(m => m.text));
+
+const saveTextFile = (name, text) => {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+
+// **bold** and `code` only, as elements. Nothing the AI writes is ever treated as HTML.
+const AiText = ({ text }) => (
+  <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 }}>
+    {text.replace(/^#{1,4}\s+/gm, '').replace(/^(\s*)[*-]\s+/gm, '$1• ').split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((p, i) => (
+      /^\*\*.+\*\*$/.test(p) ? <strong key={i}>{p.slice(2, -2)}</strong> : /^`.+`$/.test(p) ? <code key={i} style={{ fontFamily: A.mono, fontSize: 12, background: 'rgba(var(--ink),0.06)', padding: '1px 5px', borderRadius: 4 }}>{p.slice(1, -1)}</code> : p
+    ))}
+  </div>
+);
+
+const AiCommands = ({ list, label }) => (
+  <div role="group" aria-label={label} style={{ fontFamily: A.mono, fontSize: 11.5, lineHeight: 1.6, background: '#0A0F1A', color: '#E5E7EB', borderRadius: 8, padding: '8px 12px', overflowX: 'auto', maxHeight: 220 }}>
+    {list.map((c, i) => <div key={i} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{c}</div>)}
+  </div>
+);
+const aiSummary = { cursor: 'pointer', fontSize: 12, color: A.textDim, padding: '4px 0' };
+
+const AiPlan = ({ sessionId, plan, onChange, onNewPlan }) => {
+  const [busy, setBusy]   = React.useState('');
+  const [word, setWord]   = React.useState('');
+  const [edit, setEdit]   = React.useState(null);     // [{ op, args }] while editing
+  const [diff, setDiff]   = React.useState(null);
+  const open = plan.status === 'proposed';
+  const poll = React.useCallback(() => API.call(sessionId, `/api/ai/plan/${plan.id}`).then(onChange).catch(() => {}), [sessionId, plan.id, onChange]);
+  // While it runs (also after coming back to this screen) show each step as it finishes.
+  React.useEffect(() => {
+    if (plan.status !== 'running') return undefined;
+    const t = setInterval(poll, 700); return () => clearInterval(t);
+  }, [plan.status, poll]);
+
+  const approve = async () => {
+    setBusy('run'); onChange({ ...plan, status: 'running' });
+    try {
+      const p = await API.call(sessionId, `/api/ai/plan/${plan.id}/approve`, { method: 'POST', body: JSON.stringify({ confirm: word }) });
+      onChange(p); UI.toast(p.message, 'good');
+    } catch (e) {
+      if (e.body && e.body.steps) onChange(e.body); else { UI.toast(e.message, 'bad'); await API.call(sessionId, `/api/ai/plan/${plan.id}`).then(onChange).catch(() => onChange({ ...plan, status: 'failed', message: `${e.message} Check the router before you try again.` })); }
+    } finally { setBusy(''); }
+  };
+  const cancel = async () => { setBusy('cancel'); try { onChange(await API.call(sessionId, `/api/ai/plan/${plan.id}/cancel`, { method: 'POST' })); } catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); } };
+  const saveEdit = async () => {
+    setBusy('edit');
+    try { onChange(await API.call(sessionId, '/api/ai/plan', { method: 'POST', body: JSON.stringify({ replaces: plan.id, operations: edit }) })); setEdit(null); setWord(''); }
+    catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); }
+  };
+  const undo = async (s) => {
+    setBusy('undo');
+    try { onNewPlan(await API.call(sessionId, '/api/ai/plan', { method: 'POST', body: JSON.stringify({ operations: [s.undo] }) })); }
+    catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); }
+  };
+  const setArg = (i, k, v) => setEdit(list => list.map((o, n) => (n === i ? { ...o, args: { ...o.args, [k]: v } } : o)));
+  const status = { proposed: ['Not applied yet', 'accent'], running: ['Applying…', 'accent'], done: ['Applied', 'good'], failed: ['Stopped', 'bad'], cancelled: ['Cancelled', 'dim'], replaced: ['Replaced', 'dim'], expired: ['Too old', 'dim'] }[plan.status] || [plan.status, 'dim'];
+
+  return (
+    <section aria-label="Plan" style={{ border: `1px solid ${plan.risk === 'high' && open ? 'rgba(239,68,68,0.45)' : A.borderStrong}`, borderRadius: 12, padding: 14, background: A.surface, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 13.5, fontWeight: 600, marginRight: 'auto' }}>Plan: {plan.steps.length} step{plan.steps.length > 1 ? 's' : ''}</span>
+        <APill tone={AI_RISK[plan.risk].tone}>{AI_RISK[plan.risk].label}</APill><APill tone={status[1]}>{status[0]}</APill>
+      </div>
+      {plan.summary && <div style={{ fontSize: 12.5, color: A.textDim }}><AiText text={plan.summary} /></div>}
+
+      {plan.steps.map((s, i) => (
+        <div key={i} style={{ borderTop: `1px solid ${A.border}`, paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, fontWeight: 600, marginRight: 'auto', overflowWrap: 'anywhere' }}>{i + 1}. {s.title}</span>
+            {!open && <APill tone={(AI_STEP[s.status] || AI_STEP.waiting)[1]}>{(AI_STEP[s.status] || AI_STEP.waiting)[0]}</APill>}
+          </div>
+          <div style={{ fontSize: 12, color: A.textDim }}><b>Affects:</b> {s.affects}</div>
+          <div style={{ fontSize: 12, color: A.textDim }}><b>To undo:</b> {s.undoText}</div>
+          {s.detail && <div style={{ fontSize: 12, color: s.status === 'failed' ? 'var(--bad-text)' : 'var(--good-text)', overflowWrap: 'anywhere' }}>{s.detail}</div>}
+          {edit ? (edit[i] && !edit[i].removed && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {s.fields.map(f => (
+              <label key={f.name} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span>{f.name.replace(/_/g, ' ')} <span style={{ color: A.textFaint }}>{f.help}</span></span>
+                {f.options || f.type === 'boolean'
+                  ? <ASelect value={String(edit[i].args[f.name] ?? '')} onChange={e => setArg(i, f.name, e.target.value)}>{!f.required && <option value="">(default)</option>}{(f.options || ['true', 'false']).map(o => <option key={o} value={o}>{o}</option>)}</ASelect>
+                  : <input value={edit[i].args[f.name] ?? ''} onChange={e => setArg(i, f.name, e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontSize: 12.5, fontFamily: A.mono, minWidth: 0 }} />}
+              </label>
+            ))}
+          </div>) : <>
+            {s.commands.length ? <details open={open}><summary style={aiSummary}>{open ? `Commands that will run (${s.commands.length})` : `Planned commands (${s.commands.length})`}</summary><AiCommands list={s.commands} label={`Commands of step ${i + 1}`} /></details> : <div style={{ fontSize: 12, color: A.textDim }}>Already set: no command is needed.</div>}
+            {open && s.ifItFails.length > 0 && <details><summary style={aiSummary}>If a command fails, XploBox may also run ({s.ifItFails.length})</summary><AiCommands list={s.ifItFails} label="Clean-up commands" /></details>}
+            {s.sent && s.sent.length > 0 && <details open={s.status === 'failed'}><summary style={aiSummary}>What was sent ({s.sent.length})</summary><AiCommands label="Commands sent" list={s.sent.map(x => `${x.ok ? '✓' : x.unknown ? '?' : '✗'} ${x.command}${x.cleanup ? '   (clean-up)' : ''}${x.output ? `\n    ${x.output}` : ''}`)} /></details>}
+          </>}
+          {s.status === 'applied' && s.undo && <div><ABtn kind="secondary" disabled={!!busy} onClick={() => undo(s)}>Prepare undo</ABtn></div>}
+          {edit && edit.length > 1 && <div><ABtn onClick={() => setEdit(l => l.filter((_, n) => n !== i))} disabled={!!busy}>Remove this step</ABtn></div>}
+        </div>
+      ))}
+
+      {plan.message && <AAlert tone={plan.status === 'done' ? 'good' : 'error'}>{plan.message}</AAlert>}
+      {plan.snapshot && <div style={{ fontSize: 12, color: A.textDim, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span style={{ overflowWrap: 'anywhere' }}>The settings from before this plan are saved on the computer that runs XploBox ({plan.snapshot}). XploBox never restores them by itself.</span>
+        <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <ABtn kind="secondary" onClick={() => API.call(sessionId, `/api/ai/snapshots/${plan.snapshot}`).then(r => saveTextFile(r.name, r.text)).catch(e => UI.toast(e.message, 'bad'))}>Download</ABtn>
+          <ABtn kind="secondary" onClick={() => API.call(sessionId, `/api/ai/snapshots/${plan.snapshot}/compare`).then(setDiff).catch(e => UI.toast(e.message, 'bad'))}>What changed since?</ABtn>
+        </span>
+        {diff && <><span>{diff.added.length || diff.removed.length ? 'Lines with + are new since then, lines with − are gone. To go back, delete the new ones and add the missing ones on the matching screen or in the Terminal.' : 'Nothing is different.'}</span>
+          {(diff.added.length > 0 || diff.removed.length > 0) && <AiCommands label="Differences" list={[...diff.added.map(x => `+ ${x}`), ...diff.removed.map(x => `− ${x}`)]} />}</>}
+      </div>}
+
+      {open && edit && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><ABtn kind="primary" disabled={!!busy} onClick={saveEdit}>{busy ? 'Checking…' : 'Update plan'}</ABtn><ABtn kind="secondary" onClick={() => setEdit(null)}>Back</ABtn></div>}
+      {open && !edit && <>
+        {plan.confirmWord && <label style={{ fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span>This plan can cut you off from the router. Type <b>{plan.confirmWord}</b> to approve it:</span>
+          <input value={word} onChange={e => setWord(e.target.value)} autoComplete="off" aria-label={`Type ${plan.confirmWord} to approve`} style={{ width: 160, padding: '8px 10px', borderRadius: 8, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontFamily: A.mono }} />
+        </label>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <ABtn kind="primary" disabled={!!busy || (plan.confirmWord && word !== plan.confirmWord)} onClick={approve}>Approve and apply</ABtn>
+          <ABtn kind="secondary" disabled={!!busy} onClick={() => setEdit(plan.steps.map(s => ({ op: s.op, args: { ...s.args } })))}>Edit</ABtn>
+          <ABtn kind="secondary" disabled={!!busy} onClick={cancel}>Cancel</ABtn>
+          <span style={{ fontSize: 11.5, color: A.textFaint }}>Nothing has been changed yet.</span>
+        </div>
+      </>}
+    </section>
+  );
+};
+
+const AiScreen = ({ sessionId, router, onNavigate }) => {
+  if (AiChat.id !== sessionId) {
+    AiChat.id = sessionId; AiChat.key = `ai_chat_${(router && router.host) || ''}`;
+    const old = Prefs.get(AiChat.key, []); AiChat.list = Array.isArray(old) ? old.filter(m => m && typeof m.text === 'string' && (m.role === 'user' || m.role === 'assistant')) : [];
+  }
+  const [cfg, setCfg]     = React.useState(null);
+  const [list, setList]   = React.useState(AiChat.list);
+  const [mode, setMode]   = React.useState('ask');
+  const [input, setInput] = React.useState('');
+  const [busy, setBusy]   = React.useState(false);
+  const stop = React.useRef(null), outRef = React.useRef(null), inputRef = React.useRef(null);
+  const update = React.useCallback((fn) => { AiChat.list = fn(AiChat.list); setList(AiChat.list); }, []);
+  const patch = React.useCallback((id, p) => update(l => l.map(m => (m.id === id ? { ...m, ...(typeof p === 'function' ? p(m) : p) } : m))), [update]);
+  React.useEffect(() => { API.call(sessionId, '/api/ai/settings').then(setCfg).catch(e => UI.loadError('the AI assistant', e)); }, [sessionId]);
+  React.useEffect(() => () => { if (stop.current) stop.current.abort(); }, []);
+  const last = list[list.length - 1];
+  // Follow the text while it arrives; a finished plan is shown from its beginning.
+  React.useEffect(() => {
+    const el = outRef.current; if (!el) return;
+    const plans = el.querySelectorAll('section[aria-label="Plan"]');
+    if (last && last.plan && plans.length) plans[plans.length - 1].scrollIntoView({ block: 'start' }); else el.scrollTop = el.scrollHeight;
+  }, [list.length, last && last.text, last && last.plan && last.plan.id]);
+  const openSettings = () => { Prefs.set('settingsSection', 'ai'); onNavigate('Settings'); };
+
+  const ask = async (text, how = mode) => {
+    const q = text.trim(); if (!q || busy) return;
+    const history = AiChat.list.filter(m => !m.error).slice(-10).map(m => ({ role: m.role, text: m.text || '(no text)' }));
+    const id = `${Date.now()}-${Math.floor(performance.now())}`;
+    update(l => [...l, { id: `${id}q`, role: 'user', text: q }, { id, role: 'assistant', text: '', busy: true }]);
+    setInput(''); setBusy(true);
+    const ac = new AbortController(); stop.current = ac;
+    try {
+      const r = await fetch('/api/ai/ask', { method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', 'x-session-id': sessionId }, body: JSON.stringify({ message: q, mode: how, history }) });
+      if (r.status === 401) window.dispatchEvent(new CustomEvent('xplobox:session-expired'));
+      if (!r.ok) { const b = await r.json().catch(() => ({})); throw Object.assign(new Error(b.error || `HTTP ${r.status}`), { code: b.code }); }
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', finished = false;
+      const event = (e) => {
+        if (e.type === 'start') patch(id, { text: '' });
+        else if (e.type === 'text') patch(id, m => ({ text: m.text + e.text }));
+        else if (e.type === 'error') throw Object.assign(new Error(e.error), { code: e.code });
+        else if (e.type === 'done') { finished = true; patch(id, { busy: false, text: e.text, plan: e.plan, manual: e.manual, refused: e.refused, usage: e.usage, model: e.model, provider: e.provider, sent: e.sent, questionChanged: e.questionChanged }); }
+      };
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n'); buf = lines.pop(); lines.filter(Boolean).forEach(l => event(JSON.parse(l)));
+      }
+      if (!finished) throw new Error('The connection to XploBox was lost.');
+    } catch (e) {
+      patch(id, m => ({ busy: false, error: ac.signal.aborted ? 'Stopped.' : e.message, code: e.code, text: m.text }));
+    } finally { stop.current = null; setBusy(false); aiSave(); setTimeout(() => inputRef.current && inputRef.current.focus(), 0); }
+  };
+  const clear = async () => {
+    if (!(await UI.confirm('The conversation is deleted from this browser. Changes made on the router stay.', { title: 'Clear the conversation?', okLabel: 'Clear' }))) return;
+    update(() => []); try { localStorage.removeItem('xplobox_pref_' + AiChat.key); } catch (e) {}
+  };
+  const provider = cfg && cfg.providers.find(p => p.id === cfg.provider);
+
+  return (
+    <div className="xb-ai" style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '14px 20px 12px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ marginRight: 'auto', minWidth: 0 }}>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>AI assistant</div>
+          <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 2 }}>{cfg && cfg.configured ? `${provider.name} · ${cfg.model}` : 'Optional. Ask a question, or say what you want to set up.'}</div>
+        </div>
+        {list.length > 0 && <ABtn kind="secondary" onClick={clear} disabled={busy}>Clear history</ABtn>}
+        {cfg && cfg.configured && <ABtn kind="secondary" onClick={openSettings}>AI settings</ABtn>}
+      </div>
+
+      {!cfg ? <div style={{ padding: '0 20px' }}><ASkeleton height={120} /></div> : !cfg.configured ? (
+        <div style={{ padding: '0 20px 20px', overflow: 'auto' }}>
+          <ACard pad={18} style={{ maxWidth: 640 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Set up the assistant</div>
+            <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+              <span>It explains problems in plain language and can prepare changes for you. You see every command first, and nothing runs until you approve it.</span>
+              <span>It works with your own account at an AI service. Google Gemini has a free plan; Ollama runs on your own computer. XploBox has no key of its own.</span>
+              <span>Everything else in XploBox works without it.</span>
+              {cfg.keyError && <span style={{ color: 'var(--bad-text)' }}>{cfg.keyError}</span>}
+            </div>
+            <ABtn kind="primary" onClick={openSettings}>Choose a service</ABtn>
+          </ACard>
+        </div>
+      ) : <>
+        <div ref={outRef} role="log" aria-label="Conversation" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '4px 20px 16px' }}>
+          <div style={{ maxWidth: 820, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {list.length === 0 && <div style={{ padding: '24px 0 8px' }}>
+              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>Try one of these</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {AI_EXAMPLES.map(x => <button key={x.text} onClick={() => { setInput(x.text); setMode(x.mode); inputRef.current && inputRef.current.focus(); }} style={{ padding: '8px 12px', borderRadius: 999, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontSize: 12.5, fontFamily: A.ui, cursor: 'pointer' }}>{x.text}</button>)}
+              </div>
+            </div>}
+            {list.map((m, i) => (m.role === 'user' ? (
+              <div key={m.id || i} style={{ alignSelf: 'flex-end', maxWidth: '85%', background: A.accentSoft, borderRadius: '12px 12px 3px 12px', padding: '9px 13px', fontSize: 13, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.text}</div>
+            ) : (
+              <div key={m.id || i} style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+                {m.text && <AiText text={m.text} />}
+                {m.busy && <div role="status" style={{ fontSize: 12, color: A.textFaint }}>{m.text ? 'Writing…' : 'Reading the router and asking the AI…'}</div>}
+                {m.error && <AAlert tone="error">{m.error} {['key', 'setup', 'model', 'quota'].includes(m.code) && <button onClick={openSettings} style={{ background: 'none', border: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, font: 'inherit' }}>Open AI settings</button>}</AAlert>}
+                {m.refused && <AAlert tone="warn">{m.refused}</AAlert>}
+                {m.plan && <AiPlan sessionId={sessionId} plan={m.plan} onChange={p => { patch(m.id, { plan: p }); aiSave(); }} onNewPlan={p => { update(l => [...l, { id: p.id, role: 'assistant', text: 'Here is how to undo that step.', plan: p }]); }} />}
+                {m.manual && <section aria-label="Suggested commands" style={{ border: `1px dashed ${A.borderStrong}`, borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><APill tone="warn">NOT EXECUTED</APill><span style={{ fontSize: 12.5, color: A.textDim }}>XploBox can't do this for you. Check each command, then run it yourself in the Terminal.</span></div>
+                  {m.manual.why && <AiText text={m.manual.why} />}
+                  {m.manual.commands.map((c, n) => <div key={n} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <AiCommands list={[c.command]} label="Suggested command" />
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><APill tone={TERM_RISK[c.risk].tone}>{TERM_RISK[c.risk].label}</APill><ABtn kind="secondary" onClick={() => { TermSession.draft = c.command; onNavigate('Terminal'); }}>Open in Terminal</ABtn></div>
+                  </div>)}
+                </section>}
+                {m.sent && <details><summary style={{ ...aiSummary, fontSize: 11.5, color: A.textFaint }}>What was sent to {m.provider}{m.usage ? ` · ${m.usage.input.toLocaleString()} + ${m.usage.output.toLocaleString()} tokens used` : ''}{m.questionChanged ? ' · a password or key was removed from your message' : ''}</summary>
+                  <div style={{ fontFamily: A.mono, fontSize: 11, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 260, overflow: 'auto', background: 'rgba(var(--ink),0.03)', border: `1px solid ${A.border}`, borderRadius: 8, padding: 10 }}>{m.sent}</div></details>}
+              </div>
+            )))}
+          </div>
+        </div>
+
+        <div className="xb-ai-input" style={{ flexShrink: 0, borderTop: `1px solid ${A.border}`, padding: '12px 20px 14px' }}>
+          <div style={{ maxWidth: 820, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div role="radiogroup" aria-label="What the assistant may do" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {[['ask', 'Ask'], ['change', 'Make changes']].map(([v, l]) => <button key={v} role="radio" aria-checked={mode === v} onClick={() => setMode(v)} style={{ padding: '6px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, fontFamily: A.ui, cursor: 'pointer', border: `1px solid ${mode === v ? A.accent : A.border}`, background: mode === v ? A.accentSoft : 'transparent', color: mode === v ? 'var(--accent-text)' : A.textDim }}>{l}</button>)}
+              <span style={{ fontSize: 11.5, color: A.textFaint }}>{mode === 'ask' ? 'Reads and explains. Changes nothing.' : 'Prepares a plan. You approve it before anything runs.'}</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+              <textarea ref={inputRef} value={input} rows={2} maxLength={4000} aria-label="Message to the AI assistant" placeholder={mode === 'ask' ? 'Ask about your router' : 'Say what you want to change'} onChange={e => setInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(input); } }}
+                style={{ flex: 1, minWidth: 0, resize: 'none', padding: '9px 12px', borderRadius: 10, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontFamily: A.ui, fontSize: 13, lineHeight: 1.45 }} />
+              {busy ? <ABtn kind="secondary" onClick={() => stop.current && stop.current.abort()}>Stop</ABtn> : <ABtn kind="primary" disabled={!input.trim()} onClick={() => ask(input)}>Send</ABtn>}
+            </div>
+            <div style={{ fontSize: 11, color: A.textFaint }}>{provider.local ? 'Runs on your own computer or network.' : `Your message and the router data it needs (device names, addresses, rules) go to ${provider.name}.`} Passwords and keys are removed first. AI can be wrong: read the plan.</div>
+          </div>
+        </div>
+      </>}
+    </div>
+  );
+};
+
+const AiSettings = ({ sessionId }) => {
+  const [cfg, setCfg]     = React.useState(null);
+  const [form, setForm]   = React.useState({ provider: 'gemini', model: '', baseUrl: '', key: '' });
+  const [models, setModels] = React.useState([]);
+  const [busy, setBusy]   = React.useState('');
+  const [msg, setMsg]     = React.useState(null);
+  const take = (c) => {
+    setCfg(c); const id = c.provider || 'gemini', p = c.providers.find(x => x.id === id);
+    setForm({ provider: id, model: c.provider ? c.model : p.model, baseUrl: c.baseUrl || p.baseUrl, key: '' });
+  };
+  React.useEffect(() => { API.call(sessionId, '/api/ai/settings').then(take).catch(e => UI.loadError('the AI settings', e)); }, [sessionId]);
+  if (!cfg) return <ASkeleton height={200} />;
+  const p = cfg.providers.find(x => x.id === form.provider), saved = cfg.provider === form.provider;
+  const run = (name, fn) => async () => { setBusy(name); setMsg(null); try { await fn(); } catch (e) { setMsg({ tone: 'error', text: e.message }); } finally { setBusy(''); } };
+  const save = run('save', async () => {
+    take(await API.call(sessionId, '/api/ai/settings', { method: 'POST', body: JSON.stringify(form) }));
+    setMsg({ tone: 'info', text: 'Saved. Testing…' });
+    const t = await API.call(sessionId, '/api/ai/test', { method: 'POST' });
+    setMsg({ tone: 'good', text: `Saved, and ${t.model} answered.` });
+  });
+  const loadModels = run('models', async () => { const r = await API.call(sessionId, '/api/ai/models'); setModels(r.models); setMsg({ tone: 'info', text: r.models.length ? `${r.models.length} models found. Pick one from the Model box.` : 'The service sent an empty list.' }); });
+  const remove = run('remove', async () => {
+    if (!(await UI.confirm('The saved key and choices are deleted from this computer. The assistant is off until you set it up again.', { title: 'Delete the AI settings?', okLabel: 'Delete' }))) return;
+    take(await API.call(sessionId, '/api/ai/settings', { method: 'DELETE', skipConfirm: true })); setModels([]);
+  });
+
+  return <>
+    {!cfg.canEdit && <AAlert tone="warn">Only a router user with full rights can change these settings.</AAlert>}
+    <ACard pad={16}>
+      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>AI service</div>
+      <div style={{ fontSize: 12, color: A.textDim, marginBottom: 12, lineHeight: 1.5 }}>Use your own account. XploBox contains no key and sends yours only to the service you choose.</div>
+      <ChoiceList value={form.provider} options={cfg.providers.map(x => ({ id: x.id, label: x.name + (x.recommended ? ' (recommended)' : ''), sub: x.note }))}
+        onChange={id => { const n = cfg.providers.find(x => x.id === id); setModels([]); setMsg(null); setForm({ provider: id, model: cfg.provider === id ? cfg.model : n.model, baseUrl: cfg.provider === id && cfg.baseUrl ? cfg.baseUrl : n.baseUrl, key: '' }); }} />
+    </ACard>
+    <ACard pad={16}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {p.editableUrl && <ALabeledField label="Address" value={form.baseUrl} onChange={e => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://example.com/v1" mono />}
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 12, fontWeight: 500 }}>Model</span>
+          <input list="xb-ai-models" value={form.model} onChange={e => setForm({ ...form, model: e.target.value })} style={{ padding: '9px 11px', borderRadius: 8, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontFamily: A.mono, fontSize: 12.5 }} />
+          <datalist id="xb-ai-models">{(models.length ? models : p.models).map(m => <option key={m} value={m} />)}</datalist>
+          <span style={{ fontSize: 11.5, color: A.textFaint }}>Services rename models often. If this one stops working, load the list and pick another.</span>
+        </label>
+        <ALabeledField label={p.needsKey ? 'Your API key' : 'API key (only if the service needs one)'} type="password" value={form.key} onChange={e => setForm({ ...form, key: e.target.value })} placeholder={saved && cfg.keyHint ? `${cfg.keyHint} (saved: leave empty to keep it)` : ''} mono />
+        {p.keyUrl && <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: 'var(--accent-text)' }}>{p.local ? 'Download Ollama' : `Get a key from ${p.name}`}</a>}
+        {msg && <AAlert tone={msg.tone}>{msg.text}</AAlert>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <ABtn kind="primary" disabled={!cfg.canEdit || !!busy} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save and test'}</ABtn>
+          <ABtn kind="secondary" disabled={!cfg.configured || !saved || !!busy} onClick={loadModels}>{busy === 'models' ? 'Loading…' : 'Load the list of models'}</ABtn>
+          {cfg.provider && <ABtn kind="danger" disabled={!cfg.canEdit || !!busy} onClick={remove}>Delete</ABtn>}
+        </div>
+      </div>
+    </ACard>
+    <ACard pad={16}>
+      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Privacy</div>
+      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: A.textDim, lineHeight: 1.7 }}>
+        <li>Sent when you ask something: your message, the conversation, and the router data it needs (device names, IP and MAC addresses, rules, log lines).</li>
+        <li>Never sent: the router password, Wi-Fi and VPN passwords, keys and your login session. Under each answer you can open exactly what was sent.</li>
+        <li>Everyone who can log in to this router through XploBox uses this key.</li>
+        <li>{cfg.keyStorage === 'dpapi' ? 'The key is stored encrypted by Windows for your Windows user.' : 'The key is stored encrypted in the XploBox data folder on the computer that runs XploBox.'} Other programs running as the same user could still read it.</li>
+      </ul>
+    </ACard>
+  </>;
+};
+
 const SETTINGS_NAV = [
   { id: 'general',    label: 'General',    sub: 'Start screen · safety', icon: 'M8 5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1.5 14s-.5-4 6.5-4 6.5 4 6.5 4' },
   { id: 'display',    label: 'Display',    sub: 'Theme · simple mode',   icon: 'M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z' },
   { id: 'connection', label: 'Connection', sub: 'SSH & auth',            icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
   { id: 'updates',    label: 'Updates',    sub: 'RouterOS version',      icon: 'M8 3v6M5 6l3 3 3-3M3 13h10' },
   { id: 'notifications', label: 'Notifications', sub: 'Telegram · Webhook', icon: 'M8 2a5 5 0 0 1 5 5v2l1 3H2l1-3V7a5 5 0 0 1 5-5zM6 13a2 2 0 0 0 4 0' },
+  { id: 'ai',         label: 'AI assistant', sub: 'Service · your key',  icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6zM13 11v4M11 13h4' },
   { id: 'about',      label: 'About',      sub: 'XploBox',               icon: 'M8 7v2M8 5v.5M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
 ];
 
@@ -6772,6 +7114,8 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
               ]} />
             </ACard>
           </>}
+
+          {activeSection === 'ai' && <AiSettings sessionId={sessionId} />}
 
           {activeSection === 'connection' && <>
             <ACard pad={16}>
@@ -8112,6 +8456,7 @@ const App = () => {
       case 'NetworkHealth': return <NetworkHealthScreen sessionId={sessionId} />;
       case 'PortForward':   return <PortForwardScreen sessionId={sessionId} />;
       case 'AccessControl': return <AccessControlScreen sessionId={sessionId} />;
+      case 'AI':            return <AiScreen sessionId={sessionId} router={router} onNavigate={navigate} />;
       case 'Terminal':      return <TerminalScreen sessionId={sessionId} />;
       case 'VLANs':         return <VlanScreen sessionId={sessionId} />;
       case 'Settings':      return <SettingsScreen sessionId={sessionId} router={router} simpleMode={simpleMode} onToggleMode={toggleMode} />;

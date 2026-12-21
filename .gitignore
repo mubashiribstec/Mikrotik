@@ -3,3 +3,6 @@ notif-config.json
 dist/
 known-routers.json
 audit.log*
+ai-config.json
+ai-secret.key
+snapshots/

@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const { chromium, devices } = require('playwright');
 const { startMockRouter } = require('../mock-router.js');
+const { startMockAi, block } = require('../mock-ai.js');
 // Router key pins go to a throwaway folder, never the repo.
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'xplobox-e2e-'));
 
@@ -162,6 +163,101 @@ test('terminal: completion, help, paste confirmation, read-only mode, Stop', asy
   if (process.env.SHOT_DIR) await page.screenshot({ path: process.env.SHOT_DIR + '/term-desktop.png' });
   await ctx.close();
   assert.deepEqual(errors, []);
+});
+
+test('assistant: set up, ask, plan, edit, approve, undo, manual commands', async () => {
+  const ai = await startMockAi();
+  const { ctx, page, errors } = await newPage({ viewport: { width: 1366, height: 900 } });
+  try {
+    await uiLogin(page);
+    const nav = (t) => page.locator('aside nav [role="button"]', { hasText: t }).click();
+    const wrote = (re) => router.log.filter(c => re.test(c)).length;
+    await nav('AI helper');
+    await page.getByText('Everything else in XploBox works without it.').waitFor();
+    await page.getByRole('button', { name: 'Choose a service' }).click();
+    await page.getByText(/improve its products/).waitFor();
+    await page.getByRole('radio', { name: /OpenAI-compatible/ }).click();
+    await page.getByLabel(/^Address/).fill(ai.url); await page.getByLabel(/^Model/).fill('mock-model'); await page.getByLabel(/^API key/).fill('mock-key-123456789');
+    await page.getByRole('button', { name: 'Save and test' }).click();
+    await page.getByText('Saved, and mock-model answered.').waitFor();
+    assert.equal(await page.getByLabel(/^API key/).inputValue(), '');
+    assert.ok(!(await page.content()).includes('mock-key-123456789'));
+    if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-settings.png`, fullPage: true });
+
+    await nav('AI helper');
+    const box = page.getByLabel('Message to the AI assistant');
+    await page.getByRole('button', { name: 'Why is internet slow?' }).click();
+    ai.queue.push('Your line is **up**. <img src=x onerror="window.pwned=1"> Try `ping`.');
+    await box.press('Enter');
+    await page.getByText('Your line is').waitFor();
+    assert.equal(await page.evaluate(() => window.pwned), undefined);
+    assert.equal(await page.locator('.xb-ai img').count(), 0);
+
+    await page.getByRole('radio', { name: 'Make changes' }).click();
+    const before = wrote(/dns static add/);
+    ai.queue.push(block({ plan: { summary: 'Blocks TikTok for everyone.', operations: [{ op: 'block_service', args: { service: 'tiktok' } }, { op: 'port_forward', args: { external_port: 8080, ip: '192.168.88.20' } }] } }, 'This applies to the **whole** network.'));
+    await box.fill('Block TikTok on office network'); await page.getByRole('button', { name: 'Send' }).click();
+    const plan = page.getByRole('region', { name: 'Plan' });
+    await plan.getByText('Nothing has been changed yet.').waitFor();
+    assert.ok(!(await page.locator('.xb-ai').innerText()).includes('"operations"'));
+    if (process.env.SHOT_DIR) { await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-plan.png` }); }
+    await plan.getByRole('button', { name: 'Edit' }).click();
+    await plan.getByLabel(/^external port/).fill('9443');
+    await plan.getByRole('button', { name: 'Update plan' }).click();
+    await plan.getByText(/Open TCP port 9443/).waitFor();
+    assert.equal(wrote(/dns static add/), before, 'nothing written before Approve');
+    await plan.getByRole('button', { name: 'Approve and apply' }).click();
+    await plan.getByText('All 2 steps were applied and checked on the router.').waitFor();
+    assert.ok(wrote(/dst-port=9443/) === 1 && wrote(/dst-port=8080/) === 0);
+    if (process.env.SHOT_DIR) { await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-done.png` }); }
+    await plan.getByRole('button', { name: 'Prepare undo' }).click();
+    const undo = page.getByRole('region', { name: 'Plan' }).nth(1);
+    await undo.getByText('Unblock tiktok').waitFor();
+    await undo.getByRole('button', { name: 'Cancel' }).click();
+    await undo.getByText('Cancelled', { exact: true }).waitFor();
+
+    // high risk: the button works only after the word
+    ai.queue.push(block({ plan: { summary: 'Guest port.', operations: [{ op: 'guest_network_on', args: { port: 'ether8' } }] } }));
+    await box.fill('Create guest Wi-Fi'); await box.press('Enter');
+    const risky = page.getByRole('region', { name: 'Plan' }).nth(2); const go = risky.getByRole('button', { name: 'Approve and apply' });
+    await go.waitFor(); assert.equal(await go.isDisabled(), true);
+    await risky.getByLabel(/^Type APPLY/).fill('APPLY'); assert.equal(await go.isDisabled(), false);
+
+    ai.queue.push(block({ manual: { commands: ['/ip route print'], why: 'To look at the routes.' } }));
+    await box.fill('show routes'); await box.press('Enter');
+    await page.getByText('NOT EXECUTED').waitFor();
+    // a full service: clear message, the page keeps working
+    ai.queue.push({ status: 429, body: {} });
+    await box.fill('again'); await box.press('Enter');
+    await page.getByText(/reached .* limit for now/).waitFor();
+    await page.getByRole('button', { name: 'Open in Terminal' }).click();
+    await page.waitForFunction(() => { const i = document.querySelector('.xb-term-input input'); return i && i.value === '/ip route print'; });
+    assert.equal(wrote(/^\/ip route print$/), 0, 'only put in the box, not run');
+
+    await nav('AI helper');
+    await page.reload({ waitUntil: 'networkidle' }); await nav('AI helper');
+    await page.getByText('Block TikTok on office network').waitFor(); // kept in this browser
+    await page.getByRole('button', { name: 'Clear history' }).click();
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await page.getByText('Try one of these').waitFor();
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('ai_chat')).length), 0);
+    assert.deepEqual(errors.filter(e => !/status of 429/.test(e)), []);
+
+    // phone: the message box stays on screen under a long plan
+    const ph = await newPage({ ...devices['iPhone 13'] });
+    await uiLogin(ph.page);
+    await ph.page.getByLabel('Open menu').click(); await ph.page.waitForTimeout(200); await ph.page.locator('aside nav [role="button"]', { hasText: 'AI helper' }).click();
+    await ph.page.getByRole('radio', { name: 'Make changes' }).click();
+    ai.queue.push(block({ plan: { summary: 'Blocks YouTube.', operations: [{ op: 'block_service', args: { service: 'youtube' } }] } }));
+    await ph.page.getByLabel('Message to the AI assistant').fill('Block youtube'); await ph.page.getByRole('button', { name: 'Send' }).click();
+    await ph.page.getByRole('button', { name: 'Approve and apply' }).waitFor();
+    if (process.env.SHOT_DIR) await ph.page.screenshot({ path: `${process.env.SHOT_DIR}/ai-phone.png` });
+    const b = await ph.page.getByLabel('Message to the AI assistant').boundingBox(), vh = ph.page.viewportSize();
+    assert.ok(b.y >= 0 && b.y + b.height <= vh.height && b.x >= 0 && b.x + b.width <= vh.width, JSON.stringify(b));
+    assert.ok(await ph.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scrolling');
+    assert.deepEqual(ph.errors, []);
+    await ph.ctx.close();
+  } finally { ai.close(); await ctx.close(); }
 });
 
 test('terminal on a phone: the input stays on screen while suggestions are open', async () => {

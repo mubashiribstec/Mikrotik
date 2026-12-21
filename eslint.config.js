@@ -2,7 +2,7 @@
 const ro = (names) => Object.fromEntries(names.split(/\s+/).filter(Boolean).map(n => [n, 'readonly']));
 
 const node = ro(`require module exports __dirname __filename process Buffer console setTimeout setInterval
-  clearTimeout clearInterval setImmediate URL URLSearchParams fetch AbortController TextEncoder TextDecoder structuredClone`);
+  clearTimeout clearInterval setImmediate URL URLSearchParams fetch AbortController AbortSignal TextEncoder TextDecoder structuredClone`);
 const browser = ro(`window document localStorage sessionStorage navigator location history screen console fetch
   setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame queueMicrotask
   URL URLSearchParams Blob FileReader TextEncoder TextDecoder crypto performance getComputedStyle AbortController

@@ -20,6 +20,7 @@ const { createAuditLog } = require('./lib/audit-log.js');
 // Router passwords are never stored; this file only holds notification settings.
 const DATA_DIR = process.env.XPLOBOX_DATA_DIR || __dirname;
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
+const { registerAssistant } = require('./lib/ai-assistant.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
 let notifConfigCache = null;
 
@@ -4663,7 +4664,7 @@ app.get('/api/config/snapshot/:id', async (req, res) => {
 
 // Notification settings are shared by everyone using this XploBox, so only a router user
 // with full rights ("policy" + "write") may change them or send a test.
-async function requireRouterAdmin(conn, session) {
+async function requireRouterAdmin(conn, session, what = 'change notification settings') {
   if (session.isAdmin === undefined) {
     const users = await rosPrintSafe(conn, '/user');
     const me = users.find(u => u.name === session.username);
@@ -4672,7 +4673,7 @@ async function requireRouterAdmin(conn, session) {
     const pol = String((g && g.policy) || '').split(',').map(x => x.trim());
     session.isAdmin = !!me && (me.group === 'full' || (pol.includes('policy') && pol.includes('write')));
   }
-  if (!session.isAdmin) { const e = new Error('Only a router user with full rights can change notification settings'); e.status = 403; throw e; }
+  if (!session.isAdmin) { const e = new Error(`Only a router user with full rights can ${what}`); e.status = 403; throw e; }
 }
 
 const maskWebhook = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}/…`; } catch { return ''; } };
@@ -5413,8 +5414,38 @@ app.post('/api/guest/disable', setupGuard(async (req, res, conn) => {
   const det = await detectGuest(conn);
   if (!det.enabled && !det.ports.length) return res.json({ success: true, results: [] });
   const results = await removeGuest(conn, det);
+  const failed = results.filter(r => !r.ok);
+  if (failed.length) return res.status(500).json({ error: `The guest network was not completely removed: ${failed[0].out || 'the router refused a command'}`, results });
   res.json({ success: true, results });
 }));
+
+// ========== AI ASSISTANT (item 21) ==========
+// Registered after the routes it may use: each AI operation runs through one of them.
+registerAssistant(app, {
+  dataDir: DATA_DIR, sessions, connections, configSnapshots, newId: newSecureId, setupGuard, auditLog, rosError, rosErrorLine, parseVersion,
+  requireAdmin: requireRouterAdmin, services: BLOCK_SERVICE_DOMAINS, rows: rosPrintSafe,
+  // Menus with one set of values (/system resource, /ip dns): keys like cpu_load.
+  one: async (conn, menu) => { try { return parseRouterOSKeyValue(await conn.execute(`${menu} print`))[0] || {}; } catch { return {}; } },
+  // The port watchdog is left out: it switches ports off and on, also ones with nothing plugged in.
+  recipes: {
+    'daily-backup': { tag: 'xplobox-daily-backup', desc: 'save the settings to a file on the router every night' },
+    'wan-health-check': { tag: 'xplobox-wan-health', desc: 'restart the internet connection when 1.1.1.1 stops answering' },
+    'log-rotation': { tag: 'xplobox-log-rotation', desc: 'keep the router log tidy' },
+    'block-office-hours': { tag: 'xplobox-office-block', desc: 'block YouTube, Facebook and TikTok Monday to Friday 9:00 to 17:00' },
+    'bandwidth-alert': { tag: 'xplobox-resource-alert', desc: 'write a warning to the log when the router is overloaded' },
+  },
+  // Why an address can't be a device on this network, or null.
+  wanSafe: async (conn, ip) => {
+    if (!ipv4Re.test(String(ip))) return `${String(ip).slice(0, 40)} is not an IP address`;
+    const nets = (await rosPrintSafe(conn, '/ip address')).filter(a => !truthy(a.disabled)).map(a => ({ own: String(a.address).split('/')[0], cidr: parseCidr(a.address) }));
+    if (nets.some(n => n.own === ip)) return `${ip} is the router itself, not a device`;
+    const n = ipToInt(ip);
+    return nets.some(x => x.cidr && n > x.cidr.net && n < x.cidr.bcast) ? null : `${ip} is not on any network of this router`;
+  },
+  fetchWan: fetchWanStatus, fetchDevices: fetchDhcpClients, fetchLogs, detectGuest, healthChecks: runHealthChecks,
+  appSecrets: () => { const c = loadNotifConfig(); return [c.telegram && c.telegram.token, c.webhook && c.webhook.url]; },
+  askLimiter: rateLimit({ windowMs: 60 * 1000, limit: parseInt(process.env.XPLOBOX_API_RATE_LIMIT, 10) || 20, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many questions in a minute. Wait a moment.' } }),
+});
 
 // ========== QR CODES ==========
 

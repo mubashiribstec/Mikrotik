@@ -38,6 +38,12 @@ refer to the owner's prompt; details and evidence are in `docs/SUGGESTIONS.md`.
 - **19** Automation recipes are named `xplobox-*`; old `nf-*` versions are detected on the
   router and can be replaced.
 
+### AI assistant (optional)
+- **21** Ask in plain language, or let it prepare a plan. Your own key for Gemini, Groq, OpenRouter, Vercel AI Gateway, Ollama or any OpenAI-compatible service, stored encrypted.
+  Plans contain only existing XploBox operations. The exact commands are shown first, a copy of the settings is saved, each step is checked on the router, and it stops at the first problem.
+  Passwords and keys are removed before anything is sent. Not tested with a live service yet.
+- Turning the guest network off now reports an error when the router refuses part of it.
+
 ### Terminal
 - **22** Tab completion with live interface and list names, `?` help, a searchable command guide,
   the router's real name in the prompt, highlighting, saved history with Ctrl+R, favourites,

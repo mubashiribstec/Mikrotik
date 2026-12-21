@@ -104,5 +104,11 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/terminal/mode` | readOnly → true/false | per session, on after login; logged |
 | `POST /api/terminal/complete` | input → text ≤16 KB | reads names only; never runs the input |
 | `POST /api/terminal/exec` | command → `lib/ros-safety.js` (≤16 KB, must parse) | read-only mode → 403; dangerous or several lines → 409 with a one-time token bound to that exact text; router refusal → 422; timeout of a change → 504; not logged = not run |
+| `GET/POST/DELETE /api/ai/settings` | provider → list, model → `^[\w.:/@+-]{1,120}$`, baseUrl → `checkBaseUrl` (http only to private addresses, no link-local), key → printable, ≤400 | write: full router rights; key never returned |
+| `POST /api/ai/test`, `GET /api/ai/models` | — | errors never contain the key |
+| `POST /api/ai/ask` | message ≤4000, mode → ask/change, history ≤10 | 20 per minute; streams JSON lines; reads only |
+| `POST /api/ai/plan` | operations → allow-list and types in `lib/ai-operations.js` (≤8), then the normal route's own checks | makes a proposal; writes nothing |
+| `POST /api/ai/plan/:id/approve`, `/cancel` | id → plans of this login; confirm → `APPLY` for high risk | 409 used/old/needs the word; 500 with a report per step if anything failed |
+| `GET /api/ai/plan/:id`, `GET /api/ai/snapshots[/:name[/compare]]` | name → must be in this router's list | read-only |
 | WebSocket `terminal-run`, `terminal-stop` | same path as exec | live output; stops on Stop, page close, logout, 300 s, 2 MB |
 | `GET /api/audit` | limit → 1–500 | entries of this session's router only |
