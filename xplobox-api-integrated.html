@@ -1886,7 +1886,7 @@ const ONE_CLICK_ACTIONS = [
   { id: 'tiktok',   title: 'Block TikTok',     sub: 'DNS + IP + L7',     icon: 'M10 8L7 6v4zM8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z',        action: 'block-service', svc: 'tiktok',   method: 'comprehensive' },
   { id: 'snapchat', title: 'Block Snapchat', sub: 'DNS + IP + L7', icon: 'M10 8L7 6v4zM8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z', action: 'block-service', svc: 'snapchat', method: 'comprehensive' },
   { id: 'torrents', title: 'Block Torrents',   sub: 'L7 + P2P + DNS',   icon: 'M2 11h12M2 5h12M9 2l-4 6 4 6',                            action: 'block-service', svc: 'torrents', method: 'comprehensive'},
-  { id: 'safe',     title: 'Safe-search DNS',  sub: 'force safesearch',  icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z',action: 'safe-search'  },
+  { id: 'safe',     title: 'Safe search',      sub: 'Google + YouTube',  icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z',action: 'safe-search'  },
   { id: 'dns-flush',title: 'Flush DNS cache',  sub: '/ip dns cache flush',icon: 'M13.5 2.5A6.5 6.5 0 1 1 8 1.5M13.5 2.5V6M13.5 2.5H10',  action: 'flush-dns'    },
 ];
 
@@ -1894,6 +1894,18 @@ const OneClickActions = ({ sessionId }) => {
   const [busy, setBusy]     = React.useState({});
   const [msgs, setMsgs]     = React.useState({});
   const [active, setActive] = React.useState({});
+
+  // What's on is read from the router, not remembered by this page.
+  const refresh = React.useCallback(async () => {
+    try {
+      const [svc, ss] = await Promise.all([API.call(sessionId, '/api/firewall/service-status'), API.call(sessionId, '/api/dns/safe-search')]);
+      const next = {};
+      for (const a of ONE_CLICK_ACTIONS) if (a.action === 'block-service') next[a.id] = (svc.blocked || []).includes(a.svc);
+      next.safe = !!ss.enabled;
+      setActive(next);
+    } catch (e) { UI.loadError('one-click actions', e); }
+  }, [sessionId]);
+  React.useEffect(() => { refresh(); }, [refresh]);
 
   const setMsg = (id, msg, ok) => {
     setMsgs(p => ({ ...p, [id]: { msg, ok } }));
@@ -1906,16 +1918,17 @@ const OneClickActions = ({ sessionId }) => {
       if (a.action === 'block-service') {
         const isBlocking = !active[a.id];
         await API.toggleFirewallService(sessionId, a.svc, isBlocking, a.method);
-        setActive(p => ({ ...p, [a.id]: isBlocking }));
         setMsg(a.id, isBlocking ? '✓ Blocked' : '✓ Unblocked', true);
       } else if (a.action === 'safe-search') {
-        await API.addDnsStatic(sessionId, 'www.google.com', '216.239.38.120', 'A', false, 'xplobox-safesearch');
-        setMsg(a.id, '✓ Safe-search set', true);
+        const on = !active.safe;
+        await API.call(sessionId, '/api/dns/safe-search', { method: 'POST', body: JSON.stringify({ enabled: on }) });
+        setMsg(a.id, on ? '✓ Safe search on' : '✓ Safe search off', true);
       } else if (a.action === 'flush-dns') {
         await API.call(sessionId, '/api/dns/update', { method: 'POST', body: JSON.stringify({ servers: [], allowRemoteRequests: undefined, flush: true }) });
         setMsg(a.id, '✓ Cache flushed', true);
       }
     } catch (e) { setMsg(a.id, '✗ ' + e.message, false); }
+    await refresh();
     setBusy(p => ({ ...p, [a.id]: false }));
   };
 
@@ -1923,7 +1936,7 @@ const OneClickActions = ({ sessionId }) => {
     <ACard style={{ gridColumn: 'span 2' }}>
       <div style={{ marginBottom: 12 }}>
         <div style={{ fontSize: 13, fontWeight: 600 }}>One-click actions</div>
-        <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>preset rules · idempotent · click again to undo</div>
+        <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>state read from the router · click again to undo</div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
         {ONE_CLICK_ACTIONS.map(a => {
@@ -2247,27 +2260,27 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
           <ACard style={{ gridColumn: 'span 2' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>Top talkers</div>
-                <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>dhcp leases · ip</div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Most active devices</div>
+                <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>open connections · data on them so far</div>
               </div>
               <span style={{ flex: 1 }} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {talkers.length === 0 ? (
-                <div style={{ color: A.textFaint, fontSize: 12, padding: '8px 0', textAlign: 'center' }}>No data</div>
+                <div style={{ color: A.textFaint, fontSize: 12, padding: '8px 0', textAlign: 'center' }}>No device has open connections right now</div>
               ) : talkers.map((t, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 6px', borderBottom: i < talkers.length - 1 ? `1px solid ${A.border}` : 'none' }}>
                   <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent, flexShrink: 0 }} />
                   <div style={{ minWidth: 130 }}>
-                    <div style={{ fontSize: 12.5 }}>{t.host || t.mac || '—'}</div>
-                    <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{t.ip}</div>
+                    <div style={{ fontSize: 12.5 }}>{t.host || t.mac || t.ip}</div>
+                    <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{t.ip} · {t.connections} conn.</div>
                   </div>
                   <div style={{ flex: 1 }} />
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, fontFamily: A.mono, color: A.text }}>
-                    <span style={{ color: A.accent }}>↓</span>{fmtKbps(t.rx || 0)}
+                  <div title="Received on open connections" style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, fontFamily: A.mono, color: A.text }}>
+                    <span style={{ color: A.accent }}>↓</span>{fmtBytes(t.down || 0)}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, fontFamily: A.mono, color: A.text, minWidth: 70 }}>
-                    <span style={{ color: '#A78BFA' }}>↑</span>{fmtKbps(t.tx || 0)}
+                  <div title="Sent on open connections" style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, fontFamily: A.mono, color: A.text, minWidth: 70 }}>
+                    <span style={{ color: '#A78BFA' }}>↑</span>{fmtBytes(t.up || 0)}
                   </div>
                 </div>
               ))}
@@ -2337,7 +2350,7 @@ const InterfacesScreen = ({ sessionId }) => {
         {/* table */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
           <div style={{ display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
-            <span></span><span>Name</span><span>Status</span><span>Role / Comment</span><span>Speed</span><span>MAC</span><span>RX</span><span>TX</span>
+            <span></span><span>Name</span><span>Status</span><span>Role / Comment</span><span>MTU</span><span>MAC</span><span>RX</span><span>TX</span>
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
             {interfaces.length === 0 ? (
@@ -2356,7 +2369,7 @@ const InterfacesScreen = ({ sessionId }) => {
                   <span style={{ fontSize: 12, fontWeight: 500, color: A.text, fontFamily: A.mono }}>{iface.name}</span>
                   <APill tone={up ? 'good' : 'dim'}>{up ? 'running' : 'down'}</APill>
                   <span style={{ fontSize: 11, color: A.textDim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{iface.comment || iface.type || '—'}</span>
-                  <span style={{ fontSize: 11, color: A.textDim, fontFamily: A.mono }}>{iface.speed || iface.actualMtu ? `${iface.actualMtu || '—'}` : '—'}</span>
+                  <span style={{ fontSize: 11, color: A.textDim, fontFamily: A.mono }}>{iface.actualMtu || iface.mtu || '—'}</span>
                   <span style={{ fontSize: 10, color: A.textFaint, fontFamily: A.mono }}>{iface.macAddress || iface.mac || '—'}</span>
                   <span style={{ fontSize: 11, color: A.good, fontFamily: A.mono }}>{fmtBytes(iface.rxBytes || iface['rx-byte'])}</span>
                   <span style={{ fontSize: 11, color: A.accent, fontFamily: A.mono }}>{fmtBytes(iface.txBytes || iface['tx-byte'])}</span>
@@ -3076,7 +3089,6 @@ const BandwidthScreen = ({ sessionId }) => {
           <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{queues.length} queues · /queue simple</div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <ABtn kind="secondary">Speed test</ABtn>
           <ABtn kind="primary" onClick={() => { setShowPanel(true); setAddMsg(''); }}>+ New queue</ABtn>
         </div>
       </div>
@@ -3427,7 +3439,6 @@ const HotspotScreen = ({ sessionId }) => {
   const [newUser, setNewUser]     = React.useState('');
   const [newPass, setNewPass]     = React.useState('');
   const [newPlan, setNewPlan]     = React.useState('default');
-  const [autoDisable, setAutoDisable] = React.useState(false);
   const [formMsg, setFormMsg]     = React.useState('');
   const [profiles, setProfiles]   = React.useState(['default']);
 
@@ -3472,7 +3483,7 @@ const HotspotScreen = ({ sessionId }) => {
     setFormMsg('Creating…');
     try {
       await API.addHotspotUser(sessionId, newUser.trim(), newPass, newPlan, '');
-      setNewUser(''); setNewPass(''); setNewPlan('default'); setAutoDisable(false);
+      setNewUser(''); setNewPass(''); setNewPlan('default');
       setShowPanel(false);
       await loadUsers();
     } catch (e) { setFormMsg('✗ ' + e.message); }
@@ -3577,8 +3588,6 @@ const HotspotScreen = ({ sessionId }) => {
                     {profiles.map(p => <option key={p} value={p}>{p}</option>)}
                   </select>
                 </div>
-
-                <AToggleRow label="Auto-disable after plan expires" sub="Hotspot only" on={autoDisable} onChange={setAutoDisable} />
 
                 {formMsg && <div style={{ fontSize: 11, color: formMsg.includes('✗') ? A.bad : A.textDim }}>{formMsg}</div>}
 

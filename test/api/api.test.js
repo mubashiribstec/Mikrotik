@@ -958,6 +958,40 @@ test('item 16: backups — encrypted by default, unique, downloadable, restore b
   assert.ok(!JSON.stringify(r.body).includes('"test"'));
 });
 
+test('item 17: dashboard data is real — most active devices, one-click state, safe search', async () => {
+  router.config['/ip firewall connection'] = [
+    { 'src-address': '192.168.88.20:51000', 'dst-address': '142.250.1.1:443', protocol: 'tcp', 'orig-bytes': '120000', 'repl-bytes': '9800000' },
+    { 'src-address': '192.168.88.20:51001', 'dst-address': '142.250.1.2:443', protocol: 'tcp', 'orig-bytes': '5000', 'repl-bytes': '200000' },
+    { 'src-address': '192.168.88.21:40000', 'dst-address': '52.1.1.1:443', protocol: 'tcp', 'orig-bytes': '1000', 'repl-bytes': '3000' },
+  ];
+  const tt = (await j('/api/top-talkers')).body;
+  assert.equal(tt[0].ip, '192.168.88.20');
+  assert.ok(tt[0].host, 'named from the DHCP lease');
+  assert.equal(tt[0].connections, 2);
+  assert.equal(tt[0].down, 10000000);
+  assert.equal(tt[0].up, 125000);
+  assert.ok(!tt.some(t => t.ip === '0.0.0.0'), 'no placeholder row');
+  // safe search: off → on (entries + DNS foundation) → state from the router → off
+  assert.equal((await j('/api/dns/safe-search')).body.enabled, false);
+  let r = await j('/api/dns/safe-search', { method: 'POST', body: { enabled: true } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(router.config['/ip dns static'].filter(e => e.comment === 'xplobox-safesearch').length, 5);
+  assert.equal((await j('/api/dns/safe-search')).body.enabled, true);
+  r = await j('/api/dns/safe-search', { method: 'POST', body: { enabled: true } });   // again: no duplicates
+  assert.equal(router.config['/ip dns static'].filter(e => e.comment === 'xplobox-safesearch').length, 5);
+  r = await j('/api/dns/safe-search', { method: 'POST', body: { enabled: false } });
+  assert.equal(router.config['/ip dns static'].filter(e => e.comment === 'xplobox-safesearch').length, 0);
+  assert.equal((await j('/api/dns/safe-search')).body.enabled, false);
+  // a refused entry rolls back
+  router.failOn.push(/name="m.youtube.com"/);
+  r = await j('/api/dns/safe-search', { method: 'POST', body: { enabled: true } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  assert.equal(router.config['/ip dns static'].filter(e => e.comment === 'xplobox-safesearch').length, 0);
+  // version comes from package.json
+  assert.equal((await j('/api/app-info')).body.version, require('../../package.json').version);
+});
+
 test('quick setup preview + apply on a factory router', async () => {
   const det = (await j('/api/setup/detect')).body;
   assert.equal(det.wan.iface, 'ether1');

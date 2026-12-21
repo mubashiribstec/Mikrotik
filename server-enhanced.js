@@ -2281,47 +2281,56 @@ app.get('/api/traffic', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/top-talkers', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
+// Most active devices right now: open connections per LAN address from the router's
+// connection table, plus the bytes those open connections have carried so far
+// (orig-bytes = sent by the device, repl-bytes = received). Not a live speed.
+app.get('/api/top-talkers', setupGuard(async (req, res, conn) => {
+  const [leases, conns] = await Promise.all([printRows(conn, '/ip dhcp-server lease'), printRows(conn, '/ip firewall connection')]);
+  const byIp = new Map();
+  for (const c of conns) {
+    const ip = String(c.src_address || '').split(':')[0];
+    if (!ipv4Re.test(ip)) continue;
+    const e = byIp.get(ip) || { connections: 0, up: 0, down: 0 };
+    e.connections++; e.up += parseInt(c.orig_bytes, 10) || 0; e.down += parseInt(c.repl_bytes, 10) || 0;
+    byIp.set(ip, e);
+  }
+  const data = leases.filter(l => l.address && byIp.has(l.address)).map(l => ({
+    ip: l.address, mac: l.mac_address || '', host: l.comment || l.host_name || '', ...byIp.get(l.address),
+  })).sort((a, b) => (b.up + b.down) - (a.up + a.down) || b.connections - a.connections).slice(0, 5);
+  res.json(data);
+}));
 
-    const conn = getConnection(sessionId);
-
-    // Use connection counts per source IP as activity proxy, enriched with DHCP hostnames
-    const [leasesOut, connOut] = await Promise.allSettled([
-      conn.execute('/ip dhcp-server lease print'),
-      conn.execute('/ip firewall connection print'),
-    ]);
-    const leases = leasesOut.status === 'fulfilled' ? parseRouterOSOutput(leasesOut.value) : [];
-    const conns = connOut.status === 'fulfilled' ? parseRouterOSOutput(connOut.value) : [];
-
-    // Build hostname map from DHCP
-    const hostMap = {};
-    for (const l of leases) { if (l.address) hostMap[l.address] = l.host_name || l.address; }
-
-    // Count connections per source IP
-    const connCount = {};
-    for (const c of conns) {
-      const ip = (c.src_address || '').split(':')[0];
-      if (ip) connCount[ip] = (connCount[ip] || 0) + 1;
+// ---------- Safe search (one-click) ----------
+// Answers Google and YouTube look-ups with their "forced SafeSearch / Restricted" address.
+// Only works for devices that use the router for DNS (the DNS foundation redirects plain
+// DNS to it); browsers using DNS-over-HTTPS bypass it.
+const SAFE_SEARCH_TAG = 'xplobox-safesearch';
+const SAFE_SEARCH_HOSTS = [
+  ['www.google.com', '216.239.38.120'], ['google.com', '216.239.38.120'],
+  ['www.youtube.com', '216.239.38.120'], ['m.youtube.com', '216.239.38.120'], ['youtube.com', '216.239.38.120'],
+];
+app.get('/api/dns/safe-search', setupGuard(async (req, res, conn) => {
+  const rows = await rosPrintSafe(conn, '/ip dns static');
+  res.json({ enabled: rows.some(r => r.comment === SAFE_SEARCH_TAG) });
+}));
+app.post('/api/dns/safe-search', setupGuard(async (req, res, conn) => {
+  const enabled = V.bool(req.body.enabled, 'enabled');
+  await rosRun(conn, `/ip dns static remove [find comment="${SAFE_SEARCH_TAG}"]`, 'Remove safe-search entries');
+  if (enabled) {
+    const steps = [];
+    await ensureDnsFoundation(conn, steps);
+    try {
+      for (const [name, addr] of SAFE_SEARCH_HOSTS) {
+        await rosRun(conn, `/ip dns static add name="${name}" address=${addr} type=A comment="${SAFE_SEARCH_TAG}"`, `Safe search ${name}`);
+      }
+    } catch (err) {
+      try { await conn.execute(`/ip dns static remove [find comment="${SAFE_SEARCH_TAG}"]`); err.message += ' (partial changes were removed)'; } catch {}
+      throw err;
     }
-
-    // Build result: active DHCP clients ranked by connection count
-    const data = leases.slice(0, 10)
-      .map(l => ({
-        ip: l.address || '',
-        mac: l.mac_address || '',
-        hostname: l.host_name || l.address || '',
-        connections: connCount[l.address] || 0,
-        rx: 0, tx: 0,
-      }))
-      .sort((a, b) => b.connections - a.connections)
-      .slice(0, 5);
-
-    res.json(data.length > 0 ? data : [{ ip: '0.0.0.0', mac: '', hostname: '', connections: 0, rx: 0, tx: 0 }]);
-  } catch (err) { sendError(res, err); }
-});
+  }
+  try { await conn.execute('/ip dns cache flush'); } catch {}
+  res.json({ success: true, enabled });
+}));
 
 const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return '0.0.0'; } })();
 

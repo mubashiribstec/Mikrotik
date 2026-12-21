@@ -91,6 +91,11 @@ function defaultConfig() {
       { _flags: 'DC', address: '100.64.10.1', 'mac-address': '00:11:22:33:44:55', interface: 'ether1' },
     ],
     '/ip dns static': [],
+    '/ip firewall connection': [
+      { 'src-address': '192.168.88.20:51000', 'dst-address': '142.250.1.1:443', protocol: 'tcp', 'orig-bytes': '120000', 'repl-bytes': '9800000' },
+      { 'src-address': '192.168.88.20:51001', 'dst-address': '142.250.1.2:443', protocol: 'tcp', 'orig-bytes': '5000', 'repl-bytes': '200000' },
+      { 'src-address': '192.168.88.21:40000', 'dst-address': '52.1.1.1:443', protocol: 'tcp', 'orig-bytes': '1000', 'repl-bytes': '3000' },
+    ],
     '/interface bridge host': [
       { _flags: 'D', 'mac-address': 'AA:BB:CC:00:00:01', 'on-interface': 'ether2', bridge: 'bridge' },
       { _flags: 'D', 'mac-address': 'AA:BB:CC:00:00:02', 'on-interface': 'ether3', bridge: 'bridge' },
