@@ -100,4 +100,9 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/notifications/test` | — | 403 unless full rights; remote non-2xx or refused address → 502; the resolved address is checked on every send |
 | `GET /api/top-talkers` | — | open connections per LAN address + bytes on them (orig/repl); no placeholder rows |
 | `GET/POST /api/dns/safe-search` | enabled → bool | DNS foundation required; tagged entries replaced (no duplicates); rollback on failure |
-| Terminal | see Phase 3 | |
+| `GET /api/terminal/info` | — | router name, user, version, read-only state, guide (risk labels computed by the safety check) |
+| `POST /api/terminal/mode` | readOnly → true/false | per session, on after login; logged |
+| `POST /api/terminal/complete` | input → text ≤16 KB | reads names only; never runs the input |
+| `POST /api/terminal/exec` | command → `lib/ros-safety.js` (≤16 KB, must parse) | read-only mode → 403; dangerous or several lines → 409 with a one-time token bound to that exact text; router refusal → 422; timeout of a change → 504; not logged = not run |
+| WebSocket `terminal-run`, `terminal-stop` | same path as exec | live output; stops on Stop, page close, logout, 300 s, 2 MB |
+| `GET /api/audit` | limit → 1–500 | entries of this session's router only |

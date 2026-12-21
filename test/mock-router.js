@@ -373,8 +373,10 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
 
   const clients = new Set();
   const restored = [];
+  const streams = []; // streamed commands that have ended: { command, lines }
   const server = new Server({ hostKeys: [privateKey] }, (client) => {
     clients.add(client); client.on('close', () => clients.delete(client));
+    client.setNoDelay(true);
     client.on('authentication', (ctx) => {
       if (ctx.method === 'password' && ctx.username === USER && ctx.password === PASS) ctx.accept();
       else ctx.reject(['password']);
@@ -400,6 +402,16 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
           });
           return;
         }
+        // Commands that keep printing until the client closes the channel (terminal streaming).
+        const live = info.command.match(/^\/(?:ping (\S+)(?: count=(\d+))?|log print follow(?:-only)?)$/);
+        if (live && !failOn.some(re => re.test(info.command))) {
+          let n = 0;
+          const line = () => { stream.write(live[1] ? `    ${n} ${live[1]}  56  57 1${n % 10}ms\n` : `12:00:${String(n % 60).padStart(2, '0')} system,info mock log line ${n}\n`); n++; if (live[2] && n >= Number(live[2])) { clearInterval(t); stream.exit(0); stream.end(); } };
+          const t = setInterval(line, 40); line();
+          stream.resume(); // 'close' only fires once stdin has been read
+          stream.on('close', () => { clearInterval(t); streams.push({ command: info.command, lines: n }); });
+          return;
+        }
         let out = '';
         try { out = run(info.command); } catch (e) { out = `failure: mock error ${e.message}\n`; }
         stream.write(out);
@@ -416,7 +428,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, failOn, restored, user: USER, password: PASS, hostKey: privateKey,
+        port: actual, host, log, config, failOn, restored, streams, user: USER, password: PASS, hostKey: privateKey,
         close: () => new Promise(r => { server.close(() => r()); for (const c of clients) { try { c.end(); } catch {} } }),
       });
     });

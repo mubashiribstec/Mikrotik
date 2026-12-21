@@ -38,6 +38,17 @@ refer to the owner's prompt; details and evidence are in `docs/SUGGESTIONS.md`.
 - **19** Automation recipes are named `xplobox-*`; old `nf-*` versions are detected on the
   router and can be replaced.
 
+### Terminal
+- **22** Tab completion with live interface and list names, `?` help, a searchable command guide,
+  the router's real name in the prompt, highlighting, saved history with Ctrl+R, favourites,
+  live output with Stop, and a log you can save.
+- Read-only mode is on after every login. Dangerous commands and pasted scripts are listed with
+  their effect and need confirmation. The old check could be bypassed (`/system/reboot`,
+  `:put [/system reboot]`); the new one parses the command.
+- `audit.log` records what was run, without passwords.
+- Every router action is faster: a 40 ms delay per command (TCP small-packet delay) is gone.
+- Two automatic backups in the same second no longer get the same name.
+
 ### Correction to 2.0.0 below
 - `chats/` and `project/` were restored in this round and are still in the repository,
   pending the owner's decision (`docs/SUGGESTIONS.md` B1).

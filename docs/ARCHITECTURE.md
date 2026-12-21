@@ -51,3 +51,11 @@ Items created by older NetForge versions (`netforge-…` tags) are shown and rem
 `build.js` extracts the `<script type="text/babel">` block, compiles it with `@babel/standalone` and writes `dist/index.html` and `dist/app.js`. React comes from `node_modules` and is served at `/vendor/`. The server rebuilds automatically when the HTML is newer than `dist/`. Only `dist/` and `/vendor/` are served; everything else returns the app page, so files like `notif-config.json` are never exposed.
 
 Inside the page: `API.call` adds the session header, asks for confirmation on destructive endpoints (`CONFIRM_RULES`) and raises the "server unreachable" banner. `UI.toast` / `UI.confirm` replace browser dialogs. Colours are CSS variables, so light and dark themes switch without re-rendering. Below 860px the sidebar becomes a drawer.
+
+## Terminal
+
+- `lib/ros-commands.js`: curated command tree (completion, `?` help) and guide. Bump `TREE_VERSION` when it changes.
+- `lib/ros-safety.js`: `classify()` parses a command the way RouterOS does and returns `read`, `change` or `dangerous`. It is an allow-list: anything unknown is `change`, anything it can't inspect (`:execute`, `:parse`, `$function`, `/import`) is `dangerous`, and text that doesn't parse is refused. `redact()` hides secrets.
+- `lib/audit-log.js`: `audit.log` in the data folder (JSON lines, owner-only, 5 MB plus one old file). An action is written before it runs; if that fails, it doesn't run.
+- `checkTerminalCommand()` and `runTerminalCommand()` in the server are used by both HTTP and the WebSocket, so the rules can't differ.
+- Limits: over the RouterOS API (not SSH) only single commands work: no live output, scripts, `where` or `export`.

@@ -63,3 +63,8 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 16 | `/system backup load` over a non-interactive SSH exec reads its "[y/N]" answer from stdin (XploBox sends `y`); the API path has no prompt |
 | 16 | Download uses SFTP on the router's SSH service; on models whose files live under `flash/` the listed path is used as-is |
 | 16 | `password=` on `/system backup save` encrypts on RouterOS 6.43+ and 7 (aes-sha256); older 6.x used RC4 |
+| 22 | Live output of `/ping`, `/tool torch`, `/log print follow` and `monitor` over SSH exec without a terminal (torch may redraw or stay silent) |
+| 22 | Stop: SSH `INT` signal, then closing the channel, ends the command on the router |
+| 22 | Several lines sent as one SSH exec run in order, and a menu line such as `/ip address` applies to the next lines |
+| 22 | `/system reboot`, `shutdown`, `reset-configuration` read their y/N answer from stdin (or don't ask) over SSH exec |
+| 22 | Command tree and guide were written from RouterOS documentation knowledge, not checked against a live RouterOS 6 and 7 console |

@@ -8,6 +8,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY server-enhanced.js build.js xplobox-api-integrated.html ./
+COPY lib ./lib
 COPY assets/brand ./assets/brand
 RUN node build.js && mkdir -p /data && chown node:node /data
 

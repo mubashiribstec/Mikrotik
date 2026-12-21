@@ -143,7 +143,7 @@ test('item 1: started without HOST it listens on 127.0.0.1 only', async () => {
   try {
     await new Promise((res, rej) => {
       const t = setTimeout(() => rej(new Error('no start: ' + out)), 40000);
-      child.stdout.on('data', d => { out += d; if (/On this computer/.test(out)) { clearTimeout(t); res(); } });
+      child.stdout.on('data', d => { out += d; if (/On this computer[\s\S]*(mode|network)/.test(out)) { clearTimeout(t); res(); } });
       child.stderr.on('data', d => { out += d; });
     });
     assert.match(out, /Local-only mode/);
@@ -918,7 +918,10 @@ test('item 16: backups — encrypted by default, unique, downloadable, restore b
   assert.match(r.body.message, /NOT encrypted/);
   // default names are unique per second
   r = await j('/api/backup/create', { method: 'POST', body: { password: 'correct horse' } });
-  assert.match(r.body.filename, /^xplobox-\d{8}-\d{6}\.backup$/);
+  assert.match(r.body.filename || JSON.stringify(r.body), /^xplobox-\d{8}-\d{6}(-\d+)?\.backup$/);
+  const second = await j('/api/backup/create', { method: 'POST', body: { password: 'correct horse' } });
+  assert.equal(second.status, 200, 'two backups in the same second get different names');
+  assert.notEqual(second.body.filename, r.body.filename);
   // a router refusal is an error, not success
   router.failOn.push(/backup save name="refused"/);
   r = await j('/api/backup/create', { method: 'POST', body: { name: 'refused', password: 'correct horse' } });
@@ -954,7 +957,7 @@ test('item 16: backups — encrypted by default, unique, downloadable, restore b
   router.log.length = 0;
   r = await j('/api/health-check/fix', { method: 'POST', body: { id: 'backup' } });
   assert.equal(r.status, 200);
-  assert.match(sent(/backup save/)[0], /^\/system backup save name="xplobox-\d{8}-\d{6}" password="test"$/);
+  assert.match(sent(/backup save/)[0], /^\/system backup save name="xplobox-\d{8}-\d{6}(-\d+)?" password="test"$/);
   assert.ok(!JSON.stringify(r.body).includes('"test"'));
 });
 
@@ -1019,6 +1022,154 @@ test('item 19: recipes — state read from the router, old nf-* items replaced',
   assert.equal(st['wan-health-check'].deployed, false);
   // nothing new is ever created with an nf- name
   assert.equal(sent(/ (add|set) name="?nf-/).length, 0);
+});
+
+// ---------- Item 22: terminal ----------
+const term = (command, extra = {}, session = sid) => j('/api/terminal/exec', { method: 'POST', body: { command, ...extra }, session });
+// What the terminal tests try to run. (The live updates add their own prints to router.log.)
+const ran = (cmds) => router.log.filter(c => cmds.includes(c)).length;
+const mode = (readOnly, session = sid) => j('/api/terminal/mode', { method: 'POST', body: { readOnly }, session });
+
+test('item 22c: prompt data comes from the router; guide risk labels match the safety check', async () => {
+  const r = await j('/api/terminal/info');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.username, 'admin');
+  assert.ok(r.body.identity && r.body.version);
+  assert.equal(r.body.readOnly, true, 'read-only mode is on after login');
+  assert.equal(r.body.guide.find(g => g.example === '/system reboot').risk, 'dangerous');
+  assert.equal((await j('/api/terminal/info', { session: null })).status, 401);
+});
+
+test('item 22a: completion offers live names and never runs the typed text', async () => {
+  const c = (input) => j('/api/terminal/complete', { method: 'POST', body: { input } });
+  assert.ok((await c('/interface monitor-traffic eth')).body.items.some(i => i.text === 'ether1'));
+  assert.ok((await c('/system reb')).body.items.some(i => i.text === 'reboot'));
+  await c('/system reboot'); await c('/system reboot ');
+  assert.equal(sent(/reb/).length, 0, 'nothing was sent to the router');
+  assert.equal((await c(5)).status, 400);
+});
+
+test('item 22d: read-only mode blocks changes, disguised or not; turning it off needs a separate step', async () => {
+  let r = await term('/system resource print');
+  assert.equal(r.status, 200); assert.match(r.body.output, /uptime/);
+  const tries = ['/ip dns set servers=9.9.9.9', '/system reboot', '/sys/reb', ':put [/system reboot]', ':put "$[/system reboot]"', '/ip address print; /user remove 0', '/ip address print file=x', ':execute "/system reboot"', '$x', '/unknown thing'];
+  for (const cmd of tries) {
+    r = await term(cmd);
+    assert.equal(r.status, 403, cmd); assert.equal(r.body.readOnly, true);
+    // a confirmation flag does not get past read-only mode
+    assert.equal((await term(cmd, { confirm: 'x', readOnly: false })).status, 403);
+  }
+  assert.equal((await term('/ip address print "')).status, 400);
+  assert.equal((await term('/password')).status, 400);
+  assert.equal((await term('')).status, 400);
+  assert.equal(ran([...tries, '/password', '/ip address print "']), 0, 'nothing reached the router');
+  assert.equal((await mode('no')).status, 400);
+  assert.equal((await mode(false)).body.readOnly, false);
+  r = await term('/ip dns set servers=9.9.9.9');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(sent(/^\/ip dns set servers=9\.9\.9\.9$/).length);
+  // another login starts in read-only mode
+  const other = (await login()).body.sessionId;
+  assert.equal((await term('/ip dns set servers=8.8.8.8', {}, other)).status, 403);
+  await j('/api/logout', { method: 'POST', session: other });
+  await mode(true);
+});
+
+test('item 22d: dangerous commands and pasted lines need a one-time confirmation of that exact text', async () => {
+  await mode(false);
+  let r = await term('/ip route remove 0');
+  assert.equal(r.status, 409); assert.equal(r.body.needsConfirm, true);
+  assert.match(r.body.effects.join(' '), /internet/);
+  const token = r.body.confirmToken;
+  assert.equal((await term('/ip route remove 1', { confirm: token })).status, 409, 'token is bound to the command');
+  assert.equal((await term('/ip route remove 0', { confirm: token })).status, 409, 'and was used up');
+  assert.equal(ran(['/ip route remove 0', '/ip route remove 1']), 0);
+  // several lines: all listed, nothing runs first; also when every line is harmless
+  const lines = '/ip address print\n/ip dns set servers=1.1.1.1';
+  r = await term(lines);
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.body.lines, [{ text: '/ip address print', risk: 'read' }, { text: '/ip dns set servers=1.1.1.1', risk: 'change' }]);
+  assert.equal(ran([lines]), 0);
+  await term(lines, { confirm: r.body.confirmToken });
+  assert.equal(ran([lines]), 1);
+  // switching read-only mode back on cancels a pending confirmation
+  r = await term('/system shutdown');
+  await mode(true);
+  assert.equal((await term('/system shutdown', { confirm: r.body.confirmToken })).status, 403);
+  assert.equal(ran(['/system shutdown']), 0);
+});
+
+test('item 22d: a refused command is reported as an error; the audit log has it all without secrets', async () => {
+  await mode(false);
+  router.failOn.push(/^\/ip dns set servers=7/);
+  try {
+    const r = await term('/ip dns set servers=7.7.7.7');
+    assert.equal(r.status, 422); assert.match(r.body.error, /injected test failure/);
+  } finally { router.failOn.pop(); }
+  const secret = await term('/ppp secret add name=t password="Hunter 2x"');
+  assert.equal(secret.body.secret, true);
+  await mode(true);
+  await term('/system reboot');
+  const { entries } = (await j('/api/audit?limit=20')).body;
+  assert.equal(entries[0].command, '/system reboot'); assert.equal(entries[0].result, 'blocked');
+  assert.ok(entries.some(e => /servers=7\.7\.7\.7/.test(e.command) && e.result === 'failed'));
+  assert.ok(entries.some(e => /password=\*\*\*/.test(e.command)));
+  const file = fs.readFileSync(path.join(DATA, 'audit.log'), 'utf8');
+  assert.ok(!file.includes('Hunter 2x') && !file.includes(sid));
+  assert.equal((await j('/api/audit', { session: null })).status, 401);
+});
+
+test('item 22c: live output over the WebSocket, Stop, timeout, one command at a time', async () => {
+  const WebSocket = require('ws');
+  const { TERMINAL_LIMITS } = require('../../server-enhanced.js')._internals;
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws');
+  const seen = []; const waiters = [];
+  ws.on('message', m => { const d = JSON.parse(m); if (d.type !== 'terminal') return; seen.push(d.data); for (const w of [...waiters]) if (w.test(d.data)) { waiters.splice(waiters.indexOf(w), 1); w.res(d.data); } });
+  const next = (testFn) => new Promise((res, rej) => { waiters.push({ test: testFn, res }); setTimeout(() => rej(new Error('no such message: ' + JSON.stringify(seen.slice(-3)))), 5000).unref(); });
+  const say = (m) => ws.send(JSON.stringify(m));
+  await new Promise(r => ws.on('open', r));
+  say({ action: 'auth', sessionId: sid });
+  // stream, second command refused, stop
+  let end = next(e => e.id === 'a' && e.event === 'end');
+  const third = next(e => e.id === 'a' && e.event === 'data' && /^ +3 /.test(e.text));
+  say({ action: 'terminal-run', id: 'a', command: '/ping 9.9.9.9' });
+  await third;
+  const busy = next(e => e.id === 'b');
+  say({ action: 'terminal-run', id: 'b', command: '/ip address print' });
+  assert.equal((await busy).busy, true);
+  assert.equal((await term('/ip address print')).status, 409);
+  say({ action: 'terminal-stop', id: 'zzz' }); // someone else's id does nothing
+  say({ action: 'terminal-stop', id: 'a' });
+  assert.equal((await end).reason, 'stopped');
+  await new Promise(r => setTimeout(r, 150));
+  assert.ok(router.streams.some(s => s.command === '/ping 9.9.9.9'), 'the command ended on the router too');
+  const count = seen.length;
+  await new Promise(r => setTimeout(r, 150));
+  assert.equal(seen.length, count, 'no output after Stop');
+  // the server stops a forgotten command by itself
+  const keep = TERMINAL_LIMITS.streamMs; TERMINAL_LIMITS.streamMs = 200;
+  end = next(e => e.id === 'c' && e.event === 'end');
+  say({ action: 'terminal-run', id: 'c', command: '/log print follow-only' });
+  assert.equal((await end).reason, 'timeout');
+  TERMINAL_LIMITS.streamMs = keep;
+  // too much output
+  const max = TERMINAL_LIMITS.maxBytes; TERMINAL_LIMITS.maxBytes = 300;
+  end = next(e => e.id === 'd' && e.event === 'end');
+  say({ action: 'terminal-run', id: 'd', command: '/ping 9.9.9.9' });
+  assert.equal((await end).reason, 'output-limit');
+  TERMINAL_LIMITS.maxBytes = max;
+  // read-only mode holds here as well
+  const no = next(e => e.id === 'e');
+  say({ action: 'terminal-run', id: 'e', command: '/system reboot' });
+  assert.equal((await no).readOnly, true);
+  // closing the page stops the command
+  const n = router.streams.length;
+  say({ action: 'terminal-run', id: 'f', command: '/ping 8.8.8.8' });
+  await next(e => e.id === 'f' && e.event === 'data');
+  ws.close();
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(router.streams.length, n + 1);
+  assert.equal((await term('/ip address print')).status, 200, 'the terminal is free again');
 });
 
 test('quick setup preview + apply on a factory router', async () => {

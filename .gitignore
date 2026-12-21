@@ -2,3 +2,4 @@ node_modules/
 notif-config.json
 dist/
 known-routers.json
+audit.log*

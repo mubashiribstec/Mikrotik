@@ -19,6 +19,8 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 
 **Expert mode** adds everything else: interfaces, IP addresses, routes, DNS, NAT, VLANs, multi-WAN load balancing, firewall rules, bandwidth queues, hotspot/PPPoE, Wi-Fi, WireGuard/L2TP/PPTP VPN, logs, scripts, scheduler, backups and config diff, users, port forwards, access control and a RouterOS terminal.
 
+**The terminal** completes commands with Tab, explains them with `?`, and has a searchable guide. It starts in **read-only mode**: only commands that show information run, until you turn the mode off for that session. Dangerous commands (restart, reset, users, routes, firewall, services…) and pasted scripts are listed with their effect and run only after you confirm. This guards against mistakes, not against someone with your router password: what a login may do is decided by its RouterOS group. It is not the RouterOS *Safe Mode*. Everything run in the terminal is recorded in `audit.log` in the data folder, with passwords and keys replaced by `***`.
+
 ## Install
 
 You need a computer that stays on the same network as your MikroTik (Windows, Linux, macOS, or a Raspberry Pi) and Node.js 20 or newer. The installers set up Node.js for you if it's missing or too old.
@@ -107,6 +109,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
 | `XPLOBOX_SESSION_IDLE_MIN` | `120` | Log out after this many minutes without activity |
 | `XPLOBOX_SESSION_MAX_HOURS` | `12` | Log out this many hours after login, even if XploBox is in use |
+| `XPLOBOX_TERMINAL_MAX_S` | `300` | Stop a live terminal command (ping, torch, log follow) after this many seconds |
 | `XPLOBOX_ALLOWED_HOSTS` | (none) | Extra host names XploBox answers to, comma-separated (e.g. `xplobox.home.lan`). IP addresses, `localhost` and this computer's name always work |
 
 ## Security

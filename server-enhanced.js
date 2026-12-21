@@ -9,6 +9,10 @@ const http = require('http');
 const https = require('https');
 const { rateLimit } = require('express-rate-limit');
 const QRCode = require('qrcode');
+const { StringDecoder } = require('string_decoder');
+const rosCommands = require('./lib/ros-commands.js');
+const rosSafety = require('./lib/ros-safety.js');
+const { createAuditLog } = require('./lib/audit-log.js');
 
 // ========== NOTIFICATION CONFIG ==========
 
@@ -16,6 +20,7 @@ const QRCode = require('qrcode');
 // Router passwords are never stored; this file only holds notification settings.
 const DATA_DIR = process.env.XPLOBOX_DATA_DIR || __dirname;
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
+const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
 let notifConfigCache = null;
 
 function loadNotifConfig() {
@@ -340,6 +345,8 @@ class RouterConnection {
 
       client.on('ready', () => {
         this.conn = client;
+        // Small packets go out at once: without this every command waits about 40 ms.
+        client.setNoDelay(true);
         // The address the router sees XploBox connecting from (Access Control keeps it allowed).
         this.localAddress = normalizeIp(client._sock && client._sock.localAddress);
         this.isConnected = true;
@@ -419,6 +426,25 @@ class RouterConnection {
 
         stream.on('data', (data) => { stdout += data.toString(); });
         stream.stderr.on('data', (data) => { stderr += data.toString(); });
+      });
+    });
+  }
+
+  // Run a command and pass its output on as it arrives (terminal). Resolves to { stop } once
+  // the router has accepted it; onClose fires exactly once when it has ended.
+  async startStream(command, { answer, onData, onClose }) {
+    if (!this.isConnected) await this.connect();
+    return new Promise((resolve, reject) => {
+      this.conn.exec(command, (err, stream) => {
+        if (err) { this.isConnected = false; return reject(new Error('The router did not accept the command')); }
+        if (answer) { try { stream.write(answer); } catch {} }
+        const out = new StringDecoder('utf8'), errOut = new StringDecoder('utf8');
+        stream.on('data', d => { this.lastActivity = Date.now(); onData(out.write(d)); });
+        stream.stderr.on('data', d => onData(errOut.write(d)));
+        stream.on('close', () => onClose());
+        stream.on('error', () => {});
+        // Ctrl+C first; closing the channel ends the command on the router as well.
+        resolve({ stop: () => { try { stream.signal('INT'); } catch {} try { stream.close(); } catch {} } });
       });
     });
   }
@@ -3381,7 +3407,13 @@ app.post('/api/vpn/ppp-secret/remove', setupGuard(async (req, res, conn) => {
 // them — no prompt, still encrypted. With an empty router password they are unencrypted
 // and say so. `dont-encrypt=yes` is never used.
 const BACKUP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const backupStamp = () => new Date().toISOString().replace(/\.\d+Z$/, '').replace(/[-:]/g, '').replace('T', '-');
+// YYYYMMDD-HHMMSS, with -2, -3… when several backups are made in the same second.
+let lastBackupStamp = { stamp: '', n: 1 };
+function backupStamp() {
+  const stamp = new Date().toISOString().replace(/\.\d+Z$/, '').replace(/[-:]/g, '').replace('T', '-');
+  lastBackupStamp = { stamp, n: lastBackupStamp.stamp === stamp ? lastBackupStamp.n + 1 : 1 };
+  return lastBackupStamp.n > 1 ? `${stamp}-${lastBackupStamp.n}` : stamp;
+}
 
 function backupSaveCmd(name, password) {
   if (!BACKUP_NAME_RE.test(name)) throw badInput('Backup name: letters, digits, dot, dash, underscore (up to 64)');
@@ -4214,22 +4246,199 @@ app.post('/api/access/unblock-ip', setupGuard(async (req, res, conn) => {
   res.json({ success: true, message: `${address} unblocked` });
 }));
 
-// ========== TERMINAL — EXECUTE COMMAND ==========
+// ========== TERMINAL (item 22) ==========
+// One path for every command, over HTTP or the WebSocket:
+//   classify → read-only mode → confirmation → audit log → run.
+// Read-only mode is per session and on after every login. It is XploBox's own check, not
+// RouterOS Safe Mode (which needs an interactive console).
 
-app.post('/api/terminal/exec', async (req, res) => {
+const TERMINAL_LIMITS = {
+  streamMs: Math.max(10, parseInt(process.env.XPLOBOX_TERMINAL_MAX_S, 10) || 300) * 1000, // ping, torch, log follow…
+  commandMs: 120 * 1000,
+  httpMs: 25 * 1000,
+  maxBytes: 2 * 1024 * 1024,
+  confirmMs: 2 * 60 * 1000,
+};
+
+function terminalState(session) {
+  if (!session.terminal) session.terminal = { readOnly: true, confirm: null, running: null, names: null };
+  return session.terminal;
+}
+function auditBase(session, command, risk) {
+  return { source: 'terminal', router: session.host, user: session.username, command, risk };
+}
+
+// The RouterOS API runs one plain command at a time; say so instead of showing wrong output.
+function apiModeProblem(command, c) {
+  if (c.stream || /\bexport\b/i.test(command)) return 'This command needs an SSH connection. You are connected through the RouterOS API.';
+  if (/[;\n{}$]|^\s*:|\bwhere\b/i.test(command) || /\[(?!\s*find\b)/i.test(command)) return 'Scripts, filters (where) and several commands at once need an SSH connection. You are connected through the RouterOS API.';
+  return null;
+}
+
+// Decide whether `command` may run now. Returns { ok: classification } or { refuse: {status, …} }.
+function checkTerminalCommand(session, conn, command, token) {
+  if (typeof command !== 'string' || !command.trim()) return { refuse: { status: 400, error: 'Type a command first.' } };
+  const state = terminalState(session);
+  const c = rosSafety.classify(command);
+  if (c.error) return { refuse: { status: 400, error: c.error } };
+  if (c.interactive) return { refuse: { status: 400, error: c.interactive } };
+  if (conn instanceof RouterAPIConnection) {
+    const problem = apiModeProblem(command, c);
+    if (problem) return { refuse: { status: 400, error: problem } };
+  }
+  if (state.readOnly && c.risk !== 'read') {
+    auditLog.note({ ...auditBase(session, command, c.risk), result: 'blocked', detail: 'read-only mode' });
+    return { refuse: { status: 403, readOnly: true, risk: c.risk, effects: c.effects, error: `Read-only mode is on, and this command ${c.risk === 'dangerous' ? 'is dangerous' : 'changes (or may change) the configuration'}. Nothing was sent. Turn read-only mode off to run it.` } };
+  }
+  if (state.running) return { refuse: { status: 409, busy: true, error: 'Another command is still running. Stop it first.' } };
+  if (c.lines.length > 1 || c.risk === 'dangerous') {
+    const pending = state.confirm;
+    state.confirm = null; // one use
+    if (!token || !pending || pending.token !== token || pending.command !== command || Date.now() > pending.expires) {
+      state.confirm = { token: newSecureId(), command, expires: Date.now() + TERMINAL_LIMITS.confirmMs };
+      return { refuse: { status: 409, needsConfirm: true, confirmToken: state.confirm.token, risk: c.risk, effects: c.effects, lines: c.lines, error: 'Confirm this command first.' } };
+    }
+  }
+  return { ok: c };
+}
+
+/*
+ * Run a checked command. Returns { stop(reason), done }; `done` resolves to
+ * { reason: 'done'|'stopped'|'timeout'|'output-limit'|'failed', output, error }.
+ */
+function runTerminalCommand(session, conn, command, c, { onData = () => {}, timeoutMs }) {
+  const state = terminalState(session);
+  const auditId = auditLog.start(auditBase(session, command, c.risk)); // throws: nothing runs unlogged
+  const began = Date.now();
+  let output = '', bytes = 0, reason = null, handle = null, finished = false, timer, settle;
+  const done = new Promise(r => { settle = r; });
+  const run = {
+    done,
+    stop(why = 'stopped') {
+      if (finished || reason) return;
+      reason = why;
+      if (handle) handle.stop();
+      // A router that doesn't close the channel must not keep the terminal busy.
+      setTimeout(() => finish(), 3000).unref();
+    },
+  };
+  function finish(failure) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    state.running = null;
+    const first = output.split('\n').map(l => l.trim()).find(Boolean) || '';
+    const error = failure || (c.risk === 'read' ? (rosError(first) ? rosErrorLine(first) : null) : (rosError(output) ? rosErrorLine(output) : null));
+    const result = reason || (error ? 'failed' : 'done');
+    auditLog.end(auditId, { result, ...(error ? { detail: error } : {}), ms: Date.now() - began });
+    settle({ reason: result, output, error });
+  }
+  const receive = (text) => {
+    if (finished || reason || !text) return;
+    bytes += Buffer.byteLength(text);
+    if (output.length < TERMINAL_LIMITS.maxBytes) output += text;
+    onData(text);
+    if (bytes > TERMINAL_LIMITS.maxBytes) run.stop('output-limit');
+  };
+  state.running = run;
+  timer = setTimeout(() => run.stop('timeout'), timeoutMs);
+  timer.unref();
+  (async () => {
+    try {
+      if (conn.startStream) {
+        const h = await conn.startStream(command, { answer: c.asksYes ? 'y\n' : undefined, onData: receive, onClose: () => finish() });
+        handle = h;
+        if (reason) h.stop(); // stopped while the router was still accepting it
+      } else {
+        receive(await conn._executeRaw(command));
+        finish();
+      }
+    } catch (e) { finish(e.message); }
+  })();
+  return run;
+}
+
+app.get('/api/terminal/info', setupGuard(async (req, res, conn, session) => {
+  const [ident, resource] = await Promise.all([conn._executeRaw('/system identity print'), conn._executeRaw('/system resource print')]);
+  const version = parseVersion((String(resource).match(/version:\s*(\S+)/) || [])[1]);
+  session.rosMajor = version ? version[0] : null;
+  res.json({
+    identity: ((String(ident).match(/name:\s*(.+)/) || [])[1] || 'MikroTik').trim(), username: session.username,
+    version: version ? version.join('.') : null, readOnly: terminalState(session).readOnly, live: !!conn.startStream,
+    maxSeconds: TERMINAL_LIMITS.streamMs / 1000, treeVersion: rosCommands.TREE_VERSION,
+    guide: rosCommands.GUIDE.map(g => ({ ...g, risk: rosSafety.classify(g.example).risk })),
+  });
+}));
+
+app.post('/api/terminal/mode', setupGuard(async (req, res, conn, session) => {
+  if (typeof req.body.readOnly !== 'boolean') throw badInput('readOnly must be true or false');
+  const state = terminalState(session);
+  state.readOnly = req.body.readOnly;
+  state.confirm = null;
+  auditLog.note({ source: 'terminal', router: session.host, user: session.username, command: `(read-only mode ${state.readOnly ? 'on' : 'off'})`, risk: 'read', result: 'done' });
+  res.json({ readOnly: state.readOnly });
+}));
+
+// Completion reads names from the router (interfaces, lists) and never runs the user's text.
+app.post('/api/terminal/complete', setupGuard(async (req, res, conn, session) => {
+  const input = req.body.input;
+  if (typeof input !== 'string' || input.length > rosSafety.MAX_LENGTH) throw badInput('input must be text');
+  const rosMajor = session.rosMajor || 7;
+  let r = rosCommands.complete(input, { rosMajor });
+  if (r.needs) {
+    const state = terminalState(session);
+    if (!state.names || Date.now() - state.names.at > 30000) {
+      const uniq = (rows, k) => [...new Set(rows.map(x => x[k]).filter(Boolean))].sort();
+      const [ifs, al, il] = await Promise.all([rosPrintSafe(conn, '/interface'), rosPrintSafe(conn, '/ip firewall address-list'), rosPrintSafe(conn, '/interface list')]);
+      state.names = { at: Date.now(), live: { interfaces: uniq(ifs, 'name'), addressLists: uniq(al, 'list'), interfaceLists: uniq(il, 'name') } };
+    }
+    r = rosCommands.complete(input, { rosMajor, live: state.names.live });
+  }
+  res.json({ from: r.from, context: r.context, items: r.items.slice(0, 60) });
+}));
+
+app.post('/api/terminal/exec', setupGuard(async (req, res, conn, session) => {
+  const { command, confirm } = req.body;
+  const check = checkTerminalCommand(session, conn, command, confirm);
+  const secret = rosSafety.redact(String(command)) !== String(command); // the browser must not store it
+  if (check.refuse) { const { status, ...body } = check.refuse; return res.status(status).json({ ...body, secret }); }
+  const run = runTerminalCommand(session, conn, command, check.ok, { timeoutMs: TERMINAL_LIMITS.httpMs });
+  const r = await run.done;
+  if (r.reason === 'failed') return res.status(422).json({ error: r.error, output: r.output, reason: r.reason });
+  if (r.reason === 'timeout' && check.ok.risk !== 'read') return res.status(504).json({ error: 'The router did not finish in time. The command may still have taken effect: check before you repeat it.', output: r.output, reason: r.reason });
+  res.json({ output: r.output, reason: r.reason, secret });
+}));
+
+// What was run on this router through the terminal and the AI assistant.
+app.get('/api/audit', setupGuard(async (req, res, conn, session) => {
+  const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+  res.json({ entries: auditLog.list({ router: session.host, limit }) });
+}));
+
+// WebSocket side: {action:'terminal-run', id, command, confirm} and {action:'terminal-stop', id}.
+async function terminalSocketMessage(ws, sessionId, data) {
+  const id = String(data.id || '').slice(0, 64);
+  const send = (msg) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'terminal', data: { id, ...msg } })); };
+  if (data.action === 'terminal-stop') {
+    if (ws.terminalRun && ws.terminalRun.id === id) ws.terminalRun.run.stop('stopped');
+    return;
+  }
   try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { command } = req.body;
-    if (!command || typeof command !== 'string') return res.status(400).json({ error: 'command required' });
-    // Reject obviously destructive commands
-    const danger = /^\s*(\/system\s+reset|\/system\s+shutdown|\/system\s+reboot|\/file\s+remove|\/file\s+print.*remove)/i;
-    if (danger.test(command)) return res.status(403).json({ error: 'Blocked: use the UI buttons for reboot/reset/shutdown' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute(command);
-    res.json({ output: out || '(no output)' });
-  } catch (err) { sendError(res, err); }
-});
+    const session = sessions.get(sessionId);
+    session.lastActivity = Date.now();
+    const check = checkTerminalCommand(session, conn, data.command, data.confirm);
+    const secret = rosSafety.redact(String(data.command)) !== String(data.command); // the browser must not store it
+    if (check.refuse) return send({ event: 'refused', ...check.refuse, secret });
+    const timeoutMs = check.ok.stream ? TERMINAL_LIMITS.streamMs : TERMINAL_LIMITS.commandMs;
+    const run = runTerminalCommand(session, conn, data.command, check.ok, { timeoutMs, onData: text => send({ event: 'data', text }) });
+    ws.terminalRun = { id, run };
+    send({ event: 'start', stream: check.ok.stream, risk: check.ok.risk, secret });
+    const r = await run.done;
+    if (ws.terminalRun && ws.terminalRun.id === id) ws.terminalRun = null;
+    send({ event: 'end', reason: r.reason, error: r.error || null, risk: check.ok.risk, seconds: timeoutMs / 1000 });
+  } catch (e) { send({ event: 'end', reason: 'failed', error: e.message }); }
+}
 
 // ========== VLANs ==========
 
@@ -5433,7 +5642,7 @@ function createServer() {
 }
 const server = createServer();
 const USING_TLS = server instanceof https.Server;
-const wss = new WebSocket.Server({ server, path: '/ws' });
+const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 256 * 1024 });
 
 wsManager = new WebSocketManager(wss);
 
@@ -5478,11 +5687,17 @@ wss.on('connection', (ws, req) => {
     if (data.action === 'subscribe' && typeof data.endpoint === 'string') {
       wsManager.subscribe(sessionId, data.endpoint);
       ws.send(JSON.stringify({ type: 'subscribed', endpoint: data.endpoint }));
+    } else if (data.action === 'terminal-run' || data.action === 'terminal-stop') {
+      terminalSocketMessage(ws, sessionId, data);
     }
   });
 
   ws.on('pong', () => { ws.isAlive = true; });
-  ws.on('close', () => { clearTimeout(authTimer); if (sessionId) wsManager.removeClient(sessionId, ws); });
+  ws.on('close', () => {
+    clearTimeout(authTimer);
+    if (ws.terminalRun) ws.terminalRun.run.stop('stopped'); // nobody is watching any more
+    if (sessionId) wsManager.removeClient(sessionId, ws);
+  });
   ws.on('error', (err) => { console.error('WS error:', err.message); });
 });
 
@@ -5531,6 +5746,7 @@ module.exports = { app, server, start, _internals: {
   rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
+  TERMINAL_LIMITS, auditLog,
 } };
 
 if (require.main === module) {

@@ -7,7 +7,7 @@ const { ESLint } = require('eslint');
   const root = path.join(__dirname, '..');
   await require('../build.js').ensureBuilt();
   const eslint = new ESLint({ cwd: root });
-  const results = await eslint.lintFiles(['*.js', 'test/**/*.js', 'dist/app.js']);
+  const results = await eslint.lintFiles(['*.js', 'lib/**/*.js', 'test/**/*.js', 'dist/app.js']);
   const formatter = await eslint.loadFormatter('stylish');
   const text = formatter.format(results);
   if (text) console.log(text);

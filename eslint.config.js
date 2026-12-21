@@ -7,7 +7,7 @@ const browser = ro(`window document localStorage sessionStorage navigator locati
   setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame queueMicrotask
   URL URLSearchParams Blob FileReader TextEncoder TextDecoder crypto performance getComputedStyle AbortController
   Event CustomEvent MouseEvent KeyboardEvent HTMLElement Image atob btoa structuredClone WebSocket alert confirm prompt
-  matchMedia React ReactDOM`);
+  matchMedia React ReactDOM DataTransfer ClipboardEvent`);
 
 const rules = {
   'no-undef': 'error',
@@ -19,7 +19,7 @@ const rules = {
 
 module.exports = [
   { ignores: ['node_modules/**', 'project/**', 'chats/**'] },
-  { files: ['*.js', 'test/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: node }, rules },
+  { files: ['*.js', 'lib/**/*.js', 'test/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: node }, rules },
   // page.evaluate() callbacks run in the browser
   { files: ['test/e2e/**/*.js'], languageOptions: { globals: { ...node, ...browser } } },
   { files: ['dist/app.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'script', globals: browser }, rules },
