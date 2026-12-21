@@ -1010,3 +1010,56 @@ test('logout ends the session', async () => {
   assert.equal((await j('/api/logout', { method: 'POST', session: other })).status, 200);
   assert.equal((await j('/api/wan-status', { session: other })).status, 401);
 });
+
+test('item 18: sessions — absolute expiry, WebSocket closed on logout, password wiped, no commands in errors', async () => {
+  const { _internals: I } = require('../../server-enhanced.js');
+  const WebSocket = require('ws');
+  const wsUrl = base.replace('http', 'ws') + '/ws';
+  const openWs = (session) => new Promise((res, rej) => {
+    const ws = new WebSocket(wsUrl);
+    ws.on('open', () => ws.send(JSON.stringify({ action: 'auth', sessionId: session })));
+    ws.on('message', (m) => { if (JSON.parse(m).type === 'auth-ok') res(ws); });
+    ws.on('error', rej);
+  });
+  const closed = (ws) => new Promise(res => ws.on('close', (code, reason) => res({ code, reason: String(reason) })));
+
+  // logout: the live socket is closed with 4001 and the router password is gone from memory
+  let r = await login();
+  let other = r.body.sessionId;
+  assert.ok(r.body.expiresAt > Date.now());
+  const routerConn = I.connections.get(other);
+  assert.equal(routerConn.config.password, 'test');
+  let ws = await openWs(other);
+  let c = closed(ws);
+  assert.equal((await j('/api/logout', { method: 'POST', session: other })).status, 200);
+  assert.equal((await c).code, 4001);
+  assert.equal(routerConn.config.password, null, 'router password wiped from memory');
+
+  // absolute expiry: a session older than the maximum is refused even while in use
+  r = await login();
+  other = r.body.sessionId;
+  ws = await openWs(other);
+  c = closed(ws);
+  I.sessions.get(other).createdAt -= I.SESSION_MAX_MS + 1000;
+  assert.equal((await j('/api/wan-status', { session: other })).status, 401);
+  const cl = await c;
+  assert.equal(cl.code, 4001);
+  assert.match(cl.reason, /expired/i);
+  assert.equal(I.sessions.has(other), false);
+  // a WebSocket can't authenticate with it either
+  const late = new WebSocket(wsUrl);
+  await new Promise(res => late.on('open', res));
+  const lc = closed(late);
+  late.send(JSON.stringify({ action: 'auth', sessionId: other }));
+  assert.equal((await lc).code, 4001);
+
+  // idle expiry
+  r = await login();
+  other = r.body.sessionId;
+  I.sessions.get(other).lastActivity -= I.SESSION_IDLE_MS + 1000;
+  assert.equal((await j('/api/wan-status', { session: other })).status, 401);
+
+  // error messages never contain the command (it can hold a password)
+  const src = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
+  assert.ok(!/Command timed out: \$\{command\}/.test(src));
+});

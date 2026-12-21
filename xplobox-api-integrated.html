@@ -347,9 +347,15 @@ class WebSocketManagerClass {
         this.isConnected = false;
       };
 
-      this.ws.onclose = () => {
+      this.ws.onclose = (ev) => {
         this.isConnected = false;
-        this.attemptReconnect();
+        // 4001: the server ended this session (logout elsewhere, or it expired). Don't retry.
+        if (ev && ev.code === 4001) {
+          this.closed = true;
+          if (/expired/i.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:session-expired'));
+          return;
+        }
+        if (!this.closed) this.attemptReconnect();
       };
     } catch (err) {
       this.isConnected = false;
@@ -389,6 +395,7 @@ class WebSocketManagerClass {
   }
 
   close() {
+    this.closed = true; // a close we asked for is not a reason to reconnect
     if (this.ws) {
       this.ws.close();
     }

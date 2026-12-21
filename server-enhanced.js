@@ -783,11 +783,45 @@ class RouterAPIConnection {
 
 // ========== HELPERS ==========
 
+// Sessions end after SESSION_IDLE_MS without a request, and SESSION_MAX_MS after login no
+// matter what (a dashboard left open polls forever, so idle alone never ends it).
+const SESSION_IDLE_MS = Math.max(5, parseInt(process.env.XPLOBOX_SESSION_IDLE_MIN, 10) || 120) * 60 * 1000;
+const SESSION_MAX_MS = Math.max(1, parseFloat(process.env.XPLOBOX_SESSION_MAX_HOURS) || 12) * 3600 * 1000;
+function sessionExpired(s, now = Date.now()) { return now - s.createdAt > SESSION_MAX_MS || now - s.lastActivity > SESSION_IDLE_MS; }
+
+// Ends a session everywhere: router connection closed, router password wiped from memory,
+// live-update sockets closed, per-session data dropped.
+function endSession(sessionId, reason = 'Logged out') {
+  const conn = connections.get(sessionId);
+  if (conn) {
+    try { conn.close(); } catch {}
+    if (conn.config) { conn.config.password = null; conn.config.acceptFingerprint = undefined; }
+  }
+  sessions.delete(sessionId);
+  connections.delete(sessionId);
+  trafficHistory.delete(sessionId);
+  statsHistory.delete(sessionId);
+  configSnapshots.delete(sessionId);
+  const sockets = typeof wsClients !== 'undefined' && wsClients.get(sessionId);
+  if (sockets) {
+    for (const ws of [...sockets]) { try { ws.close(4001, reason); } catch {} }
+    wsClients.delete(sessionId);
+  }
+  if (typeof wsManager !== 'undefined' && wsManager) wsManager.subscriptions.delete(sessionId);
+}
+
 function getConnection(sessionId) {
   const session = sessions.get(sessionId);
   if (!session) throw new Error('Invalid or expired session');
+  if (sessionExpired(session)) { endSession(sessionId, 'Session expired'); throw new Error('Invalid or expired session'); }
   return connections.get(sessionId);
 }
+
+// One sweeper for all sessions (expired ones are also ended on their next request).
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, s] of sessions) if (sessionExpired(s, now)) endSession(id, 'Session expired');
+}, 60 * 1000).unref();
 
 // ---------- Compatibility with routers configured before the rename ----------
 // The product was renamed NetForge → XploBox (Dec 2026). Rules, address lists, scripts
@@ -1725,30 +1759,14 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     const connPort = useApi ? parseInt(apiPort) : parseInt(port);
     sessions.set(sessionId, {
       sessionId, host, port: connPort, username, connectionType, emptyPassword: password === '',
-      createdAt: Date.now(), lastActivity: Date.now(),
+      createdAt: Date.now(), lastActivity: Date.now(), expiresAt: Date.now() + SESSION_MAX_MS,
     });
     connections.set(sessionId, conn);
-
-    // Periodic cleanup — check every 30 minutes, remove if inactive for 2 hours
-    const cleanupInterval = setInterval(() => {
-      const sess = sessions.get(sessionId);
-      if (!sess || Date.now() - sess.lastActivity > 7200000) {
-        clearInterval(cleanupInterval);
-        const c = connections.get(sessionId);
-        if (c) c.close();
-        sessions.delete(sessionId);
-        connections.delete(sessionId);
-        trafficHistory.delete(sessionId);
-        statsHistory.delete(sessionId);
-        configSnapshots.delete(sessionId);
-      }
-    }, 30 * 60 * 1000);
-    cleanupInterval.unref();
 
     const warnings = [];
     if (connectionType === 'api') warnings.push('The RouterOS API on port 8728 is not encrypted: the password and all settings cross the network in plain text. Prefer SSH or API-SSL (8729).');
     if (config.legacyAlgorithms) warnings.push('Old RouterOS compatibility is on: weak SSH algorithms are allowed for this connection. Update RouterOS and turn it off when you can.');
-    res.json({ sessionId, message: 'Connected successfully', router: `${host}:${connPort}`, connectionType, hostFingerprint: conn.hostFingerprint || null, pinned, warnings });
+    res.json({ sessionId, message: 'Connected successfully', router: `${host}:${connPort}`, connectionType, hostFingerprint: conn.hostFingerprint || null, pinned, warnings, expiresAt: Date.now() + SESSION_MAX_MS });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -1760,15 +1778,7 @@ app.post('/api/logout', (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId || !sessions.has(sessionId)) return res.status(401).json({ error: 'No session' });
 
-    const conn = connections.get(sessionId);
-    if (conn) conn.close();
-
-    sessions.delete(sessionId);
-    connections.delete(sessionId);
-    trafficHistory.delete(sessionId);
-    statsHistory.delete(sessionId);
-    configSnapshots.delete(sessionId);
-
+    endSession(sessionId, 'Logged out');
     res.json({ message: 'Logged out' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1784,7 +1794,7 @@ app.use('/api/', (req, res, next) => {
   const sessionId = req.headers['x-session-id'];
   if (sessionId) {
     const sess = sessions.get(sessionId);
-    if (sess) sess.lastActivity = Date.now();
+    if (sess && !sessionExpired(sess)) sess.lastActivity = Date.now();
   }
   next();
 });
@@ -5424,7 +5434,9 @@ wss.on('connection', (ws, req) => {
     let data;
     try { data = JSON.parse(msg); } catch { return; }
     if (!sessionId) {
-      if (data && data.action === 'auth' && typeof data.sessionId === 'string' && sessions.has(data.sessionId)) {
+      let valid = false;
+      if (data && data.action === 'auth' && typeof data.sessionId === 'string') { try { getConnection(data.sessionId); valid = true; } catch {} }
+      if (valid) {
         sessionId = data.sessionId;
         clearTimeout(authTimer);
         ws.sessionId = sessionId;
@@ -5487,6 +5499,7 @@ function start(port = PORT, host = HOST) {
 }
 
 module.exports = { app, server, start, _internals: {
+  sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
   rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,

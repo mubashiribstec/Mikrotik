@@ -105,6 +105,8 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer. `0.0.0.0`: LAN mode (see the warning above) |
 | `XPLOBOX_DATA_DIR` | `~/.xplobox` | Where notification settings and trusted router fingerprints are saved |
 | `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
+| `XPLOBOX_SESSION_IDLE_MIN` | `120` | Log out after this many minutes without activity |
+| `XPLOBOX_SESSION_MAX_HOURS` | `12` | Log out this many hours after login, even if XploBox is in use |
 | `XPLOBOX_ALLOWED_HOSTS` | (none) | Extra host names XploBox answers to, comma-separated (e.g. `xplobox.home.lan`). IP addresses, `localhost` and this computer's name always work |
 
 ## Security

@@ -24,7 +24,11 @@ After login the server keeps one connection per session:
 - **SSH** (`ssh2`): commands are sent as RouterOS CLI text and the output is parsed.
 - **RouterOS API** (port 8728, built-in client): `RouterAPIConnection` translates the same CLI strings into API sentences (`_cliToApi`), including `[find ...]` lookups, so route handlers don't care which mode is used.
 
-Sessions are random 24-byte tokens sent in the `x-session-id` header. They end after 2 hours idle or on logout. The router password is only held in memory by the open connection.
+Sessions are random 24-byte tokens sent in the `x-session-id` header (never in a URL). They end on logout, after 2 hours without a request (`XPLOBOX_SESSION_IDLE_MIN`) and, whatever happens, 12 hours after login (`XPLOBOX_SESSION_MAX_HOURS`): an open dashboard polls all the time, so idle time alone would never end it. Ending a session (`endSession`) closes the router connection, wipes the router password from memory, closes that session's WebSockets with code 4001 and drops its snapshots and history.
+
+The router password is only held in memory by the open connection; it is used again only to reconnect and to encrypt automatic safety backups. Error messages never contain the command that was sent (it can hold a password).
+
+WebSocket (`/ws`): the page opens the socket and sends `{"action":"auth","sessionId":…}` as the first message within a few seconds; a session id in the URL is refused. Host and Origin are checked like HTTP. Code 4001 means the session is gone, and the page stops reconnecting.
 
 ## Reading from the router
 
