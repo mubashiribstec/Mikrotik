@@ -15,7 +15,7 @@ refer to the owner's prompt; details and evidence are in `docs/SUGGESTIONS.md`.
 - **4** WireGuard peers need a real public key; configs and QR codes only come from real keys.
 - **5** Multi-WAN is a checked plan with rollback, for RouterOS 6 and 7 syntax.
 - **6** Removed block scopes that did nothing ("specific group", "time schedule").
-- **8** Stale guides and mock files removed (`chats/` and `project/` stay until the owner decides).
+- **8** LICENSE (MIT, owner to confirm) and an honest README: what is stored, what is plain text, real tech stack. The stale guides it named were already removed in 2.0.0.
 - **9** Every change the router refuses is reported as an error (no more false "Done").
 
 ### Reliability and honesty (P1)
