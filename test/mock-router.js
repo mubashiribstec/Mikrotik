@@ -131,7 +131,7 @@ function tokenize(cmd) {
     while (i < s.length && s[i] !== ' ') {
       if (s[i] === '"') {
         i++;
-        while (i < s.length && s[i] !== '"') { if (s[i] === '\\') { tok += s[i + 1]; i += 2; } else tok += s[i++]; }
+        while (i < s.length && s[i] !== '"') { if (s[i] === '\\') { tok += ({ n: '\n', r: '\r', t: '\t' })[s[i + 1]] ?? s[i + 1]; i += 2; } else tok += s[i++]; }
         i++;
       } else tok += s[i++];
     }

@@ -182,6 +182,50 @@ test('item 2: L2TP never uses a built-in secret; generated once or 12+ chars; PP
   assert.equal(r.status, 200);
 });
 
+test('items 3+7: service block uses full-domain L7, LAN-only DNS redirect, no open resolver', async () => {
+  router.log.length = 0;
+  let r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'youtube', block: true, blockMethod: 'comprehensive' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  // WAN drop for port 53 comes BEFORE allow-remote-requests
+  const iDrop = router.log.findIndex(c => /chain=input in-interface-list=WAN protocol=udp dst-port=53 action=drop/.test(c));
+  const iAllow = router.log.findIndex(c => /allow-remote-requests=yes/.test(c));
+  assert.ok(iDrop >= 0 && iAllow > iDrop, 'WAN DNS drop must precede allow-remote-requests');
+  assert.ok(sent(/chain=input in-interface-list=WAN protocol=tcp dst-port=53 action=drop/).length === 1);
+  // every redirect is LAN-scoped
+  const redirects = sent(/action=redirect/);
+  assert.equal(redirects.length, 2);
+  assert.ok(redirects.every(c => /in-interface-list=LAN/.test(c)));
+  // L7 pattern: anchored full domains, no bare labels
+  const l7 = sent(/layer7-protocol add/)[0];
+  assert.match(l7, /youtube\\\\\.com/);
+  assert.ok(!/\(youtube\|/.test(l7));
+  const fwRules = router.config['/ip firewall filter'];
+  assert.equal(fwRules[0].comment, 'xplobox-dns-wan-drop', 'WAN DNS drop is first in the chain');
+  // second block reuses the foundation, doesn't duplicate it
+  r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'tiktok', block: true, blockMethod: 'dns' } });
+  assert.equal(r.status, 200);
+  assert.equal(sent(/dst-port=53 action=drop/).length, 2);
+  assert.equal(sent(/action=redirect/).length, 2);
+  // unblock both
+  for (const id of ['youtube', 'tiktok']) assert.equal((await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: id, block: false } })).status, 200);
+  // missing WAN list → refuse with instructions, never a LAN-less redirect, nothing opened
+  const lists = router.config['/interface list'];
+  router.config['/interface list'] = lists.filter(l => l.name !== 'WAN');
+  router.log.length = 0;
+  r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'netflix', block: true, blockMethod: 'dns' } });
+  router.config['/interface list'] = lists;
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /no "WAN" interface list/);
+  assert.equal(sent(/allow-remote-requests|action=redirect|dns static add/).length, 0);
+  // router failure mid-way → 500 and the partial block is removed
+  router.failOn.push(/layer7-protocol add/, /layer7-protocol set/);
+  r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'netflix', block: true, blockMethod: 'layer7' } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /partial changes were removed/);
+  assert.equal(router.config['/ip dns static'].filter(e => e.comment === 'xplobox-svc-netflix').length, 0);
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

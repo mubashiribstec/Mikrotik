@@ -77,9 +77,14 @@ const alertCooldowns = new Map(); // alertType → lastSentMs
 
 // Escape a value for embedding inside a RouterOS double-quoted string.
 // Prevents breaking out of "..." via quotes or backslash.
+// Also escapes $ (variable substitution), ? (console help) and control characters, so a
+// value can never end the string, start a new command or pull in a variable.
 function rosEscape(val) {
   if (val === null || val === undefined) return '';
-  return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return String(val)
+    .replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/\?/g, '\\?')
+    .replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
 }
 
 // Validate a value is safe for an unquoted RouterOS token (alphanumeric + safe symbols).
@@ -307,6 +312,16 @@ function _apiParseBuf(buf) {
   return { sentences, remaining: buf.slice(pos) };
 }
 
+// Undo rosEscape inside a quoted RouterOS string: \" \\ \$ \? \n \r \t.
+const _ROS_UNESC = { n: '\n', r: '\r', t: '\t' };
+function _readQuoted(s, i) { // s[i] === '"'; returns [value, indexAfterClosingQuote]
+  let j = i + 1, str = '';
+  while (j < s.length && s[j] !== '"') {
+    if (s[j] === '\\' && j + 1 < s.length) { str += _ROS_UNESC[s[j + 1]] ?? s[j + 1]; j += 2; } else str += s[j++];
+  }
+  return [str, j + 1];
+}
+
 // Tokenize a RouterOS CLI command (handles quoted strings and [find ...] blocks)
 function _cliTokenize(cmd) {
   const tokens = []; let i = 0; const s = cmd.trim();
@@ -314,30 +329,20 @@ function _cliTokenize(cmd) {
     while (i < s.length && s[i] === ' ') i++;
     if (i >= s.length) break;
     if (s[i] === '"') {
-      let j = i + 1, str = '';
-      while (j < s.length && s[j] !== '"') { if (s[j] === '\\') { str += s[j + 1]; j += 2; } else { str += s[j++]; } }
-      tokens.push(str); i = j + 1;
+      const [str, next] = _readQuoted(s, i);
+      tokens.push(str); i = next;
     } else if (s[i] === '[') {
       let depth = 0, j = i;
       while (j < s.length) { if (s[j] === '[') depth++; else if (s[j] === ']') { if (--depth === 0) { j++; break; } } j++; }
       tokens.push(s.slice(i, j)); i = j;
     } else {
-      // Handle key="value with spaces" inside unquoted token
-      let j = i; let inQ = false;
-      while (j < s.length) {
-        if (s[j] === '"') inQ = !inQ;
-        else if (s[j] === ' ' && !inQ) break;
-        j++;
+      // key=value or key="value with spaces and \"escapes\"" → key=<unescaped value>
+      let tok = '';
+      while (i < s.length && s[i] !== ' ') {
+        if (s[i] === '"') { const [str, next] = _readQuoted(s, i); tok += str; i = next; }
+        else tok += s[i++];
       }
-      const tok = s.slice(i, j);
-      // Strip surrounding quotes from value part: key="val" → key=val
-      const eqPos = tok.indexOf('=');
-      if (eqPos > 0) {
-        let v = tok.slice(eqPos + 1);
-        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-        tokens.push(tok.slice(0, eqPos + 1) + v);
-      } else { tokens.push(tok); }
-      i = j;
+      tokens.push(tok);
     }
   }
   return tokens;
@@ -2720,6 +2725,53 @@ async function unblockTorrentsL7(conn) {
   try { await conn.execute('/ip dns static remove [find comment="xplobox-svc-torrents"]'); } catch {}
 }
 
+// ---------- Layer-7 patterns ----------
+// L7 sees the first bytes of a connection: the HTTP Host header or the TLS SNI (plain bytes,
+// e.g. "www.youtube.com"). Patterns match a FULL domain or one of its subdomains, bounded on
+// both sides by a character that cannot be part of a host name. Never bare labels: the old
+// pattern turned "t.co" into "t", which matched almost everything.
+// Limits (shown in the UI): QUIC/HTTP3 and Encrypted Client Hello are not visible to L7.
+function buildL7Regexp(domains) {
+  const alts = [...new Set((domains || []).map(d => String(d).toLowerCase().trim()))]
+    .filter(d => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d))
+    .map(d => d.replace(/\./g, '\\.'));
+  if (!alts.length) return null;
+  return `(^|[^a-zA-Z0-9.-])([a-zA-Z0-9-]+\\.)*(${alts.join('|')})([^a-zA-Z0-9.-]|$)`;
+}
+
+// ---------- DNS foundation for blocking (item 7) ----------
+// Blocking by DNS needs the router to answer DNS for the LAN. That must never turn it into an
+// open resolver on the internet, and the port-53 redirect must only catch LAN clients.
+// Requires the standard WAN and LAN interface lists; otherwise fails with instructions.
+const DNS_WAN_DROP = 'xplobox-dns-wan-drop';
+async function ensureDnsFoundation(conn, steps) {
+  const lists = (await rosPrintSafe(conn, '/interface list')).map(l => l.name);
+  const missing = ['WAN', 'LAN'].filter(n => !lists.includes(n));
+  if (missing.length) {
+    const e = badInput(`This router has no "${missing.join('" or "')}" interface list. Blocking needs both so the router's DNS is not opened to the internet. Fix: run Quick Setup, or in WinBox go to Interfaces → Interface List and add your internet port to "WAN" and your bridge to "LAN".`);
+    e.status = 400; throw e;
+  }
+  const filters = await rosPrintSafe(conn, '/ip firewall filter');
+  const haveDrop = (proto) => filters.some(f => f.comment === DNS_WAN_DROP && f.protocol === proto);
+  for (const proto of ['udp', 'tcp']) {
+    if (haveDrop(proto)) continue;
+    // First in the input chain: drops DNS from the internet before any accept rule.
+    const place = filters.length ? ' place-before=0' : '';
+    await rosRun(conn, `/ip firewall filter add chain=input in-interface-list=WAN protocol=${proto} dst-port=53 action=drop comment="${DNS_WAN_DROP}"${place}`, `Block DNS (${proto}) from the internet`);
+  }
+  steps.push({ ok: true, name: 'DNS from the internet is dropped (no open resolver)' });
+  await rosRun(conn, '/ip dns set allow-remote-requests=yes', 'Let LAN devices use the router for DNS');
+  steps.push({ ok: true, name: 'Router answers DNS for LAN devices' });
+  const nat = await rosPrintSafe(conn, '/ip firewall nat');
+  for (const proto of ['udp', 'tcp']) {
+    const have = nat.some(r => r.comment === 'xplobox-dns-redirect' && r.protocol === proto);
+    if (have) continue;
+    // LAN only — never retried without in-interface-list=LAN.
+    await rosRun(conn, `/ip firewall nat add chain=dstnat in-interface-list=LAN protocol=${proto} dst-port=53 action=redirect to-ports=53 comment="xplobox-dns-redirect"`, `Send LAN DNS (${proto}) to the router`);
+  }
+  steps.push({ ok: true, name: 'LAN devices that use other DNS servers are redirected to the router' });
+}
+
 // Returns which service IDs are currently blocked
 app.get('/api/firewall/service-status', async (req, res) => {
   try {
@@ -2771,6 +2823,20 @@ app.get('/api/firewall/service-status', async (req, res) => {
   }
 });
 
+async function removeServiceBlock(conn, serviceId) {
+  const comment = `xplobox-svc-${serviceId}`;
+  for (const cmd of [
+    `/ip dns static remove [find comment="${comment}"]`,
+    `/ip firewall filter remove [find comment="${comment}"]`,
+    `/ip firewall raw remove [find comment="${comment}"]`,
+    `/ip firewall mangle remove [find comment="${comment}"]`,
+    `/ip firewall layer7-protocol remove [find name="${comment}"]`,
+    `/ip firewall address-list remove [find comment="${comment}"]`,
+    `/ip firewall address-list remove [find list="${comment}-src"]`,
+  ]) await rosRun(conn, cmd, 'Remove block');
+  if (serviceId === 'torrents') await unblockTorrentsL7(conn);
+}
+
 // Block or unblock a service
 app.post('/api/firewall/service/toggle', async (req, res) => {
   try {
@@ -2804,108 +2870,56 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
     const report = { method: blockMethod, steps: [] };
 
     if (block) {
-      // ----------------------------------------------------------------
-      // SHARED DNS FOUNDATION — all methods apply this first.
-      // DNS static entries → 0.0.0.0 + NAT redirect + filter DROP rule.
-      // The filter rule IS visible in the Firewall screen.
-      // ----------------------------------------------------------------
+      // 1. DNS foundation (all methods): LAN-only redirect, no open resolver.
+      await ensureDnsFoundation(conn, report.steps);
 
-      // 1. Enable DNS server on the router
-      try { await conn.execute('/ip dns set allow-remote-requests=yes'); } catch {}
-
-      // 2. DNS redirect — intercepts clients using 8.8.8.8 directly.
-      //    Try with in-interface-list=LAN first; fall back without it.
-      const natOut = await conn.execute('/ip firewall nat print');
-      if (!natOut.includes('xplobox-dns-redirect')) {
-        let n1 = await conn.execute('/ip firewall nat add chain=dstnat protocol=udp dst-port=53 action=redirect to-ports=53 in-interface-list=LAN comment="xplobox-dns-redirect"');
-        if (rosError(n1)) n1 = await conn.execute('/ip firewall nat add chain=dstnat protocol=udp dst-port=53 action=redirect to-ports=53 comment="xplobox-dns-redirect"');
-        let n2 = await conn.execute('/ip firewall nat add chain=dstnat protocol=tcp dst-port=53 action=redirect to-ports=53 in-interface-list=LAN comment="xplobox-dns-redirect"');
-        if (rosError(n2)) n2 = await conn.execute('/ip firewall nat add chain=dstnat protocol=tcp dst-port=53 action=redirect to-ports=53 comment="xplobox-dns-redirect"');
-        report.steps.push({ ok: !rosError(n1), name: 'DNS NAT redirect (port 53 intercept)' });
-      } else {
-        report.steps.push({ ok: true, name: 'DNS NAT redirect already in place' });
-      }
-
-      // 3. DNS static entries → 0.0.0.0 (with match-subdomain=yes for RouterOS 7.6+)
-      let dnsAdded = 0;
+      // 2. DNS static entries → 0.0.0.0 (match-subdomain=yes on RouterOS 7.6+, plain on older)
       const dnsErrors = [];
       for (const domain of domains) {
         const o1 = await conn.execute(`/ip dns static add name="${domain}" match-subdomain=yes address=0.0.0.0 type=A comment="${comment}"`);
-        if (rosError(o1)) {
-          const o2 = await conn.execute(`/ip dns static add name="${domain}" address=0.0.0.0 type=A comment="${comment}"`);
-          if (rosError(o2)) {
-            const o3 = await conn.execute(`/ip dns static set [find name="${domain}"] address=0.0.0.0 type=A comment="${comment}"`);
-            if (rosError(o3)) dnsErrors.push(domain); else dnsAdded++;
-          } else dnsAdded++;
-        } else dnsAdded++;
+        if (!rosError(o1)) continue;
+        const o2 = await conn.execute(`/ip dns static add name="${domain}" address=0.0.0.0 type=A comment="${comment}"`);
+        if (!rosError(o2)) continue;
+        const o3 = await conn.execute(`/ip dns static set [find name="${domain}"] address=0.0.0.0 type=A comment="${comment}"`);
+        if (rosError(o3)) dnsErrors.push(`${domain}: ${rosErrorLine(o3)}`);
       }
-      report.steps.push({ ok: dnsAdded > 0, name: `DNS static entries: ${dnsAdded}/${domains.length} added`, errors: dnsErrors.slice(0, 3) });
+      if (dnsErrors.length) throw new RouterError(`DNS block entries failed — ${dnsErrors.slice(0, 3).join('; ')}`);
+      report.steps.push({ ok: true, name: `DNS: ${domains.length} domains answer 0.0.0.0` });
 
-      // 4. Filter forward DROP for the DNS sink (0.0.0.0).
-      //    This creates a visible rule in /ip firewall filter.
-      //    Appended to end of chain — no place-before needed in RouterOS 7.
-      const fOut = await conn.execute(`/ip firewall filter add chain=forward dst-address=0.0.0.0 action=drop comment="${comment}"`);
-      report.steps.push({ ok: !rosError(fOut), name: rosError(fOut) ? `Filter rule failed: ${fOut.trim().split('\n')[0]}` : 'Filter forward DROP rule added (visible in Firewall screen)' });
-
-      // ----------------------------------------------------------------
-      // METHOD-SPECIFIC ADDITIONS
-      // ----------------------------------------------------------------
+      // 3. Drop anything still sent to the DNS sink address.
+      await rosRun(conn, `/ip firewall filter add chain=forward dst-address=0.0.0.0 action=drop comment="${comment}"`, 'Forward drop rule');
+      report.steps.push({ ok: true, name: 'Forward drop rule added (visible in the Firewall screen)' });
 
       if (blockMethod === 'layer7' || blockMethod === 'comprehensive') {
-        // L7: Add L7 pattern + filter forward DROP for L7-matched traffic.
-        // Inspects plaintext + TLS ClientHello SNI bytes for domain keywords.
-
         if (serviceId === 'torrents') {
           await blockTorrentsL7(conn);
-          report.steps.push({ ok: true, name: 'Torrent L7+P2P rules installed' });
+          report.steps.push({ ok: true, name: 'Torrent L7 + P2P rules installed' });
         } else {
-          const pattern = [...new Set(domains.slice(0, 6).map(d => d.split('.')[0]).filter(Boolean))].join('|');
-          const regexp = `(${pattern})`;
-
-          const l7Out = await conn.execute(`/ip firewall layer7-protocol add name="${comment}" regexp="${regexp}" comment="${comment}"`);
-          if (rosError(l7Out)) {
-            await conn.execute(`/ip firewall layer7-protocol set [find name="${comment}"] regexp="${regexp}"`);
-          }
-          report.steps.push({ ok: true, name: `L7 protocol added: regexp=(${pattern})` });
-
-          const lf = await conn.execute(`/ip firewall filter add chain=forward layer7-protocol="${comment}" action=drop comment="${comment}"`);
-          report.steps.push({ ok: !rosError(lf), name: rosError(lf) ? `L7 filter failed: ${lf.trim().split('\n')[0]}` : 'L7 filter rule added (chain=forward)' });
+          const regexp = buildL7Regexp(domains);
+          if (!regexp) throw new RouterError('No usable domains for a Layer-7 pattern');
+          const l7Out = await conn.execute(`/ip firewall layer7-protocol add name="${comment}" regexp="${rosEscape(regexp)}" comment="${comment}"`);
+          if (rosError(l7Out)) await rosRun(conn, `/ip firewall layer7-protocol set [find name="${comment}"] regexp="${rosEscape(regexp)}"`, 'Layer-7 pattern');
+          await rosRun(conn, `/ip firewall filter add chain=forward layer7-protocol="${comment}" action=drop comment="${comment}"`, 'Layer-7 drop rule');
+          report.steps.push({ ok: true, name: `Layer-7 pattern for ${domains.length} full domains (HTTP Host / TLS SNI only)` });
         }
       }
 
       if (blockMethod === 'mangle' || blockMethod === 'comprehensive') {
-        // MANGLE/IP: Add known IP CIDR ranges to address-list + filter rule.
-        // RouterOS address-lists only accept IPs/CIDRs, not domain names.
-        // Combined with DNS blocking above for comprehensive coverage.
-
+        // Known IP ranges in an address list + forward drop.
         const ipRanges = BLOCK_SERVICE_IPS[serviceId] || [];
-        let ipAdded = 0;
-        for (const cidr of ipRanges) {
-          const o = await conn.execute(`/ip firewall address-list add list="${comment}" address="${cidr}" comment="${comment}"`);
-          if (!rosError(o)) ipAdded++;
-        }
-
-        if (ipAdded > 0) {
-          const rfOut = await conn.execute(`/ip firewall filter add chain=forward dst-address-list="${comment}" action=drop comment="${comment}"`);
-          report.steps.push({ ok: !rosError(rfOut), name: `IP ranges: ${ipAdded}/${ipRanges.length} CIDRs + address-list filter rule` });
-        } else if (ipRanges.length === 0) {
-          report.steps.push({ ok: true, name: 'No IP ranges for this service — DNS+L7 blocking active' });
+        if (ipRanges.length) {
+          for (const cidr of ipRanges) await rosRun(conn, `/ip firewall address-list add list="${comment}" address="${cidr}" comment="${comment}"`, `IP range ${cidr}`);
+          await rosRun(conn, `/ip firewall filter add chain=forward dst-address-list="${comment}" action=drop comment="${comment}"`, 'IP-range drop rule');
+          report.steps.push({ ok: true, name: `IP ranges: ${ipRanges.length} CIDRs + drop rule` });
         } else {
-          report.steps.push({ ok: false, name: `IP ranges failed to add (${ipRanges.length} attempted)` });
+          report.steps.push({ ok: true, name: 'No known IP ranges for this service — DNS (and Layer-7) blocking only' });
         }
       }
-      // 'dns' method: only the shared foundation above — no extra steps.
+      // 'dns' method: only the steps above.
 
     } else {
       // UNBLOCK — remove all xplobox rules for this service
-      try { await conn.execute(`/ip dns static remove [find comment="${comment}"]`); } catch {}
-      try { await conn.execute(`/ip firewall filter remove [find comment="${comment}"]`); } catch {}
-      try { await conn.execute(`/ip firewall raw remove [find comment="${comment}"]`); } catch {}
-      try { await conn.execute(`/ip firewall mangle remove [find comment="${comment}"]`); } catch {}
-      try { await conn.execute(`/ip firewall layer7-protocol remove [find name="${comment}"]`); } catch {}
-      try { await conn.execute(`/ip firewall address-list remove [find comment="${comment}"]`); } catch {}
-      try { await conn.execute(`/ip firewall address-list remove [find list="${comment}-src"]`); } catch {}
-      if (serviceId === 'torrents') await unblockTorrentsL7(conn);
+      await removeServiceBlock(conn, serviceId);
       report.steps.push({ ok: true, name: 'All rules removed' });
     }
 
@@ -2918,8 +2932,11 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
       report,
     });
   } catch (err) {
-    if (err.message.includes('Invalid or expired session')) return res.status(401).json({ error: err.message });
-    res.status(500).json({ error: err.message });
+    // A partly applied block is removed again so the router isn't left half-configured.
+    if (req.body && req.body.block && req.body.serviceId && BLOCK_SERVICE_DOMAINS[req.body.serviceId] && !/Invalid or expired session/.test(err.message)) {
+      try { await removeServiceBlock(getConnection(req.headers['x-session-id']), req.body.serviceId); err.message += ' (partial changes were removed)'; } catch {}
+    }
+    sendError(res, err);
   }
 });
 
@@ -2940,8 +2957,9 @@ app.post('/api/firewall/block-domain', async (req, res) => {
 
     const check = (out) => { if (rosError(out)) throw new Error(`Router refused: ${out.trim().split('\n')[0]}`); };
     if (method === 'L7') {
-      const re = d.replace(/\./g, '\\\\.');
-      check(await conn.execute(`/ip firewall layer7-protocol add name="block-${d}" regexp="${re}"`));
+      const re = buildL7Regexp([d]);
+      if (!re) return res.status(400).json({ error: 'Layer-7 blocking needs a full domain like example.com' });
+      check(await conn.execute(`/ip firewall layer7-protocol add name="block-${d}" regexp="${rosEscape(re)}"`));
       check(await conn.execute(`/ip firewall filter add chain=forward layer7-protocol="block-${d}" action=drop comment="xplobox-block-${d}"`));
     } else if (method === 'IP-list') {
       check(await conn.execute(`/ip firewall address-list add list="blocklist" address="${d}" comment="xplobox-block"`));
@@ -5323,7 +5341,7 @@ function start(port = PORT, host = HOST) {
 }
 
 module.exports = { app, server, start, _internals: {
-  rosEscape, rosToken, normMac, isValidRouterHost, noteTargetFailure, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, noteTargetFailure, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
 } };
 

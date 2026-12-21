@@ -42,6 +42,12 @@ test('parseSize understands RouterOS units', () => {
 
 test('rosEscape / rosToken / normMac reject injection', () => {
   assert.equal(X.rosEscape('a"b\\c'), 'a\\"b\\\\c');
+  assert.equal(X.rosEscape('pa$$word?'), 'pa\\$\\$word\\?');
+  assert.equal(X.rosEscape('a\nb\r\x00c'), 'a\\nb\\rc');
+  // round trip through the API-mode tokenizer gives back the original value
+  for (const v of ['a"b', 'c\\d', '$x', 'q?', 'line1\nline2', 'sp ace', '"]; /system reboot']) {
+    assert.deepEqual(X._cliTokenize(`/ppp secret add password="${X.rosEscape(v)}"`), ['/ppp', 'secret', 'add', `password=${v}`], JSON.stringify(v));
+  }
   assert.equal(X.rosToken('ether1'), 'ether1');
   assert.equal(X.rosToken('x; /system reboot'), null);
   assert.equal(X.rosToken('a]b'), null);
@@ -122,4 +128,20 @@ test('item 1: router address validation', () => {
   const { isValidRouterHost } = X;
   for (const ok of ['192.168.88.1', 'fe80::1', 'router.lan', 'my-router', 'a.b.c.d.example.com']) assert.equal(isValidRouterHost(ok), true, ok);
   for (const bad of ['', ' 1.2.3.4', '1.2.3.4 ', 'a;b', 'http://x', '-oProxy', 'a..b', 'x'.repeat(254), 'a b', '$(id)']) assert.equal(isValidRouterHost(bad), false, bad);
+});
+
+test('item 3: Layer-7 patterns match full domains only', () => {
+  const re = new RegExp(X.buildL7Regexp(['youtube.com', 'ytimg.com', 'youtu.be', 't.co']), 'i');
+  const sni = (h) => `\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03\x00\x00\x0e\x00\x00${String.fromCharCode(h.length)}${h}\x00\x17\x00\x00`;
+  for (const ok of ['youtube.com', 'www.youtube.com', 'i.ytimg.com', 'youtu.be', 't.co', 'm.youtube.com:443']) {
+    assert.ok(re.test(sni(ok)), 'SNI ' + ok);
+    assert.ok(re.test(`GET / HTTP/1.1\r\nHost: ${ok}\r\n`), 'Host ' + ok);
+  }
+  for (const bad of ['notyoutube.com', 'youtube.com.evil.net', 'fbi.gov', 'tiny.co', 'abt.co', 't.com', 'twitter.com', 'snapdragon.com', 'myytimg.com', 'example.org']) {
+    assert.ok(!re.test(sni(bad)), 'SNI must not match ' + bad);
+    assert.ok(!re.test(`Host: ${bad}\r\n`), 'Host must not match ' + bad);
+  }
+  assert.equal(X.buildL7Regexp(['youtube']), null, 'bare labels are refused');
+  assert.equal(X.buildL7Regexp([]), null);
+  assert.ok(!/\(youtube\|/.test(X.buildL7Regexp(['youtube.com', 'x.org'])), 'no bare labels in the pattern');
 });
