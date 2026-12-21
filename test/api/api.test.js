@@ -992,6 +992,35 @@ test('item 17: dashboard data is real — most active devices, one-click state, 
   assert.equal((await j('/api/app-info')).body.version, require('../../package.json').version);
 });
 
+test('item 19: recipes — state read from the router, old nf-* items replaced', async () => {
+  const sched = () => router.config['/system scheduler'];
+  const scripts = () => router.config['/system script'] || (router.config['/system script'] = []);
+  // a router set up by an old version
+  sched().push({ name: 'nf-log-rotation', 'on-event': 'nf-log-rotation', interval: '7d' });
+  scripts().push({ name: 'nf-log-rotation', source: '/log info x' });
+  let st = Object.fromEntries((await j('/api/automation/recipes')).body.map(r => [r.id, r]));
+  assert.deepEqual(st['log-rotation'], { id: 'log-rotation', deployed: false, legacy: true });
+  // deploying replaces the old items with xplobox-* ones
+  let r = await j('/api/automation/deploy-recipe', { method: 'POST', body: { recipeId: 'log-rotation' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(sched().filter(x => /^nf-/.test(x.name)).length, 0);
+  assert.equal(scripts().filter(x => /^nf-/.test(x.name)).length, 0);
+  assert.ok(sched().some(x => x.name === 'xplobox-log-rotation'));
+  st = Object.fromEntries((await j('/api/automation/recipes')).body.map(r => [r.id, r]));
+  assert.deepEqual(st['log-rotation'], { id: 'log-rotation', deployed: true, legacy: false });
+  // recipes without a scheduler are detected too (netwatch)
+  r = await j('/api/automation/deploy-recipe', { method: 'POST', body: { recipeId: 'wan-health-check' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  st = Object.fromEntries((await j('/api/automation/recipes')).body.map(r => [r.id, r]));
+  assert.equal(st['wan-health-check'].deployed, true);
+  for (const id of ['log-rotation', 'wan-health-check']) assert.equal((await j('/api/automation/remove-recipe', { method: 'POST', body: { recipeId: id } })).status, 200);
+  st = Object.fromEntries((await j('/api/automation/recipes')).body.map(r => [r.id, r]));
+  assert.equal(st['log-rotation'].deployed, false);
+  assert.equal(st['wan-health-check'].deployed, false);
+  // nothing new is ever created with an nf- name
+  assert.equal(sent(/ (add|set) name="?nf-/).length, 0);
+});
+
 test('quick setup preview + apply on a factory router', async () => {
   const det = (await j('/api/setup/detect')).body;
   assert.equal(det.wan.iface, 'ether1');

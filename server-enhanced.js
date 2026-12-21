@@ -3852,6 +3852,34 @@ async function removeRecipeItems(conn, r) {
   return failed;
 }
 
+// What marks a recipe as present on the router (current names), and the names an older
+// version used (`nf-*`). A legacy-only recipe shows as "old version": removing it removes
+// both; deploying it again replaces the old items with xplobox-* ones.
+const RECIPE_MARKERS = {
+  'daily-backup':       { scheduler: 'xplobox-daily-backup', legacy: ['nf-daily-backup'] },
+  'wan-health-check':   { netwatch: 'xplobox-wan-health', legacy: ['nf-wan-down'] },
+  'log-rotation':       { scheduler: 'xplobox-log-rotation', legacy: ['nf-log-rotation'] },
+  'block-office-hours': { filter: 'xplobox-office-block', legacy: ['nf-block-weekday', 'nf-unblock-weekday', 'nf-office-block', 'nf-office-unblock'] },
+  'interface-watchdog': { scheduler: 'xplobox-iface-watchdog', legacy: ['nf-iface-watchdog'] },
+  'bandwidth-alert':    { scheduler: 'xplobox-resource-alert', legacy: ['nf-resource-alert'] },
+};
+
+app.get('/api/automation/recipes', setupGuard(async (req, res, conn) => {
+  const [sched, scripts, netwatch, filters] = await Promise.all([
+    rosPrintSafe(conn, '/system scheduler'), rosPrintSafe(conn, '/system script'),
+    rosPrintSafe(conn, '/tool netwatch'), rosPrintSafe(conn, '/ip firewall filter'),
+  ]);
+  const names = new Set([...sched, ...scripts].map(x => x.name));
+  res.json(RECIPE_IDS.map(id => {
+    const m = RECIPE_MARKERS[id];
+    const deployed = (m.scheduler && sched.some(x => x.name === m.scheduler))
+      || (m.netwatch && netwatch.some(x => x.comment === m.netwatch))
+      || (m.filter && filters.some(x => x.comment === m.filter)) || false;
+    const legacy = m.legacy.some(n => names.has(n));
+    return { id, deployed: !!deployed, legacy };
+  }));
+}));
+
 app.post('/api/automation/deploy-recipe', setupGuard(async (req, res, conn) => {
   const recipeId = V.oneOf(req.body.recipeId, RECIPE_IDS, 'Recipe');
   const r = await buildRecipe(conn, recipeId);

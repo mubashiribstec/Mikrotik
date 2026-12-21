@@ -69,7 +69,8 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/dhcp/reserve` | mac → mac, ip → ipv4 | lease must exist |
 | `POST /api/scheduler/add` | name → name, onEvent → text (≤4000), startTime → HH:MM:SS/startup, interval → duration, comment → text | |
 | `POST /api/scheduler/remove`, `/toggle` | name → name | existence check |
-| `POST /api/automation/deploy-recipe`, `/remove-recipe` | recipeId → oneOf | rollback on failure |
+| `GET /api/automation/recipes` | — | per recipe: deployed (scheduler / netwatch / firewall item on the router), legacy (old `nf-*` items present) |
+| `POST /api/automation/deploy-recipe`, `/remove-recipe` | recipeId → oneOf | rollback on failure; removes old `nf-*` items too |
 | `POST /api/network/ping` | host → IP, count → int 1–10, size → int 28–1500 | |
 | `POST /api/network/traceroute` | host → IP | |
 | `POST /api/netwatch/add` | host → ipv4, interval → duration, up/downScript → text (≤4000), comment → text | |

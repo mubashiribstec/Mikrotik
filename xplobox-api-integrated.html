@@ -4974,8 +4974,6 @@ const AUTOMATION_RECIPES = [
     icon: 'M13 8v5H3V8M8 1v8M5 6l3 3 3-3',
     desc: 'Creates a router backup every day at 2:00 AM. File stored on router flash.',
     tone: 'good',
-    scripts: ['nf-daily-backup'],
-    schedulers: ['nf-daily-backup'],
   },
   {
     id: 'wan-health-check',
@@ -4983,8 +4981,6 @@ const AUTOMATION_RECIPES = [
     icon: 'M13.5 2.5A6.5 6.5 0 1 1 8 1.5M13.5 2.5V6M13.5 2.5H10',
     desc: 'Pings 1.1.1.1 every 10s. If WAN fails, auto-restarts PPPoE/LTE interface.',
     tone: 'accent',
-    scripts: ['nf-wan-down'],
-    schedulers: [],
   },
   {
     id: 'log-rotation',
@@ -4992,8 +4988,6 @@ const AUTOMATION_RECIPES = [
     icon: 'M3 4h10M3 8h10M3 12h6',
     desc: 'Trims memory log to 300 lines every Sunday at 3:00 AM. Prevents memory overflow.',
     tone: 'dim',
-    scripts: ['nf-log-rotation'],
-    schedulers: ['nf-log-rotation'],
   },
   {
     id: 'block-office-hours',
@@ -5001,8 +4995,6 @@ const AUTOMATION_RECIPES = [
     icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z',
     desc: 'Blocks YouTube, Facebook, TikTok Mon–Fri 09:00–17:00. DNS-based, unblocks automatically.',
     tone: 'warn',
-    scripts: ['nf-office-block', 'nf-office-unblock'],
-    schedulers: ['nf-block-weekday', 'nf-unblock-weekday'],
   },
   {
     id: 'interface-watchdog',
@@ -5010,8 +5002,6 @@ const AUTOMATION_RECIPES = [
     icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3',
     desc: 'Checks all ethernet interfaces every minute. Auto-restarts any interface that drops.',
     tone: 'accent',
-    scripts: ['nf-iface-watchdog'],
-    schedulers: ['nf-iface-watchdog'],
   },
   {
     id: 'bandwidth-alert',
@@ -5019,8 +5009,6 @@ const AUTOMATION_RECIPES = [
     icon: 'M1 12l3-6 3 3 3-6 3 3 2-4',
     desc: 'Checks CPU & memory every 5 minutes. Logs warning to router log when CPU>85% or RAM>90%.',
     tone: 'warn',
-    scripts: ['nf-resource-alert'],
-    schedulers: ['nf-resource-alert'],
   },
 ];
 
@@ -5037,8 +5025,14 @@ const AutomationScreen = ({ sessionId }) => {
   const [cMsg, setCMsg]         = React.useState('');
   const [activeTab, setActiveTab] = React.useState('recipes');
 
+  const [recipeState, setRecipeState] = React.useState({});
   const load = React.useCallback(async () => {
     try { const d = await API.getScheduler(sessionId); setTasks(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('scheduled tasks', e); }
+    // Which recipes are on is read from the router (scheduler, netwatch or firewall item).
+    try {
+      const rs = await API.call(sessionId, '/api/automation/recipes');
+      setRecipeState(Object.fromEntries((rs || []).map(r => [r.id, r])));
+    } catch (e) { UI.loadError('recipes', e); }
     setLoading(false);
   }, [sessionId]);
 
@@ -5054,9 +5048,8 @@ const AutomationScreen = ({ sessionId }) => {
     setTimeout(() => setMsgs(p => { const n={...p}; delete n[id]; return n; }), 5000);
   };
 
-  const isDeployed = (recipe) =>
-    recipe.schedulers.some(s => tasks.find(t => t.name === s)) ||
-    (recipe.schedulers.length === 0 && recipe.scripts.some(s => tasks.find(t => t.name === s)));
+  const isDeployed = (recipe) => !!(recipeState[recipe.id] && recipeState[recipe.id].deployed);
+  const isLegacy = (recipe) => !!(recipeState[recipe.id] && recipeState[recipe.id].legacy);
 
   const handleDeploy = async (recipe) => {
     const deployed = isDeployed(recipe);
@@ -5128,7 +5121,7 @@ const AutomationScreen = ({ sessionId }) => {
         {activeTab === 'recipes' && (
           <>
             <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 14 }}>
-              One-click deploy pre-built automations. Each recipe creates RouterOS scripts + scheduler entries. Click again to remove.
+              Ready-made automations. Each one adds tagged scripts, scheduler, netwatch or firewall items (xplobox-…) to the router; whether it's on is read from the router. Click again to remove.
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 }}>
               {AUTOMATION_RECIPES.map(recipe => {
@@ -5145,13 +5138,14 @@ const AutomationScreen = ({ sessionId }) => {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                           <span style={{ fontSize: 13, fontWeight: 600, color: A.text }}>{recipe.title}</span>
                           {deployed && <APill tone={recipe.tone}>active</APill>}
+                          {!deployed && isLegacy(recipe) && <APill tone="warn">old NetForge version</APill>}
                         </div>
                         <div style={{ fontSize: 11, color: A.textFaint, lineHeight: 1.5 }}>{recipe.desc}</div>
                       </div>
                     </div>
                     {m && <div style={{ fontSize: 11, color: m.ok ? A.good : A.bad, marginBottom: 8, fontFamily: A.mono }}>{m.msg}</div>}
                     <ABtn kind={deployed ? 'secondary' : 'primary'} onClick={() => !isBusy && handleDeploy(recipe)} full>
-                      {isBusy ? 'Working…' : deployed ? 'Remove automation' : 'Deploy'}
+                      {isBusy ? 'Working…' : deployed ? 'Remove automation' : isLegacy(recipe) ? 'Replace old version' : 'Deploy'}
                     </ABtn>
                   </ACard>
                 );
