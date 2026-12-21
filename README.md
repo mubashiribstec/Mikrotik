@@ -1,6 +1,6 @@
 # XploBox — Easy MikroTik Manager
 
-XploBox is a management tool for MikroTik devices running RouterOS, like WinBox but easy. It connects to your MikroTik over SSH or the RouterOS API and changes the device's configuration for you. XploBox does not route any traffic itself: your MikroTik does all the routing. XploBox runs on your computer and you use it in a web browser, including from your phone.
+XploBox is management software for MikroTik devices running RouterOS, like WinBox but easy. It connects to your MikroTik over SSH or the RouterOS API and changes the device's configuration for you. XploBox is not a router and does not route any traffic: your MikroTik does all of that. XploBox runs on your computer and you use it in a web browser on that computer (or, if you choose LAN mode, from your phone).
 
 ![Home screen with health check](screenshots/02-dashboard.png)
 
@@ -12,14 +12,14 @@ XploBox is a management tool for MikroTik devices running RouterOS, like WinBox 
 - **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**.
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
 - **Guest network**: turn one port into a separate network for visitors (plug a Wi-Fi access point into it). Guests get internet but can't see your devices or the router settings. Turning it off puts everything back.
-- **Block sites and apps** (YouTube, TikTok, adult sites and more) and test whether a site is really blocked.
+- **Block sites and apps**: 9 ready-made services (YouTube, Facebook, TikTok, Netflix, Snapchat, adult sites, torrents, gambling, crypto mining) or any domain, and test whether a site is really blocked. Blocks apply to every device on the network.
 - **Updates**: see whether a newer RouterOS is available and install it, with a backup first.
 
 **Expert mode** adds everything else: interfaces, IP addresses, routes, DNS, NAT, VLANs, multi-WAN load balancing, firewall rules, bandwidth queues, hotspot/PPPoE, Wi-Fi, WireGuard/L2TP/PPTP VPN, logs, scripts, scheduler, backups and config diff, users, port forwards, access control and a RouterOS terminal.
 
 ## Install
 
-You need a computer that stays on the same network as your MikroTik (Windows, Linux, macOS, or a Raspberry Pi). The installers set up Node.js for you if it's missing.
+You need a computer that stays on the same network as your MikroTik (Windows, Linux, macOS, or a Raspberry Pi) and Node.js 20 or newer. The installers set up Node.js for you if it's missing or too old.
 
 ### Windows
 
@@ -27,18 +27,18 @@ You need a computer that stays on the same network as your MikroTik (Windows, Li
 2. Double-click **`install.bat`**.
 3. XploBox opens in your browser. Next time, use the **XploBox** shortcut on the desktop or in the Start menu.
 
-Options (run from a Command Prompt in the folder): `install.bat -Autostart` starts XploBox when you sign in, `install.bat -LocalOnly` blocks access from phones and other computers, `install.bat -Port 8080` changes the port. Stop it with `stop.bat`; remove it with `uninstall.bat`.
+Options (run from a Command Prompt in the folder): `install.bat -Autostart` starts XploBox when you sign in, `install.bat -Lan` lets phones and other computers open it (see *LAN mode* below), `install.bat -Port 8080` changes the port. Stop it with `stop.bat`; remove it with `uninstall.bat`.
 
 ### Linux and macOS
 
 ```bash
-git clone https://github.com/mubashiribstec/XploBox.git
+git clone https://github.com/mubashiribstec/Mikrotik.git XploBox
 cd XploBox
 ./install.sh             # install and start
 ./install.sh --service   # or: also start automatically at boot (systemd)
 ```
 
-Other options: `--local-only`, `--port 8080`, `--no-start`. Day to day: `./start.sh`, `./stop.sh`. To remove: `./uninstall.sh`.
+Other options: `--lan` (see *LAN mode*), `--port 8080`, `--no-start`. Day to day: `./start.sh`, `./stop.sh`. To remove: `./uninstall.sh`.
 
 ### Docker
 
@@ -46,7 +46,7 @@ Other options: `--local-only`, `--port 8080`, `--no-start`. Day to day: `./start
 docker compose up -d
 ```
 
-Then open `http://<this computer>:4444`. Notification settings are kept in the `xplobox-data` volume. "Find my MikroTik" can't see MikroTik broadcasts from inside a container; type the address instead, or use `network_mode: host` (see `docker-compose.yml`).
+Then open `http://localhost:4444` on the same computer. The container publishes the port on `127.0.0.1` only; see *LAN mode* before changing that. Notification settings are kept in the `xplobox-data` volume. "Find my MikroTik" can't see MikroTik broadcasts from inside a container; type the address instead, or use `network_mode: host` (see `docker-compose.yml`).
 
 ### Update XploBox
 
@@ -59,9 +59,21 @@ Download the new version (or `git pull`) and run the installer again. Your setti
 3. Enter the username and password. A brand-new MikroTik uses `admin` and the password printed on its sticker (older models: no password).
 4. Choose **Quick Setup** to configure a new device, or look at the health score on the home screen.
 
-### Use it from your phone
+### LAN mode (phones and other computers)
 
-Open the address the installer printed under "On your network" (for example `http://192.168.88.10:4444`) on your phone. Your phone must be on the same network. If it doesn't load on Windows, run `install.bat` once as administrator so it can add a firewall rule.
+By default only the computer running XploBox can open it. To use it from a phone, install with `./install.sh --lan` or `install.bat -Lan` (or set `HOST=0.0.0.0`), then open the "On your network" address the installer prints, for example `http://192.168.88.10:4444`.
+
+**Warning: anyone on this network can see the router password while you log in over HTTP.** XploBox shows this warning on the login page whenever it is opened over plain HTTP from another device. Only use LAN mode on a network where you trust every device, or turn on HTTPS:
+
+```bash
+# one-time: make a self-signed certificate (your browser will ask you to accept it once)
+openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=xplobox" -keyout ~/.xplobox/key.pem -out ~/.xplobox/cert.pem
+# then add to ~/.xplobox/xplobox.env and restart XploBox:
+XPLOBOX_TLS_CERT=/home/you/.xplobox/cert.pem
+XPLOBOX_TLS_KEY=/home/you/.xplobox/key.pem
+```
+
+HTTPS is never required on the same computer (`localhost`). On Windows, LAN mode adds a firewall rule for private networks; run `install.bat -Lan` once as administrator if the phone can't connect.
 
 ### Prepare the MikroTik
 
@@ -71,7 +83,15 @@ SSH is on by default on MikroTik devices, and XploBox uses it. If someone turned
 /ip service enable ssh
 ```
 
-The faster RouterOS API mode (port 8728) is optional: `/ip service enable api`.
+The faster RouterOS API mode (port 8728) is optional: `/ip service enable api`. It sends the password without encryption, so prefer SSH.
+
+Give the router a strong password (16 or more characters, not used anywhere else), for example in a MikroTik terminal:
+
+```routeros
+/user set [find name=admin] password="correct-Horse-battery-Staple-42"
+```
+
+(Make up your own; don't copy this one.)
 
 ## Settings
 
@@ -80,17 +100,25 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | Setting | Default | Meaning |
 |---|---|---|
 | `PORT` | `4444` | Port of the web page |
-| `HOST` | `0.0.0.0` | `0.0.0.0`: phones and other computers on your network can open XploBox. `127.0.0.1`: only this computer |
+| `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer. `0.0.0.0`: LAN mode (see the warning above) |
 | `XPLOBOX_DATA_DIR` | `~/.xplobox` | Where notification settings are saved |
+| `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
 
 ## Security
 
-- XploBox never stores your router password. You type it on the login page. It's used for that session only and kept in memory, not on disk.
+- XploBox never stores your router password. You type it on the login page; it is kept in memory for that session only, never written to disk, and XploBox does not encrypt anything at rest because it keeps nothing secret at rest (apart from an optional Telegram bot token, see below).
+- By default XploBox only listens on this computer (`127.0.0.1`). LAN mode is your choice; over plain HTTP the router password can be seen by others on the network (see *LAN mode*).
 - Sessions use random 192-bit tokens and end after 2 hours without use or when you log out.
-- Only the XploBox page itself can call the XploBox API (no cross-site access). Logins are rate-limited.
+- Only the XploBox page itself can call the XploBox API (no cross-site access). Logins are rate-limited per computer and per router.
 - Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first.
-- The web page uses plain HTTP, like most home devices. Use XploBox on your own network. If you want to reach it from the internet, use a VPN, or put it behind a reverse proxy with HTTPS and a password. Don't open the port on your MikroTik.
-- If you don't need phone access, install with `--local-only` / `-LocalOnly`.
+- Don't open XploBox's port to the internet. To manage from outside, use a VPN to your network.
+
+### What XploBox sends where
+
+- **To your MikroTik**: the commands you ask for, over SSH (encrypted) or the RouterOS API (port 8728, not encrypted).
+- **To Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): the page loads the Inter and JetBrains Mono fonts if this computer is online, which tells Google your IP address. Offline, the page uses system fonts and works the same.
+- **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet down). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
+- Nothing else: no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
 
 ## Troubleshooting
 
@@ -99,7 +127,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | "No answer from …" or "Cannot find …" when logging in | Check the address. Your computer must be on the MikroTik's network. Try **Find my MikroTik**. |
 | "Wrong username or password" | A new MikroTik uses `admin` and the password on its sticker. |
 | "… refused the connection" | SSH (or the API) is turned off on the MikroTik. Turn it on (see *Prepare the MikroTik*). |
-| Phone can't open XploBox | Use the "On your network" address. On Windows, run `install.bat` once as administrator. Make sure you didn't install with local-only. |
+| Phone can't open XploBox | XploBox is local-only by default: install with `--lan` / `-Lan` (read the warning first), then use the "On your network" address. On Windows, run `install.bat -Lan` once as administrator. |
 | "Port 4444 is already in use" | Install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
 | XploBox doesn't start | Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
 
@@ -124,10 +152,18 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 </tr>
 </table>
 
+## How it is built
+
+- **Server**: Node.js 20+ with Express 5 (`server-enhanced.js`). It talks to the MikroTik with `ssh2` (SSH) or its own RouterOS API client (port 8728), and pushes live data to the page over WebSocket (`ws`).
+- **Web page**: React 18, written as one JSX file (`xplobox-api-integrated.html`). `npm run build` (`build.js`) compiles it once with Babel into `dist/` (`index.html` + `app.js`); the server serves that with React from `node_modules`, so the page needs no internet connection. If `dist/` is missing or older than the source, the server rebuilds it at start.
+- **No database**: router settings live on the router; XploBox keeps only notification settings in its data folder.
+
 ## For developers
 
 `npm test` (unit and API tests against a fake RB5009), `npm run test:e2e` (every screen in a real browser), `npm run lint`. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+`package.json` has `"private": true` on purpose: XploBox is an application, not a library, and this stops it being published to the npm registry by accident.
+
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). (Pending the owner's confirmation; see docs/SUGGESTIONS.md, B5.)
