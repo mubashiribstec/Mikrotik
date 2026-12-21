@@ -458,6 +458,41 @@ test('item 10: plain API warns about clear text; API-SSL pins the certificate', 
   } finally { await tlsApi.close(); }
 });
 
+test('item 11: DNS rebinding and cross-site requests are refused (HTTP and WebSocket)', async () => {
+  const http = require('http');
+  const port = srv.address().port;
+  const raw = (headers, method = 'GET', p = '/api/health') => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers }, res => { let b = ''; res.on('data', d => b += d); res.on('end', () => resolve({ status: res.statusCode, body: b })); });
+    req.on('error', reject); req.end();
+  });
+  // A rebinding attack arrives with the attacker's domain as Host.
+  const evil = await raw({ Host: `evil.example:${port}` });
+  assert.equal(evil.status, 421);
+  assert.match(evil.body, /XPLOBOX_ALLOWED_HOSTS/);
+  assert.equal((await raw({ Host: `evil.example:${port}` }, 'GET', '/')).status, 421, 'the page itself too');
+  for (const h of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `${require('os').hostname()}:${port}`]) {
+    assert.equal((await raw({ Host: h })).status, 200, h);
+  }
+  // Another website in the same browser.
+  assert.equal((await raw({ Host: `127.0.0.1:${port}`, Origin: 'https://evil.example' }, 'POST', '/api/logout')).status, 403);
+  assert.equal((await raw({ Host: `127.0.0.1:${port}`, Origin: 'null' }, 'POST', '/api/logout')).status, 403);
+  assert.equal((await raw({ Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site' }, 'GET', '/api/health')).status, 403);
+  // Same origin still works.
+  assert.equal((await raw({ Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` })).status, 200);
+  // WebSocket: same rules.
+  const WebSocket = require('ws');
+  const closeCode = (opts) => new Promise(r => { const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, opts); ws.on('close', c => r(c)); ws.on('error', () => {}); });
+  assert.equal(await closeCode({ headers: { Host: `evil.example:${port}` } }), 4003);
+  assert.equal(await closeCode({ origin: 'https://evil.example' }), 4003);
+  // Unit: the host rule.
+  const X = require('../../server-enhanced.js')._internals;
+  assert.equal(X.isAllowedHostHeader('192.168.88.10:4444'), true);
+  assert.equal(X.isAllowedHostHeader('router.attacker.com'), false);
+  assert.equal(X.isAllowedHostHeader(''), false);
+  assert.equal(X.isSameOrigin('http://a:1', 'a:1'), true);
+  assert.equal(X.isSameOrigin('http://a:1', 'a:2'), false);
+});
+
 test('WAN status from the WAN list + DHCP client', async () => {
   const { body } = await j('/api/wan-status');
   const w = body.find(x => x.name === 'ether1');

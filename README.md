@@ -105,6 +105,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer. `0.0.0.0`: LAN mode (see the warning above) |
 | `XPLOBOX_DATA_DIR` | `~/.xplobox` | Where notification settings and trusted router fingerprints are saved |
 | `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
+| `XPLOBOX_ALLOWED_HOSTS` | (none) | Extra host names XploBox answers to, comma-separated (e.g. `xplobox.home.lan`). IP addresses, `localhost` and this computer's name always work |
 
 ## Security
 
@@ -113,7 +114,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 - The first time you connect to a router, XploBox shows its SSH host-key (or API-SSL certificate) fingerprint and asks you to trust it. It remembers it in `known-routers.json` in the data folder. If the key ever changes, login stops with a warning until you confirm you know why (router reset or reinstalled). This protects the password against someone pretending to be your router.
 - Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
 - Sessions use random 192-bit tokens and end after 2 hours without use or when you log out.
-- Only the XploBox page itself can call the XploBox API (no cross-site access). Logins are rate-limited per computer and per router.
+- Only the XploBox page itself can call the XploBox API (no cross-site access). XploBox also refuses requests addressed to host names it doesn't know, which stops "DNS rebinding" (a website pointing its own domain at your computer to reach XploBox). Logins are rate-limited per computer and per router.
 - Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first.
 - Don't open XploBox's port to the internet. To manage from outside, use a VPN to your network.
 
@@ -135,6 +136,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 | "… has CHANGED since you last trusted it" | Expected after a reset or RouterOS reinstall. If nobody did that, don't continue: someone may be intercepting the connection. |
 | "only offers old SSH encryption" | Turn on **Old RouterOS (6.x) compatibility**, or update RouterOS and run `/ip ssh set strong-crypto=yes`. |
 | Phone can't open XploBox | XploBox is local-only by default: install with `--lan` / `-Lan` (read the warning first), then use the "On your network" address. On Windows, run `install.bat -Lan` once as administrator. |
+| "XploBox does not answer to the host name …" | You opened it by a name XploBox doesn't know. Use the IP address, or add the name to `XPLOBOX_ALLOWED_HOSTS` in the settings file. |
 | "Port 4444 is already in use" | Install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
 | XploBox doesn't start | Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
 

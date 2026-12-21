@@ -169,6 +169,52 @@ app.use((req, res, next) => {
   next();
 });
 
+// DNS-rebinding and cross-site protection (item 11).
+// A malicious website can point its own domain at 127.0.0.1 (or this computer's LAN IP)
+// and make the browser talk to XploBox; the browser then sends that domain as Host.
+// So only these Host names are served: IP addresses, localhost, this computer's name
+// (and name.local), plus anything in XPLOBOX_ALLOWED_HOSTS (comma-separated, e.g. a DNS
+// name you gave this computer). Requests that carry an Origin must come from the same
+// host they are sent to.
+const EXTRA_ALLOWED_HOSTS = String(process.env.XPLOBOX_ALLOWED_HOSTS || '')
+  .split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
+function hostnameOf(hostHeader) {
+  const h = String(hostHeader || '').trim().toLowerCase();
+  if (!h) return '';
+  if (h.startsWith('[')) { const end = h.indexOf(']'); return end > 0 ? h.slice(1, end) : ''; }
+  const parts = h.split(':');
+  return parts.length > 2 ? h : parts[0]; // bare IPv6 without brackets: leave whole
+}
+function isAllowedHostHeader(hostHeader) {
+  const name = hostnameOf(hostHeader);
+  if (!name) return false;
+  if (net.isIP(name)) return true;
+  if (name === 'localhost' || name.endsWith('.localhost')) return true;
+  const me = require('os').hostname().toLowerCase();
+  if (me && (name === me || name === `${me}.local` || name.split('.')[0] === me && name.endsWith('.local'))) return true;
+  return EXTRA_ALLOWED_HOSTS.includes(name);
+}
+function isSameOrigin(originHeader, hostHeader) {
+  try { return new URL(originHeader).host.toLowerCase() === String(hostHeader || '').toLowerCase(); }
+  catch { return false; }
+}
+app.use((req, res, next) => {
+  if (!isAllowedHostHeader(req.headers.host)) {
+    return res.status(421).json({ error: `XploBox does not answer to the host name "${hostnameOf(req.headers.host) || '(none)'}". Open it by IP address or localhost, or add the name to XPLOBOX_ALLOWED_HOSTS.` });
+  }
+  const origin = req.headers.origin;
+  if (origin && origin !== 'null' && !isSameOrigin(origin, req.headers.host)) {
+    return res.status(403).json({ error: 'Cross-site request refused' });
+  }
+  if (origin === 'null' && req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(403).json({ error: 'Cross-site request refused' });
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site' && req.path.startsWith('/api/')) {
+    return res.status(403).json({ error: 'Cross-site request refused' });
+  }
+  next();
+});
+
 app.use(express.json({ limit: '2mb' }));
 // Express 5 leaves req.body undefined when there is no body; handlers destructure it.
 app.use((req, res, next) => { if (req.body === undefined || req.body === null) req.body = {}; next(); });
@@ -5561,12 +5607,10 @@ wsManager = new WebSocketManager(wss);
 const WS_AUTH_TIMEOUT = 5000;
 wss.on('connection', (ws, req) => {
   // Refuse cross-site WebSocket connections (another website opened in the browser).
+  // Same Host/Origin rules as HTTP (DNS rebinding, other websites).
+  if (!isAllowedHostHeader(req.headers.host)) { ws.close(4003, 'Host not allowed'); return; }
   const origin = req.headers.origin;
-  if (origin) {
-    try {
-      if (new URL(origin).host !== req.headers.host) { ws.close(4003, 'Origin not allowed'); return; }
-    } catch { ws.close(4003, 'Origin not allowed'); return; }
-  }
+  if (origin && !isSameOrigin(origin, req.headers.host)) { ws.close(4003, 'Origin not allowed'); return; }
 
   const url = new URL(req.url, 'http://localhost');
   if (url.searchParams.has('sessionId')) {
@@ -5646,7 +5690,7 @@ function start(port = PORT, host = HOST) {
 }
 
 module.exports = { app, server, start, _internals: {
-  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
 } };
 
