@@ -44,5 +44,16 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 1 | Generated self-signed HTTPS | Node has no X.509 builder without a new dependency (see B7) | Cert/key paths supported; `openssl` one-liner in the README |
 | 10 | api-ssl | RouterOS 6 api-ssl without a cert needs ADH ciphers; OpenSSL 3 in Node 20+ refuses them | api-ssl with a router certificate; otherwise the UI recommends SSH. RouterOS 6 path is UNVERIFIED-NEEDS-ROUTER |
 | 14 | "Real brute-force counting" via firewall | RouterOS can only count *new connections*, not failed logins, in the firewall. Staged address lists (stage1→stage2→blacklist) are the standard RouterOS method and are what's built | Staged lists, named "repeated connection attempts" in the UI, not "failed logins" |
+| 14 | Brute-force rules on the restricted ports | On a restricted port every address that isn't allowed is already dropped, so counting attempts there does nothing (the old ruleset did exactly that) | Staged lists only on login ports left open (SSH, Winbox, API, API-SSL). Not on HTTP/HTTPS: a browser opens many connections per page and would block itself |
 | 16 | Every backup encrypted with a password prompt | Automatic safety backups happen without the user present | They use the session's router password (empty password: unencrypted, labelled). See IMPROVED-PROMPT.md §3 |
 | 22d | "Safe Mode ON by default" | RouterOS Safe Mode needs a persistent interactive terminal (Ctrl+X), which XploBox's exec model doesn't have | XploBox "Read-only mode", on by default, blocks config-changing commands; named so it isn't confused with RouterOS Safe Mode |
+
+## D. UNVERIFIED-NEEDS-ROUTER (mock and unit tests only)
+
+| Item | What can't be proven without real hardware |
+|---|---|
+| 10 | SSH algorithm negotiation with real RouterOS 6/7; api-ssl with a real router certificate (RouterOS 6 without one needs ADH) |
+| 12 | `:put [find]` order matches `print` order on every menu (the code only pairs them when the counts match) |
+| 12 | Automation recipe scripts (netwatch up/down, office-hours L7 + time matcher) on RouterOS 6 and 7; traceroute `count=1` |
+| 14 | The address the router sees XploBox on is the socket's local address: behind NAT between XploBox and the router it differs, and the allowed-list check would check the wrong address (the liveness check and undo timer still apply) |
+| 14 | `/system scheduler add interval=3m` with no start-time first runs ~3 minutes after it's added (the undo timer depends on it) |

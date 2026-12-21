@@ -85,7 +85,11 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
 | `POST /api/wan/apply-lb` etc. | names and weights only | plan with rollback (item 5) |
 | `POST /api/devices/pause`, `/rename` | mac → mac, ip → ipv4, name → text (≤60) | |
-| Access control | see item 14 | |
+| `POST /api/access/allowed-ip/add` | address → addrOrRange, comment → text (≤60) | 409 if already listed |
+| `POST /api/access/allowed-ip/remove` | id → id, address → addrOrRange | id+address check; while active: 409 for the last entry and for the entry that covers XploBox's own address |
+| `POST /api/access/apply` | ports → known list, bruteForce → bool, confirm → must equal `RESTRICT` | 409 unless XploBox's own address is allowed; rules placed before the first filter rule; 3-minute undo timer on the router, cancelled after a liveness check; rollback on failure |
+| `POST /api/access/unblock-ip` | id → id, address → addrOrRange | id+address check |
+| `POST /api/access/remove` | — | checked remove |
 | Backups | see item 16 | |
 | Notifications | see item 15 | |
 | Terminal | see Phase 3 | |

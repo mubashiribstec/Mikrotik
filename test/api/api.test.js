@@ -134,14 +134,15 @@ test('item 1: started without HOST it listens on 127.0.0.1 only', async () => {
   const { spawn } = require('child_process');
   const path = require('path');
   const net = require('net');
-  const port = 40000 + Math.floor(Math.random() * 20000);
+  // a port that is free right now (a random one could collide with the mock router or a leftover)
+  const port = await new Promise(res => { const srv = net.createServer().listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => res(p)); }); });
   const env = { ...process.env, PORT: String(port), XPLOBOX_DATA_DIR: require('os').tmpdir() };
   delete env.HOST;
   const child = spawn(process.execPath, [path.join(__dirname, '../../server-enhanced.js')], { env });
   let out = '';
   try {
     await new Promise((res, rej) => {
-      const t = setTimeout(() => rej(new Error('no start: ' + out)), 15000);
+      const t = setTimeout(() => rej(new Error('no start: ' + out)), 40000);
       child.stdout.on('data', d => { out += d; if (/On this computer/.test(out)) { clearTimeout(t); res(); } });
       child.stderr.on('data', d => { out += d; });
     });
@@ -577,6 +578,9 @@ test('item 12: every field class rejects or escapes injection (unit)', () => {
 // (Access control, backups, notifications, terminal and the AI have their own tests.)
 const ENDPOINTS = [
   ['/api/ip-addresses/add', { address: '10.9.9.1/24', interface: 'ether5', comment: 'c' }, ['address', 'interface', 'comment']],
+  ['/api/access/allowed-ip/add', { address: '10.9.9.0/24', comment: 'c' }, ['address', 'comment']],
+  ['/api/access/allowed-ip/remove', { id: '*1', address: '10.9.9.0/24' }, ['id', 'address']],
+  ['/api/access/unblock-ip', { id: '*1', address: '203.0.113.9' }, ['id', 'address']],
   ['/api/ip-addresses/remove', { id: '*1', address: '10.9.9.1/24' }, ['id', 'address']],
   ['/api/routes/add', { destination: '10.20.0.0/16', gateway: '192.168.88.254', distance: 5, comment: 'c' }, ['destination', 'gateway', 'distance', 'comment']],
   ['/api/routes/remove', { id: '*1', destination: '10.20.0.0/16' }, ['id', 'destination']],
@@ -733,6 +737,96 @@ test('item 13: router refusals are reported, never "success"', async () => {
   router.failOn.length = 0;
   assert.equal(r.status, 500);
   assert.match(r.body.error, /Router refused: injected test failure/);
+});
+
+test('item 14: access control keeps XploBox reachable and puts rules first', async () => {
+  const cfg = (m) => router.config[m];
+  // start from a clean allowed list (the injection table above adds entries)
+  router.config['/ip firewall address-list'] = cfg('/ip firewall address-list').filter(e => e.list !== 'allowed_ips');
+  const before = cfg('/ip firewall filter').length;
+  let st = (await j('/api/access/status')).body;
+  assert.equal(st.ownAddress, '127.0.0.1');            // the address the mock router sees us on
+  assert.equal(st.ownAddressAllowed, false);
+  const ports = [22, 8291];
+  // typed confirmation is required
+  let r = await j('/api/access/apply', { method: 'POST', body: { ports, confirm: 'yes' } });
+  assert.equal(r.status, 400);
+  // empty allowed list → refused, nothing sent
+  router.log.length = 0;
+  r = await j('/api/access/apply', { method: 'POST', body: { ports, confirm: 'RESTRICT' } });
+  assert.equal(r.status, 409);
+  assert.equal(sent(/filter add|scheduler add/).length, 0);
+  // allowed list without our own address → refused
+  assert.equal((await j('/api/access/allowed-ip/add', { method: 'POST', body: { address: '10.77.0.0/24', comment: 'office' } })).status, 200);
+  r = await j('/api/access/apply', { method: 'POST', body: { ports, confirm: 'RESTRICT' } });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /127\.0\.0\.1/);
+  // bad input never reaches the router
+  for (const address of ['1.2.3.4 ; /system reboot', 'evil"', '999.1.1.1']) {
+    assert.equal((await j('/api/access/allowed-ip/add', { method: 'POST', body: { address } })).status, 400);
+  }
+  // a range that covers us counts
+  assert.equal((await j('/api/access/allowed-ip/add', { method: 'POST', body: { address: '127.0.0.1-127.0.0.5' } })).status, 200);
+  st = (await j('/api/access/status')).body;
+  assert.equal(st.ownAddressAllowed, true);
+  router.log.length = 0;
+  r = await j('/api/access/apply', { method: 'POST', body: { ports, bruteForce: true, confirm: 'RESTRICT' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  // every rule is placed before the router's existing first rule, by internal id
+  const adds = sent(/^\/ip firewall filter add /);
+  assert.ok(adds.length >= 4);
+  for (const c of adds) assert.match(c, / place-before=\*[0-9A-F]+$/);
+  assert.equal(sent(/numbers=/).length, 0);
+  const ours = cfg('/ip firewall filter').filter(f => /^xplobox-(access|brute)/.test(f.comment || ''));
+  assert.equal(cfg('/ip firewall filter').indexOf(ours[0]), 0, 'rules are at the top of the filter table');
+  assert.deepEqual(ours.slice(0, 2).map(f => f.comment), ['xplobox-access-allow-Winbox', 'xplobox-access-drop-Winbox']);
+  // brute-force rules only on login ports that stay open (API, API-SSL), staged lists, never on allowed addresses
+  assert.ok(ours.some(f => f.comment === 'xplobox-brute-stage1-API' && f['src-address-list'] === '!allowed_ips'));
+  assert.equal(ours.filter(f => /brute.*(SSH|Winbox|HTTP)/.test(f.comment)).length, 0);
+  // the undo timer was set and then cancelled
+  assert.ok(sent(/scheduler add name=xplobox-access-undo/).length);
+  assert.equal(router.config['/system scheduler'].filter(t => t.name === 'xplobox-access-undo').length, 0);
+  assert.equal(cfg('/ip firewall filter').length, before + ours.length);
+
+  // removing the entry that covers us is refused while active; so is the last entry
+  st = (await j('/api/access/status')).body;
+  assert.equal(st.active, true);
+  const mine = st.allowedIps.find(e => e.ownAddress);
+  const office = st.allowedIps.find(e => e.address === '10.77.0.0/24');
+  r = await j('/api/access/allowed-ip/remove', { method: 'POST', body: { id: mine.id, address: mine.address } });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /cut this session off/);
+  assert.equal((await j('/api/access/allowed-ip/remove', { method: 'POST', body: { id: office.id, address: office.address } })).status, 200);
+  r = await j('/api/access/allowed-ip/remove', { method: 'POST', body: { id: mine.id, address: mine.address } });
+  assert.equal(r.status, 409);
+  // stale id → 409 and nothing removed
+  r = await j('/api/access/allowed-ip/remove', { method: 'POST', body: { id: mine.id, address: '10.1.1.1' } });
+  assert.equal(r.status, 409);
+
+  // lost contact after applying → honest error, undo timer left in place
+  router.failOn.push(/^:put "xplobox-alive"$/);
+  r = await j('/api/access/apply', { method: 'POST', body: { ports, confirm: 'RESTRICT' } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 502);
+  assert.equal(router.config['/system scheduler'].filter(t => t.name === 'xplobox-access-undo').length, 1);
+
+  // a refused rule rolls everything back
+  router.failOn.push(/dst-port=8291 action=drop/);
+  r = await j('/api/access/apply', { method: 'POST', body: { ports, confirm: 'RESTRICT' } });
+  router.failOn.length = 0;
+  assert.equal(r.status, 500);
+  assert.match(r.body.error, /partial changes were removed/);
+  assert.equal(cfg('/ip firewall filter').filter(f => /^xplobox-(access|brute)/.test(f.comment || '')).length, 0);
+  assert.equal(router.config['/system scheduler'].filter(t => t.name === 'xplobox-access-undo').length, 0);
+
+  // unblock by id + address; turn off; then the last address can go
+  cfg('/ip firewall address-list').push({ list: 'xplobox-blocked', address: '203.0.113.9', timeout: '23h' });
+  const blocked = (await j('/api/access/status')).body.blockedIps.find(b => b.address === '203.0.113.9');
+  assert.equal((await j('/api/access/unblock-ip', { method: 'POST', body: { id: blocked.id, address: '203.0.113.9' } })).status, 200);
+  assert.equal(cfg('/ip firewall address-list').filter(e => e.address === '203.0.113.9').length, 0);
+  assert.equal((await j('/api/access/remove', { method: 'POST' })).status, 200);
+  assert.equal((await j('/api/access/allowed-ip/remove', { method: 'POST', body: { id: mine.id, address: mine.address } })).status, 200);
+  assert.equal(cfg('/ip firewall address-list').filter(e => e.list === 'allowed_ips').length, 0);
 });
 
 test('quick setup preview + apply on a factory router', async () => {

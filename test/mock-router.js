@@ -258,6 +258,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       if (!row) return 'no such item\n';
       return (row[putGet[3]] ?? '') + '\n';
     }
+    const putStr = c.match(/^:put "([^"]*)"$/);
+    if (putStr) return putStr[1] + '\n';
     if (c.startsWith(':')) return '';
 
     const tokens = tokenize(c);

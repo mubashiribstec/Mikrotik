@@ -286,6 +286,8 @@ class RouterConnection {
 
       client.on('ready', () => {
         this.conn = client;
+        // The address the router sees XploBox connecting from (Access Control keeps it allowed).
+        this.localAddress = normalizeIp(client._sock && client._sock.localAddress);
         this.isConnected = true;
         this.lastActivity = Date.now();
         settle(resolve);
@@ -554,6 +556,7 @@ class RouterOSAPIClient {
       const timer = setTimeout(() => { sock.destroy(); done(reject, new Error('API connection timeout (30s)')); }, 30000);
       sock.on(this.config.apiSsl ? 'secureConnect' : 'connect', async () => {
         clearTimeout(timer);
+        this.localAddress = normalizeIp(sock.localAddress);
         if (this.config.apiSsl) {
           const cert = sock.getPeerCertificate();
           if (!cert || !cert.fingerprint256) { sock.destroy(); return done(reject, new Error('API-SSL: the router sent no certificate')); }
@@ -635,6 +638,7 @@ class RouterAPIConnection {
       try { await this.client.connect(); }
       catch (e) { this._connectPromise = null; this.hostFingerprint = this.client.fingerprint; throw e; }
       this.hostFingerprint = this.client.fingerprint;
+      this.localAddress = this.client.localAddress;
       this.isConnected = true; this._connectPromise = null;
     })();
     return this._connectPromise;
@@ -3863,175 +3867,180 @@ const ACCESS_PORTS = [
   { port: 8729, name: 'API-SSL', proto: 'tcp' },
 ];
 
-// Remove all xplobox access-control rules from a given chain
+// Item 14. Rules XploBox adds here are tagged "xplobox-access-*" (allow/drop) and
+// "xplobox-brute-*" (repeated-attempt blocking). Legacy NetForge/older XploBox tags
+// (mangle "login_attempts" counting) are removed by the same patterns.
+const ACCESS_RULE_RE = '^(xplobox|netforge)-(access|brute)';
+const ACCESS_CONFIRM_WORD = 'RESTRICT';
+const ACCESS_UNDO_SCHEDULER = 'xplobox-access-undo';
+// Ports where one new connection is one login attempt. Web (80/443) is left out:
+// a browser opens many connections per page and would be blocked.
+const BRUTE_PORTS = new Set([22, 8291, 8728, 8729]);
+const BLOCK_LISTS = ['xplobox-blocked', 'xplobox-stage1', 'xplobox-stage2', 'blocked_ips', 'login_attempts'];
+
 async function cleanAccessRules(conn) {
-  // Try regex removal first (RouterOS 7), then fall back to individual removes
-  try { await conn.execute('/ip firewall filter remove [find comment~"xplobox-access"]'); } catch {}
-  try { await conn.execute('/ip firewall mangle remove [find comment~"xplobox-brute"]'); } catch {}
-  try { await conn.execute('/ip firewall filter remove [find comment~"xplobox-brute-drop"]'); } catch {}
-  try { await conn.execute('/ip firewall filter remove [find comment~"xplobox-brute-block"]'); } catch {}
-  try { await conn.execute('/ip firewall mangle remove [find comment~"xplobox-brute-count"]'); } catch {}
-  // Individual removes as fallback for older RouterOS
-  for (const { name } of ACCESS_PORTS) {
-    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-access-allow-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-access-drop-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall mangle remove [find comment="xplobox-brute-track-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-brute-drop-${name}"]`); } catch {}
-    try { await conn.execute(`/ip firewall filter remove [find comment="xplobox-brute-block-${name}"]`); } catch {}
-  }
-  try { await conn.execute('/ip firewall filter remove [find comment="xplobox-brute-block"]'); } catch {}
-  try { await conn.execute('/ip firewall filter remove [find comment="xplobox-brute-drop"]'); } catch {}
+  await rosRun(conn, `/ip firewall filter remove [find comment~"${ACCESS_RULE_RE}"]`, 'Remove access rules');
+  await rosRun(conn, `/ip firewall mangle remove [find comment~"${ACCESS_RULE_RE}"]`, 'Remove old counting rules');
 }
 
-// GET /api/access/status
-app.get('/api/access/status', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
+function normalizeIp(a) {
+  const s = String(a || '');
+  const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(s);
+  return m ? m[1] : (ipv4Re.test(s) ? s : null);
+}
 
-    const alOut = await conn.execute('/ip firewall address-list print');
-    const alRows = parseRouterOSOutput(alOut);
+// Does an address-list entry (IP, CIDR or range) include this IPv4 address?
+function addressListCovers(entry, ip) {
+  if (!ip || !entry) return false;
+  const e = String(entry).trim(); const n = ipToInt(ip);
+  const range = /^(\d+\.\d+\.\d+\.\d+)-(\d+\.\d+\.\d+\.\d+)$/.exec(e);
+  if (range) return n >= ipToInt(range[1]) && n <= ipToInt(range[2]);
+  const m = /^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/.exec(e);
+  if (!m) return false;
+  const bits = m[2] === undefined ? 32 : +m[2];
+  const mask = bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
+  return ((n & mask) >>> 0) === ((ipToInt(m[1]) & mask) >>> 0);
+}
 
-    const allowedIps = alRows
-      .filter(r => r.list === 'allowed_ips')
-      .map(r => ({ id: r.numbers, address: r.address || '', comment: r.comment || '', disabled: r.disabled === 'true' }));
+async function accessState(conn) {
+  const lists = await rosPrintWithIds(conn, '/ip firewall address-list');
+  const filters = await rosPrintSafe(conn, '/ip firewall filter');
+  const allowed = lists.filter(r => r.list === 'allowed_ips');
+  const tagged = (re) => filters.filter(f => re.test(f.comment || ''));
+  return {
+    lists, allowed,
+    active: tagged(/^(xplobox|netforge)-access/).length > 0,
+    bruteForceActive: tagged(/^(xplobox|netforge)-brute/).length > 0,
+  };
+}
 
-    const blockedIps = alRows
-      .filter(r => r.list === 'blocked_ips' || r.list === 'login_attempts')
-      .map(r => ({ id: r.numbers, address: r.address || '', list: r.list, comment: r.comment || '', timeout: r.timeout || '' }));
+function ownAddressOrThrow(conn) {
+  const own = conn.localAddress;
+  if (!own) throw conflict('XploBox could not tell which address the router sees it on, so it cannot check that you will keep access. Nothing was changed.');
+  return own;
+}
 
-    const filterOut = await conn.execute('/ip firewall filter print');
-    const active = filterOut.includes('xplobox-access');
+app.get('/api/access/status', setupGuard(async (req, res, conn) => {
+  const st = await accessState(conn);
+  const own = conn.localAddress || null;
+  const enabled = st.allowed.filter(r => !truthy(r.disabled));
+  res.json({
+    allowedIps: st.allowed.map(r => ({ id: r.id, address: r.address || '', comment: r.comment || '', disabled: truthy(r.disabled), ownAddress: !!own && addressListCovers(r.address, own) })),
+    blockedIps: st.lists.filter(r => BLOCK_LISTS.includes(r.list)).map(r => ({ id: r.id, address: r.address || '', list: r.list, comment: r.comment || '', timeout: r.timeout || '' })),
+    active: st.active,
+    bruteForceActive: st.bruteForceActive,
+    ownAddress: own,
+    ownAddressAllowed: !!own && enabled.some(r => addressListCovers(r.address, own)),
+    confirmWord: ACCESS_CONFIRM_WORD,
+    brutePorts: [...BRUTE_PORTS],
+  });
+}));
 
-    const mangleOut = await conn.execute('/ip firewall mangle print');
-    const bruteForceActive = mangleOut.includes('xplobox-brute');
+app.post('/api/access/allowed-ip/add', setupGuard(async (req, res, conn) => {
+  const address = V.addrOrRange(req.body.address, 'Address');
+  const comment = req.body.comment ? ` comment=${V.text(req.body.comment, 'Label', 60)}` : '';
+  const st = await accessState(conn);
+  if (st.allowed.some(r => r.address === address)) throw conflict(`${address} is already in the allowed list`);
+  await rosRun(conn, `/ip firewall address-list add list=allowed_ips address=${address}${comment}`, 'Add allowed address');
+  res.json({ success: true, message: `${address} added to the allowed list` });
+}));
 
-    res.json({ allowedIps, blockedIps, active, bruteForceActive });
-  } catch (err) { sendError(res, err); }
-});
-
-// POST /api/access/allowed-ip/add
-app.post('/api/access/allowed-ip/add', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { address, comment } = req.body;
-    if (!address) return res.status(400).json({ error: 'address required' });
-    if (!/^[\d.:/]+$/.test(address) && !/^[\da-fA-F:./]+$/.test(address)) {
-      return res.status(400).json({ error: 'Invalid IP/CIDR format' });
+app.post('/api/access/allowed-ip/remove', setupGuard(async (req, res, conn) => {
+  const id = V.id(req.body.id);
+  const address = V.addrOrRange(req.body.address, 'Address');
+  const st = await accessState(conn);
+  if (st.active) {
+    const rest = st.allowed.filter(r => r.id !== id && !truthy(r.disabled));
+    if (rest.length === 0) throw conflict('This is the last allowed address while access control is on — removing it would lock everyone out. Turn access control off first.');
+    const own = conn.localAddress;
+    if (own && addressListCovers(address, own) && !rest.some(r => addressListCovers(r.address, own))) {
+      throw conflict(`${address} is how XploBox reaches the router (${own}). Removing it while access control is on would cut this session off. Add another entry that covers ${own} first, or turn access control off.`);
     }
-    const conn = getConnection(sessionId);
-    const commentPart = comment ? ` comment="${rosEscape(comment)}"` : '';
-    const out = await conn.execute(`/ip firewall address-list add list=allowed_ips address=${address}${commentPart}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: `${address} added to allowed_ips` });
-  } catch (err) { sendError(res, err); }
-});
+  }
+  await rosById(conn, '/ip firewall address-list', 'remove', id, { check: { prop: 'address', value: address }, step: 'Remove allowed address' });
+  res.json({ success: true });
+}));
 
-// POST /api/access/allowed-ip/remove
-app.post('/api/access/allowed-ip/remove', async (req, res) => {
+app.post('/api/access/apply', setupGuard(async (req, res, conn) => {
+  if (req.body.confirm !== ACCESS_CONFIRM_WORD) throw badInput(`Type ${ACCESS_CONFIRM_WORD} to confirm. Addresses that are not on the allowed list will no longer reach the selected ports.`);
+  const want = Array.isArray(req.body.ports) ? req.body.ports.map(Number) : [];
+  const selected = ACCESS_PORTS.filter(p => want.includes(p.port));
+  if (!selected.length) throw badInput('Pick at least one port to restrict');
+  const bruteForce = req.body.bruteForce === true;
+
+  const own = ownAddressOrThrow(conn);
+  const st = await accessState(conn);
+  const enabled = st.allowed.filter(r => !truthy(r.disabled));
+  if (!enabled.length) throw conflict('Add at least one allowed address first — with an empty list everyone is locked out.');
+  if (!enabled.some(r => addressListCovers(r.address, own))) {
+    throw conflict(`The router sees XploBox as ${own}, which is not on the allowed list. Add ${own} (or its subnet) first, or this session will be cut off.`);
+  }
+
+  // Dead-man switch: if XploBox loses the router after applying, the router removes the
+  // rules by itself after 3 minutes. Cancelled below once the session is confirmed alive.
+  const undo = `/ip firewall filter remove [find comment~\\"${ACCESS_RULE_RE}\\"]; /system scheduler remove [find name=\\"${ACCESS_UNDO_SCHEDULER}\\"]`;
+  await rosRun(conn, `/system scheduler remove [find name="${ACCESS_UNDO_SCHEDULER}"]`, 'Clear old undo timer');
+  await rosRun(conn, `/system scheduler add name=${ACCESS_UNDO_SCHEDULER} interval=3m on-event="${undo}" comment="XploBox: removes access rules unless the change is confirmed"`, 'Undo timer');
+
+  const report = [];
   try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { id } = req.body;
-    if (id === undefined) return res.status(400).json({ error: 'id required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/ip firewall address-list remove numbers=${id}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true });
-  } catch (err) { sendError(res, err); }
-});
-
-// POST /api/access/apply — deploy full ruleset matching the user's reference script
-app.post('/api/access/apply', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { ports = [8291, 22, 80, 443, 8728], bruteForce = true } = req.body;
-    const conn = getConnection(sessionId);
-    const report = [];
-
-    // Safety: refuse to apply if no allowed IPs configured — would lock everyone out
-    const alRows = parseRouterOSOutput(await conn.execute('/ip firewall address-list print where list=allowed_ips'));
-    if (alRows.length === 0) {
-      return res.status(400).json({ error: 'Add at least one allowed IP before applying — applying with an empty list locks everyone out.' });
-    }
-
-    // Clean up old xplobox access rules before re-applying
     await cleanAccessRules(conn);
+    // Rules go in front of every existing rule: an earlier "accept" would make them useless.
+    const anchor = await placeBefore(conn, '/ip firewall filter', 0);
+    const add = (rule, step) => rosRun(conn, `/ip firewall filter add ${rule}${anchor}`, step);
 
-    // Build filter rules: for each protected port:
-    //   1. ACCEPT from allowed_ips (must come BEFORE the drop rule)
-    //   2. DROP from all others
-    // The two rules form a pair — accept first, drop second.
-    const selectedPorts = ACCESS_PORTS.filter(p => ports.includes(p.port));
-    for (const { port, name, proto } of selectedPorts) {
-      const aOut = await conn.execute(
-        `/ip firewall filter add chain=input protocol=${proto} dst-port=${port} ` +
-        `src-address-list=allowed_ips action=accept comment="xplobox-access-allow-${name}"`
-      );
-      const dOut = await conn.execute(
-        `/ip firewall filter add chain=input protocol=${proto} dst-port=${port} ` +
-        `action=drop comment="xplobox-access-drop-${name}"`
-      );
-      report.push({
-        port, name,
-        accept: rosError(aOut) ? `FAIL: ${aOut.trim().split('\n')[0]}` : 'OK',
-        drop:   rosError(dOut) ? `FAIL: ${dOut.trim().split('\n')[0]}` : 'OK',
-      });
+    for (const { port, name, proto } of selected) {
+      await add(`chain=input protocol=${proto} dst-port=${port} src-address-list=allowed_ips action=accept comment="xplobox-access-allow-${name}"`, `Allow ${name}`);
+      await add(`chain=input protocol=${proto} dst-port=${port} action=drop comment="xplobox-access-drop-${name}"`, `Restrict ${name}`);
+      report.push({ port, name, restricted: true });
     }
-
-    // Brute-force protection (3-strike / 5-attempt approach):
-    //   Filter: drop immediately if already in blocked_ips
-    //   Mangle: count new connections per port → login_attempts list (1m TTL)
-    //   Filter: after 5 new connections in 1m, add to blocked_ips (1d)
-    if (bruteForce) {
-      // Track new connection attempts per port
-      for (const { port, name, proto } of selectedPorts) {
-        // Step 1: if already in blocked_ips, drop immediately
-        await conn.execute(`/ip firewall filter add chain=input protocol=${proto} dst-port=${port} src-address-list=blocked_ips action=drop comment="xplobox-brute-drop-${name}"`);
-        // Step 2: count new connections — add to login_attempts (5-attempt window)
-        await conn.execute(`/ip firewall mangle add chain=prerouting protocol=${proto} dst-port=${port} connection-state=new action=add-src-to-address-list address-list=login_attempts address-list-timeout=1m comment="xplobox-brute-track-${name}"`);
+    // Repeated-attempt blocking only matters on ports that are NOT restricted (on restricted
+    // ports everyone else is already dropped). A firewall counts new connections, not failed
+    // logins: 3 new connections within a minute put the address on a 1-day block list.
+    const open = ACCESS_PORTS.filter(p => BRUTE_PORTS.has(p.port) && !want.includes(p.port));
+    let bruteNote = 'off';
+    if (bruteForce && open.length) {
+      for (const { port, name, proto } of open) {
+        // One src-address-list per rule: only stage 1 excludes allowed addresses, so an
+        // allowed address never enters stage 1 and so never reaches stage 2 or the block list.
+        const m = `chain=input protocol=${proto} dst-port=${port}`;
+        await add(`${m} src-address-list=xplobox-blocked action=drop comment="xplobox-brute-drop-${name}"`, `Block-list drop ${name}`);
+        await add(`${m} connection-state=new src-address-list=xplobox-stage2 action=add-src-to-address-list address-list=xplobox-blocked address-list-timeout=1d comment="xplobox-brute-block-${name}"`, `Attempt 3 ${name}`);
+        await add(`${m} connection-state=new src-address-list=xplobox-stage1 action=add-src-to-address-list address-list=xplobox-stage2 address-list-timeout=1m comment="xplobox-brute-stage2-${name}"`, `Attempt 2 ${name}`);
+        await add(`${m} connection-state=new src-address-list=!allowed_ips action=add-src-to-address-list address-list=xplobox-stage1 address-list-timeout=1m comment="xplobox-brute-stage1-${name}"`, `Attempt 1 ${name}`);
       }
-      // Step 3: after 5 entries in login_attempts (meaning 5 new connections in 1m), add to blocked_ips
-      // RouterOS counts address-list entries — use a second list for the threshold
-      await conn.execute(`/ip firewall mangle add chain=prerouting src-address-list=login_attempts action=add-src-to-address-list address-list=login_attempts_count address-list-timeout=1m comment="xplobox-brute-count"`);
-      // Block IPs that have 5+ entries (approximated via connection-limit matcher)
-      for (const { port, name, proto } of selectedPorts) {
-        await conn.execute(`/ip firewall filter add chain=input protocol=${proto} dst-port=${port} connection-limit=5,32 src-address-list=!allowed_ips action=add-src-to-address-list address-list=blocked_ips address-list-timeout=1d comment="xplobox-brute-block-${name}"`);
-      }
-      report.push({ bruteForce: true });
+      bruteNote = `on for ${open.map(p => p.name).join(', ')}`;
+    } else if (bruteForce) {
+      bruteNote = 'not needed: every login port is restricted to the allowed list';
     }
+    report.push({ repeatedAttemptBlocking: bruteNote });
+  } catch (err) {
+    try { await cleanAccessRules(conn); err.message += ' (partial changes were removed)'; } catch {}
+    try { await conn.execute(`/system scheduler remove [find name="${ACCESS_UNDO_SCHEDULER}"]`); } catch {}
+    throw err;
+  }
 
-    res.json({ success: true, message: `Access control applied for ${selectedPorts.length} ports`, report });
-  } catch (err) { sendError(res, err); }
-});
+  // Still connected? Then cancel the undo timer.
+  let alive = false;
+  try { alive = /xplobox-alive/.test(await conn.execute(':put "xplobox-alive"')); } catch {}
+  if (!alive) {
+    return res.status(502).json({ error: `XploBox lost contact with the router after applying. The router removes these rules by itself within 3 minutes; reconnect after that.`, report });
+  }
+  await rosRun(conn, `/system scheduler remove [find name="${ACCESS_UNDO_SCHEDULER}"]`, 'Cancel undo timer');
+  res.json({ success: true, message: `Access restricted on ${selected.length} port(s)`, report });
+}));
 
-// POST /api/access/remove — disable all access control
-app.post('/api/access/remove', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const conn = getConnection(sessionId);
-    await cleanAccessRules(conn);
-    res.json({ success: true, message: 'Access control rules removed' });
-  } catch (err) { sendError(res, err); }
-});
+app.post('/api/access/remove', setupGuard(async (req, res, conn) => {
+  await cleanAccessRules(conn);
+  res.json({ success: true, message: 'Access control rules removed' });
+}));
 
-// POST /api/access/unblock-ip
-app.post('/api/access/unblock-ip', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { id } = req.body;
-    if (id === undefined) return res.status(400).json({ error: 'id required' });
-    const conn = getConnection(sessionId);
-    const out = await conn.execute(`/ip firewall address-list remove numbers=${id}`);
-    if (rosError(out)) return res.status(500).json({ error: out.trim().split('\n')[0] });
-    res.json({ success: true, message: 'IP unblocked' });
-  } catch (err) { sendError(res, err); }
-});
+app.post('/api/access/unblock-ip', setupGuard(async (req, res, conn) => {
+  const id = V.id(req.body.id);
+  const address = V.addrOrRange(req.body.address, 'Address');
+  await rosById(conn, '/ip firewall address-list', 'remove', id, { check: { prop: 'address', value: address }, step: 'Unblock address' });
+  res.json({ success: true, message: `${address} unblocked` });
+}));
 
 // ========== TERMINAL — EXECUTE COMMAND ==========
 

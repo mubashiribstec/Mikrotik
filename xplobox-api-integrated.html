@@ -863,17 +863,17 @@ const API = {
   async addAllowedIp(sessionId, address, comment) {
     return this.call(sessionId, '/api/access/allowed-ip/add', { method: 'POST', body: JSON.stringify({ address, comment }) });
   },
-  async removeAllowedIp(sessionId, id) {
-    return this.call(sessionId, '/api/access/allowed-ip/remove', { method: 'POST', body: JSON.stringify({ id }) });
+  async removeAllowedIp(sessionId, row) {
+    return this.call(sessionId, '/api/access/allowed-ip/remove', { method: 'POST', body: JSON.stringify({ id: row.id, address: row.address }) });
   },
-  async applyAccessControl(sessionId, ports, bruteForce) {
-    return this.call(sessionId, '/api/access/apply', { method: 'POST', body: JSON.stringify({ ports, bruteForce }) });
+  async applyAccessControl(sessionId, ports, bruteForce, confirm) {
+    return this.call(sessionId, '/api/access/apply', { method: 'POST', body: JSON.stringify({ ports, bruteForce, confirm }) });
   },
   async removeAccessControl(sessionId) {
     return this.call(sessionId, '/api/access/remove', { method: 'POST', body: JSON.stringify({}) });
   },
-  async unblockIp(sessionId, id) {
-    return this.call(sessionId, '/api/access/unblock-ip', { method: 'POST', body: JSON.stringify({ id }) });
+  async unblockIp(sessionId, row) {
+    return this.call(sessionId, '/api/access/unblock-ip', { method: 'POST', body: JSON.stringify({ id: row.id, address: row.address }) });
   },
 
   // Hotspot
@@ -1180,7 +1180,7 @@ const NAV_ITEMS = [
   { label: 'Automation',        page: 'Automation',   sub: 'scheduler · recipes',   icon: 'M4 2h8v2H4zM2 6h12v2H2zM3 10h10l-1 4H4z' },
   { label: 'Network Health',    page: 'NetworkHealth',sub: 'ping · traceroute · sla',icon: 'M1 8h2l2-5 2 10 2-6 2 4 2-3h2', simple: ['Internet check', 'is my internet slow?'] },
   { label: 'Port Forwards',     page: 'PortForward',  sub: 'dstnat · wizard',       icon: 'M2 8h12M10 4l4 4-4 4M5 4v8', simple: ['Open a port', 'games · cameras · servers'] },
-  { label: 'Access Control',    page: 'AccessControl',sub: 'allowed IPs · brute-force', icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4zM6 8l1.5 1.5L10 6' },
+  { label: 'Access Control',    page: 'AccessControl',sub: 'allowed IPs · repeat blocking', icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4zM6 8l1.5 1.5L10 6' },
   { label: 'Terminal',          page: 'Terminal',     sub: 'RouterOS CLI',          icon: 'M2 3h12v10H2zM5 7l2 2-2 2M9 11h3' },
   { label: 'Settings',          page: 'Settings',     sub: 'preferences · theme',   icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 6v4M8 10v.5', simple: ['Settings', 'alerts · preferences'] },
 ];
@@ -5573,6 +5573,7 @@ const AccessControlScreen = ({ sessionId }) => {
   const [msg, setMsg]               = React.useState(null);
   const [selPorts, setSelPorts]     = React.useState([8291, 22, 80, 443, 8728]);
   const [bruteForce, setBruteForce] = React.useState(true);
+  const [confirmText, setConfirmText] = React.useState('');
   const [newIp, setNewIp]           = React.useState('');
   const [newComment, setNewComment] = React.useState('');
   const [addMsg, setAddMsg]         = React.useState(null);
@@ -5588,21 +5589,28 @@ const AccessControlScreen = ({ sessionId }) => {
 
   const togglePort = (p) => setSelPorts(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]);
 
+  const confirmWord = status?.confirmWord || 'RESTRICT';
+  const canApply = selPorts.length > 0 && status?.ownAddressAllowed && confirmText.trim() === confirmWord;
   const handleApply = async () => {
-    if (!status?.allowedIps?.length) {
-      if (!window.confirm('WARNING: No allowed IPs configured. Applying will lock EVERYONE out of the router including you. Are you absolutely sure?')) return;
-    }
     setApplying(true); setMsg(null);
     try {
-      await API.applyAccessControl(sessionId, selPorts, bruteForce);
-      setMsg({ ok: true, text: `Access control applied — ${selPorts.length} ports protected` });
+      const r = await API.applyAccessControl(sessionId, selPorts, bruteForce, confirmText.trim());
+      const rb = (r.report || []).find(x => x.repeatedAttemptBlocking);
+      setMsg({ ok: true, text: `${r.message}.${rb ? ` Repeated-attempt blocking: ${rb.repeatedAttemptBlocking}.` : ''}` });
+      setConfirmText('');
       load();
     } catch (e) { setMsg({ ok: false, text: e.message }); }
     setApplying(false);
   };
 
+  const addOwnAddress = async () => {
+    if (!status?.ownAddress) return;
+    try { await API.addAllowedIp(sessionId, status.ownAddress, 'XploBox'); load(); }
+    catch (e) { UI.toast(e.message, 'bad'); }
+  };
+
   const handleRemove = async () => {
-        setApplying(true); setMsg(null);
+    setApplying(true); setMsg(null);
     try {
       await API.removeAccessControl(sessionId);
       setMsg({ ok: true, text: 'Access control rules removed' });
@@ -5622,12 +5630,12 @@ const AccessControlScreen = ({ sessionId }) => {
     } catch (e) { setAddMsg({ ok: false, text: e.message }); }
   };
 
-  const handleRemoveIp = async (id) => {
-    try { await API.removeAllowedIp(sessionId, id); load(); } catch (e) { UI.toast(e.message, 'bad'); }
+  const handleRemoveIp = async (row) => {
+    try { await API.removeAllowedIp(sessionId, row); load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
-  const handleUnblock = async (id) => {
-    try { await API.unblockIp(sessionId, id); load(); } catch (e) { UI.toast(e.message, 'bad'); }
+  const handleUnblock = async (row) => {
+    try { await API.unblockIp(sessionId, row); load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
   const isActive = status?.active;
@@ -5645,7 +5653,7 @@ const AccessControlScreen = ({ sessionId }) => {
               <span style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{isActive ? 'ACTIVE' : 'INACTIVE'}</span>
             </div>
             <div style={{ fontSize: 11, color: A.textFaint }}>
-              Restricts Winbox / SSH / API access to allowed IPs only. Blocks brute-force login attempts.
+              Only addresses on the allowed list can reach the ports you pick. Rules go first in the firewall.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -5655,8 +5663,11 @@ const AccessControlScreen = ({ sessionId }) => {
                 {applying ? '…' : 'Disable'}
               </button>
             )}
-            <button onClick={handleApply} disabled={applying || selPorts.length === 0}
-              style={{ padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', background: selPorts.length === 0 ? 'rgba(59,130,246,0.2)' : A.accent, color: '#fff', cursor: selPorts.length === 0 ? 'not-allowed' : 'pointer', opacity: applying ? 0.7 : 1 }}>
+            <input value={confirmText} onChange={e => setConfirmText(e.target.value)} aria-label={`Type ${confirmWord} to confirm`}
+              placeholder={confirmWord} title={`Type ${confirmWord} to confirm`} disabled={!status?.ownAddressAllowed}
+              style={{ width: 130, background: A.input, border: `1px solid ${A.border}`, borderRadius: 8, padding: '7px 10px', color: A.text, fontSize: 12, fontFamily: A.mono, outline: 'none' }} />
+            <button onClick={handleApply} disabled={applying || !canApply}
+              style={{ padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', background: !canApply ? 'rgba(59,130,246,0.2)' : A.accent, color: '#fff', cursor: !canApply ? 'not-allowed' : 'pointer', opacity: applying ? 0.7 : 1 }}>
               {applying ? 'Applying…' : isActive ? 'Re-apply' : 'Apply Rules'}
             </button>
           </div>
@@ -5669,9 +5680,20 @@ const AccessControlScreen = ({ sessionId }) => {
         )}
 
         {/* Safety warning */}
-        <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 11, color: 'var(--warn-text)' }}>
-          ⚠ Make sure your current IP or subnet is in the Allowed IPs list before applying, or you will be locked out of the router.
-        </div>
+        {status && (status.ownAddressAllowed ? (
+          <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)', fontSize: 11, color: 'var(--good-text)' }}>
+            The router sees XploBox as <b style={{ fontFamily: A.mono }}>{status.ownAddress}</b>, which is on the allowed list. If XploBox loses the router after applying, the router undoes the rules by itself within 3 minutes.
+          </div>
+        ) : (
+          <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 11, color: 'var(--warn-text)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ flex: 1 }}>
+              {status.ownAddress
+                ? <>The router sees XploBox as <b style={{ fontFamily: A.mono }}>{status.ownAddress}</b>, which is not on the allowed list. Add it first — applying is blocked until then.</>
+                : <>XploBox can't tell which address the router sees it on, so applying is blocked.</>}
+            </span>
+            {status.ownAddress && <ABtn onClick={addOwnAddress}>Add {status.ownAddress}</ABtn>}
+          </div>
+        ))}
       </ACard>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
@@ -5707,8 +5729,8 @@ const AccessControlScreen = ({ sessionId }) => {
                 <div style={{ width: 14, height: 14, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: bruteForce ? 16 : 2, transition: 'left 0.2s' }} />
               </div>
               <div>
-                <div style={{ fontSize: 12, fontWeight: 600 }}>Brute-force Protection</div>
-                <div style={{ fontSize: 10, color: A.textFaint }}>Track login attempts → auto-block after repeated hits (1 day ban)</div>
+                <div style={{ fontSize: 12, fontWeight: 600 }}>Repeated-attempt blocking</div>
+                <div style={{ fontSize: 10, color: A.textFaint }}>For login ports you leave open (SSH, Winbox, API): 3 new connections within a minute from one address → blocked for 1 day. Counts connections, not failed passwords. Allowed addresses are never blocked.</div>
               </div>
             </div>
           </div>
@@ -5744,8 +5766,9 @@ const AccessControlScreen = ({ sessionId }) => {
                 <div key={ip.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 7, background: 'rgba(var(--ink),0.02)', border: `1px solid ${A.border}` }}>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#22C55E" strokeWidth="1.5" strokeLinecap="round"><circle cx="8" cy="8" r="6"/><path d="M5 8l2 2 4-4"/></svg>
                   <span style={{ flex: 1, fontFamily: A.mono, fontSize: 12 }}>{ip.address}</span>
+                  {ip.ownAddress && <APill tone="accent">XploBox</APill>}
                   {ip.comment && <span style={{ fontSize: 11, color: A.textFaint }}>{ip.comment}</span>}
-                  <button onClick={() => handleRemoveIp(ip.id)}
+                  <button onClick={() => handleRemoveIp(ip)} aria-label={`Remove ${ip.address}`}
                     style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--bad-text)', border: 'none', borderRadius: 5, padding: '3px 8px', cursor: 'pointer', fontSize: 11 }}>✕</button>
                 </div>
               ))}
@@ -5757,15 +5780,15 @@ const AccessControlScreen = ({ sessionId }) => {
       {/* Blocked IPs */}
       <ACard>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-          <div style={{ fontSize: 13, fontWeight: 600 }}>Auto-blocked IPs</div>
-          <span style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>brute-force detection · login_attempts → blocked_ips</span>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>Auto-blocked addresses</div>
+          <span style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>repeated attempts · stage1 → stage2 → xplobox-blocked</span>
           <button onClick={load} style={{ marginLeft: 'auto', background: 'transparent', border: `1px solid ${A.border}`, borderRadius: 6, padding: '3px 10px', color: A.textFaint, cursor: 'pointer', fontSize: 11 }}>Refresh</button>
         </div>
 
         {loading ? (
           <div style={{ color: A.textFaint, fontSize: 12 }}>Loading…</div>
         ) : (status?.blockedIps || []).length === 0 ? (
-          <div style={{ color: A.textFaint, fontSize: 12, textAlign: 'center', padding: 16 }}>No blocked IPs — brute-force protection is clean</div>
+          <div style={{ color: A.textFaint, fontSize: 12, textAlign: 'center', padding: 16 }}>No blocked addresses</div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
@@ -5783,7 +5806,7 @@ const AccessControlScreen = ({ sessionId }) => {
                     <td style={{ padding: '7px 10px', color: A.textFaint, fontFamily: A.mono, fontSize: 11 }}>{ip.list}</td>
                     <td style={{ padding: '7px 10px', color: A.textFaint }}>{ip.timeout || '—'}</td>
                     <td style={{ padding: '7px 10px' }}>
-                      <button onClick={() => handleUnblock(ip.id)}
+                      <button onClick={() => handleUnblock(ip)}
                         style={{ background: 'rgba(34,197,94,0.1)', color: 'var(--good-text)', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 6, padding: '3px 10px', cursor: 'pointer', fontSize: 11 }}>
                         Unblock
                       </button>
@@ -5804,21 +5827,23 @@ const AccessControlScreen = ({ sessionId }) => {
 `/ip firewall address-list
 ${(status?.allowedIps || []).map(ip => `add list=allowed_ips address=${ip.address}${ip.comment ? ` comment="${ip.comment}"` : ''}`).join('\n') || '# (add IPs above)'}
 
-/ip firewall filter
+/system scheduler add name=xplobox-access-undo interval=3m on-event="…removes the rules below…"   # cancelled once XploBox still reaches the router
+/ip firewall filter   # each rule is added with place-before=<first rule>
 ${selPorts.map(port => {
   const p = ACCESS_PORT_LIST.find(x => x.port === port);
-  return `add chain=input protocol=tcp dst-port=${port} src-address-list=allowed_ips action=accept comment="Allow ${p?.name} from Allowed IPs"\nadd chain=input protocol=tcp dst-port=${port} action=drop comment="Drop ${p?.name} from Other IPs"`;
+  return `add chain=input protocol=tcp dst-port=${port} src-address-list=allowed_ips action=accept comment="xplobox-access-allow-${p?.name}"\nadd chain=input protocol=tcp dst-port=${port} action=drop comment="xplobox-access-drop-${p?.name}"`;
 }).join('\n')}
-${bruteForce ? `
-/ip firewall mangle
-${selPorts.map(port => {
-  const p = ACCESS_PORT_LIST.find(x => x.port === port);
-  return `add chain=prerouting protocol=tcp dst-port=${port} action=add-src-to-address-list address-list=login_attempts address-list-timeout=1m comment="Track ${p?.name} Login Attempts"`;
-}).join('\n')}
-
-/ip firewall filter
-add chain=input src-address-list=login_attempts action=add-src-to-address-list address-list=blocked_ips address-list-timeout=1d comment="Block IPs with Multiple Login Attempts"
-add chain=input src-address-list=blocked_ips action=drop comment="Drop Traffic from Blocked IPs"` : ''}`}
+${(() => {
+  const open = ACCESS_PORT_LIST.filter(p => (status?.brutePorts || [22, 8291, 8728, 8729]).includes(p.port) && !selPorts.includes(p.port));
+  if (!bruteForce) return '';
+  if (!open.length) return '# repeated-attempt blocking: not needed, every login port is restricted';
+  return open.map(p => [
+    `add chain=input protocol=tcp dst-port=${p.port} src-address-list=xplobox-blocked action=drop comment="xplobox-brute-drop-${p.name}"`,
+    `add chain=input protocol=tcp dst-port=${p.port} connection-state=new src-address-list=xplobox-stage2 action=add-src-to-address-list address-list=xplobox-blocked address-list-timeout=1d comment="xplobox-brute-block-${p.name}"`,
+    `add chain=input protocol=tcp dst-port=${p.port} connection-state=new src-address-list=xplobox-stage1 action=add-src-to-address-list address-list=xplobox-stage2 address-list-timeout=1m comment="xplobox-brute-stage2-${p.name}"`,
+    `add chain=input protocol=tcp dst-port=${p.port} connection-state=new src-address-list=!allowed_ips action=add-src-to-address-list address-list=xplobox-stage1 address-list-timeout=1m comment="xplobox-brute-stage1-${p.name}"`,
+  ].join('\n')).join('\n');
+})()}`}
         </pre>
       </ACard>
     </div>
