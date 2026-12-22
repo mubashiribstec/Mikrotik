@@ -13,6 +13,8 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `server-enhanced.js` | Express 5 server: login/sessions, REST API, WebSocket push, RouterOS command building |
 | `xplobox-api-integrated.html` | The whole web app (React 18 JSX in one file) |
 | `lib/internet-lines.js` | Main and backup internet line per device and VPN |
+| `lib/mac-telnet.js` | Connection by MAC address: packets, login (EC-SRP5), console |
+| `lib/access-repair.js` | "Fix access": address, SSH and firewall, from a MAC connection |
 | `build.js` | Compiles the JSX ahead of time into `dist/` (no CDN, no in-browser Babel) |
 | `test/mock-router.js` | A fake RB5009 over SSH used by all tests |
 | `install.sh`, `start.sh`, `stop.sh`, `uninstall.sh` | Linux/macOS install and run |
@@ -24,6 +26,12 @@ After login the server keeps one connection per session:
 
 - **SSH** (`ssh2`): commands are sent as RouterOS CLI text and the output is parsed.
 - **RouterOS API** (port 8728, built-in client): `RouterAPIConnection` translates the same CLI strings into API sentences (`_cliToApi`), including `[find ...]` lookups, so route handlers don't care which mode is used.
+- **MAC address** (`RouterMacConnection`, `lib/mac-telnet.js`): MikroTik's MAC-Telnet over UDP broadcast 20561, sent from every network card; the first card that gets an answer is used.
+  - Login is EC-SRP5 (Curve25519, `node:crypto` and BigInt, no package). The MD5 login of RouterOS before 6.43 is refused unless compatibility is on, so nobody can ask for the weak one.
+  - There is one console, so commands wait in a queue, and equal `print` commands that wait together share one answer. Live commands in the terminal (ping, torch) get a connection of their own.
+  - Each command is typed as `{ :put ("XB"."<id>"); <command> }`. The answer is what comes after `XB<id>`, up to the next prompt. No marker but a prompt means the router refused the line. Terminal codes, pager questions and log lines the router writes in between are removed.
+  - First-login questions are answered so that nothing changes: never "r", which would remove the default configuration.
+  - The text is not encrypted: `/export` and snapshots are refused, and safety backups don't use the router password.
 
 Sessions are random 24-byte tokens sent in the `x-session-id` header (never in a URL). They end on logout, after 2 hours without a request (`XPLOBOX_SESSION_IDLE_MIN`) and, whatever happens, 12 hours after login (`XPLOBOX_SESSION_MAX_HOURS`): an open dashboard polls all the time, so idle time alone would never end it. Ending a session (`endSession`) closes the router connection, wipes the router password from memory, closes that session's WebSockets with code 4001 and drops its snapshots and history.
 

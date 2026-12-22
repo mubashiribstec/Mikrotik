@@ -84,5 +84,9 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | Lines | The DHCP client script (`$bound`, `$"gateway-address"`) moving the probe route when the provider changes its gateway |
 | Lines | Accept rules before FastTrack really keep marked connections out of it, for LAN devices and VPN users; speed on an RB5009 with FastTrack bypassed for those devices |
 | Lines | An IPsec, L2TP or WireGuard tunnel re-establishing through the backup line, and IPsec policies matching after the route mark |
+| MAC | Login by MAC address on real RouterOS 6 and 7 (EC-SRP5 and the older MD5 login). The formulas follow public descriptions; the test router was written here, so no outside test values were used |
+| MAC | How the real console echoes, wraps at 511 columns, asks its first-login questions and prints the prompt; speed with long lists |
+| MAC | Broadcasts from Windows with several network cards, Wi-Fi access points that isolate clients, and the Windows Firewall question |
+| MAC | A router without an address showing up in "Find my MikroTik" (it is expected to announce itself from 0.0.0.0) |
 | Read | Exact text of `print terse` for Wi-Fi (`configuration.ssid`, `.ssid`), WireGuard counters and `/log print` on each RouterOS version (several forms are accepted) |
 | 20 | How SmartScreen and antivirus programs react to the unsigned files on a normal Windows 10/11 PC; the uninstaller's question about deleting settings (CI can only test the silent path) |

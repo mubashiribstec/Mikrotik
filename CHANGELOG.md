@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0 (22 Dec 2026)
+
+### New
+- **Connect by MAC address**, like WinBox: for a MikroTik without an IP address, or one that blocks you. All screens work. The session is not encrypted, and XploBox says so. Not tried on a real router yet.
+- **Fix access**: shows why the normal login fails and repairs it (IP address, SSH, firewall), with every command shown first.
+- **Find my MikroTik** searches on all network cards and also lists routers without an IP address.
+
+### Fixed
+- On a phone, a new screen starts at its top.
+- Settings showed "SSH" as the connection method for API-SSL logins.
+
 ## 2.1.0 (22 Dec 2026)
 
 ### New

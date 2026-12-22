@@ -14,6 +14,7 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**.
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
 - **Internet per PC**: with two or more internet lines, choose for every PC which line it uses and which one takes over when that line fails. One click switches a PC to another line. The same works for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds, such as IPsec. [How it works](#internet-per-pc-details).
+- **Connect by MAC address**: reach a MikroTik that has no IP address or that blocks you, like WinBox can, and get the normal login back with **Fix access**. [How it works](#connect-by-mac-address).
 - **Guest network**: turn one port into a separate network for visitors (plug a Wi-Fi access point into it). Guests get internet but can't see your devices or the router settings. Turning it off puts everything back.
 - **Block sites and apps**: 9 ready-made services (YouTube, Facebook, TikTok, Netflix, Snapchat, adult sites, torrents, gambling, crypto mining) or any domain, and test whether a site is really blocked. Blocks apply to every device on the network.
 - **Updates**: see whether a newer RouterOS is available and install it, with a backup first.
@@ -81,6 +82,23 @@ Windows program: run the new `XploBox-Setup.exe`. From source: download the new 
 2. Click **Find my MikroTik**, or type its address (a new MikroTik is usually `192.168.88.1`).
 3. Enter the username and password. A brand-new MikroTik uses `admin` and the password printed on its sticker (older models: no password).
 4. Choose **Quick Setup** to configure a new device, or look at the health score on the home screen.
+
+### Connect by MAC address
+
+Use this when the MikroTik has no IP address, when you don't know it, or when its firewall blocks you.
+
+1. Connect the computer that runs XploBox to a **LAN port** of the MikroTik with a cable, or to the same switch or Wi-Fi.
+2. Click **Find my MikroTik** and press **MAC** next to your router. Or type its MAC address as the host, for example `48:A9:8A:12:34:56` (it is on the sticker).
+3. Log in with the usual username and password. XploBox opens **Fix access**.
+4. **Fix access** shows what is wrong and the exact commands to repair it: give the router an IP address in your computer's network, turn on SSH, and let your computer through the firewall. Press **Fix access**, then **Log in with SSH**.
+
+Good to know:
+
+- It only works on the same local network, not through another router or over the internet. By default a MikroTik answers MAC logins only on its LAN ports (**Tools → MAC Server** in WinBox).
+- Your password is not sent, but **everything after the login is unencrypted**: others on the same network could read it. Use it to repair access, then switch to SSH.
+- All screens work, a bit slower. Downloading backups, exporting the settings and changes by the AI assistant need SSH.
+- XploBox must run on that computer itself: Docker and most virtual machines can't send these packets.
+- Checked against a simulated router only so far, not yet against a real one.
 
 ### LAN mode (phones and other computers)
 
@@ -151,9 +169,10 @@ For an install from source: the installers write these to `~/.xplobox/xplobox.en
 - By default XploBox only listens on this computer (`127.0.0.1`). LAN mode is your choice; over plain HTTP the router password can be seen by others on the network (see *LAN mode*).
 - The first time you connect to a router, XploBox shows its SSH host-key (or API-SSL certificate) fingerprint and asks you to trust it. It remembers it in `known-routers.json` in the data folder. If the key ever changes, login stops with a warning until you confirm you know why (router reset or reinstalled). This protects the password against someone pretending to be your router.
 - Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
+- A login by MAC address proves the password without sending it, but the session after it is not encrypted. XploBox says so on every screen, never sends your router password over it, and refuses the old login of RouterOS before 6.43 unless you turn on compatibility.
 - Sessions use random 192-bit tokens and end after 2 hours without use or when you log out.
 - Only the XploBox page itself can call the XploBox API (no cross-site access). XploBox also refuses requests addressed to host names it doesn't know, which stops "DNS rebinding" (a website pointing its own domain at your computer to reach XploBox). Logins are rate-limited per computer and per router.
-- Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first, encrypted with the router password you logged in with (unencrypted only when the router has no password).
+- Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first, encrypted with the router password you logged in with (unencrypted when the router has no password or you are connected by MAC address).
 - Backups you make ask for a password (RouterOS encrypts them). You can download them, and restoring asks you to type RESTORE.
 - Don't open XploBox's port to the internet. To manage from outside, use a VPN to your network.
 
@@ -174,7 +193,7 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 
 ### What XploBox sends where
 
-- **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728, not encrypted).
+- **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728) or a MAC connection (UDP port 20561, local network only), both not encrypted.
 - **To Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): the page loads the Inter and JetBrains Mono fonts if this computer is online, which tells Google your IP address. Offline, the page uses system fonts and works the same.
 - **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet down). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
 - **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. [Details](docs/AI.md#what-is-sent-and-what-is-not).
@@ -185,6 +204,8 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 | Problem | What to do |
 |---|---|
 | "No answer from …" or "Cannot find …" when logging in | Check the address. Your computer must be on the MikroTik's network. Try **Find my MikroTik**. |
+| The router has no IP address, or blocks you | [Connect by MAC address](#connect-by-mac-address). |
+| "No answer from" a MAC address | Use a cable to a LAN port of the MikroTik (not the internet port). Allow XploBox when Windows Firewall asks. Turn off a VPN on this computer. In WinBox, **Tools → MAC Server** must allow the port. |
 | "Wrong username or password" | A new MikroTik uses `admin` and the password on its sticker. |
 | "… refused the connection" | SSH (or the API) is turned off on the MikroTik. Turn it on (see *Prepare the MikroTik*). |
 | "First connection to …" with a fingerprint | Normal the first time. If you are plugged into the router (or on its Wi-Fi), choose **Trust and connect**. |

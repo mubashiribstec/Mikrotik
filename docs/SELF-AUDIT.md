@@ -49,6 +49,18 @@ Three checks that compare things with each other found what reading the code had
 
 The first two are now tests. Everything in 2.1.0 is checked on the mock router only; what needs a real one is in SUGGESTIONS.md, section D.
 
+## Round 5: connection by MAC address, 2.2.0 (22 Dec 2026)
+
+| Tried | Result |
+|---|---|
+| Every screen's data over MAC and over SSH | Equal |
+| One packet in four lost, all packets sent twice, log lines in the middle of an answer | Same answers |
+| The computer's own IP address changes during the connection | Was cut off; now it continues |
+| Looking for the router password in everything typed on the MAC console | Not there; the previews of Quick Setup, guest network and health fixes no longer show it either |
+| The new note at the top, on a phone | Was a tall empty box, and screens opened scrolled down; both fixed |
+
+The router in these tests is a simulation. See SUGGESTIONS.md, section D, "MAC".
+
 ## Windows build
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.

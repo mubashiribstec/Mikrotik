@@ -16,6 +16,7 @@ Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try eve
 |---|---|
 | `npm test` | Unit tests (parsers, escaping, plans) and API tests against the mock router, including the exact commands sent |
 | (part of `npm test`) `test/unit/contract.test.js` | Every request the page makes has a server route that reads every field it sends |
+| (part of `npm test`) `mac.test.js` (unit, api) | The MAC connection against `test/mock-mac.js`: keys compared with Node's own X25519, lost and repeated packets, every screen's data equal to SSH |
 | `npm run test:e2e` | Playwright logs in through the login page and opens every screen in Simple and Expert mode on a desktop and a phone. Any page or console error fails. External hosts are blocked |
 | `npm run lint` | ESLint over the server, scripts, tests and the compiled `dist/app.js` (catches undefined variables in the page) |
 
@@ -44,6 +45,8 @@ CI (`.github/workflows/ci.yml`) runs the tests on Node 20, 22 and 24, the browse
 ## The mock router
 
 `test/mock-router.js` keeps an in-memory RouterOS config (factory "defconf" RB5009) and answers `print` (table, `terse`, `detail`, `count-only`, `where`), `add` (including `place-before`), `set`, `remove`, `enable`, `disable`, `unset`, `make-static` with `[find ...]` or `numbers=`, plus a few special commands. `router.log` lists every command received, and `router.config` is the live config, so tests can check both what was sent and the result. When a feature needs a menu the mock doesn't have, add a table to `defaultConfig()`.
+
+`test/mock-mac.js` puts a MAC-Telnet server in front of it. It is written separately from the client (the curve in another form), but both follow the same description of the protocol, so an error in that description would not show.
 
 ## Adding a feature that changes the router
 

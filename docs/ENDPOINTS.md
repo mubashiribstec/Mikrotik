@@ -85,6 +85,8 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/firewall/block-domain` | domain → hostname | full-domain L7 (item 3) |
 | `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
 | `POST /api/internet-lines/assign` | target.type → oneOf, target.id → must be one the router has now, primary/backup → one of the router's own lines or null | undo when a step fails |
+| `POST /api/access-repair/preview`, `/apply` | addAddress/ssh/allow → bool, address → cidr (prefix required, private), interface → one of the listed inside ports | only over a MAC connection; 409 when the network is already used |
+| `POST /api/access-repair/remove-rule` | none | removes only `xplobox-repair` firewall rules |
 | `POST /api/internet-lines/remove-all` | none | removes only `xplobox-line` items |
 | `POST /api/internet-lines/label` | name → name (existing interface), label → text (≤40) | |
 | `POST /api/wan/apply-lb` etc. | names and weights only | plan with rollback (item 5) |
