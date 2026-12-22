@@ -25,9 +25,23 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 
 ## Install
 
-You need a computer that stays on the same network as your MikroTik (Windows, Linux, macOS, or a Raspberry Pi) and Node.js 20 or newer. The installers set up Node.js for you if it's missing or too old.
+You need a computer on the same network as your MikroTik: Windows, Linux, macOS, or a Raspberry Pi.
 
-### Windows
+### Windows: the ready-made program
+
+> **Not published yet.** These files are built and tested automatically but there is no public release. Until there is one, use *Windows: from source* below, or, signed in to GitHub, open **Actions → Windows build**, choose the latest run and download the file under *Artifacts*.
+
+1. Download **`XploBox-Setup.exe`** and double-click it. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**: the same program without installing.)
+2. Windows shows **"Windows protected your PC"**, because XploBox is not code-signed. Click **More info → Run anyway**. To be sure the file is the real one, compare it with `SHA256SUMS.txt` from the same place: `certutil -hashfile XploBox-Setup.exe SHA256`.
+3. XploBox opens in your browser. A small window stays open while it runs; **close that window to stop XploBox**.
+
+Double-clicking again only opens the browser. If port 4444 is used by another program, XploBox takes the next free one. Only this computer can open it. The installer can also start XploBox when you sign in to Windows (off unless you tick it). `XploBox.exe --help` lists the options, for example `--port 5000`, `--stop` and `--lan` (for that run only; read *LAN mode* first).
+
+Settings are kept in `%APPDATA%\XploBox`, see [what is stored](#what-xplobox-stores). Installing a newer version keeps them. Uninstall from Windows **Settings → Apps**; it asks before deleting your settings.
+
+### Windows: from source
+
+This needs Node.js 20 or newer, which the installer sets up if it's missing or too old.
 
 1. Download XploBox: on GitHub click **Code → Download ZIP**, then extract it (for example to `C:\XploBox`).
 2. Double-click **`install.bat`**.
@@ -36,6 +50,8 @@ You need a computer that stays on the same network as your MikroTik (Windows, Li
 Options (run from a Command Prompt in the folder): `install.bat -Autostart` starts XploBox when you sign in, `install.bat -Lan` lets phones and other computers open it (see *LAN mode* below), `install.bat -Port 8080` changes the port. Stop it with `stop.bat`; remove it with `uninstall.bat`.
 
 ### Linux and macOS
+
+This needs Node.js 20 or newer; the installer sets it up if it's missing or too old.
 
 ```bash
 git clone https://github.com/mubashiribstec/Mikrotik.git XploBox
@@ -56,7 +72,7 @@ Then open `http://localhost:4444` on the same computer. The container publishes 
 
 ### Update XploBox
 
-Download the new version (or `git pull`) and run the installer again. Your settings are kept.
+Windows program: run the new `XploBox-Setup.exe`. From source: download the new version (or `git pull`) and run the installer again. Your settings are kept.
 
 ## First use
 
@@ -101,13 +117,13 @@ Give the router a strong password (16 or more characters, not used anywhere else
 
 ## Settings
 
-The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\.xplobox\xplobox.env`). Change them, then stop and start XploBox.
+For an install from source: the installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\.xplobox\xplobox.env`). Change them, then stop and start XploBox. The Windows program uses its own options (`XploBox.exe --help`); the `XPLOBOX_…` settings also work there as Windows environment variables.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `PORT` | `4444` | Port of the web page |
 | `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer. `0.0.0.0`: LAN mode (see the warning above) |
-| `XPLOBOX_DATA_DIR` | `~/.xplobox` | Where notification settings and trusted router fingerprints are saved |
+| `XPLOBOX_DATA_DIR` | `~/.xplobox` | Folder for everything XploBox saves ([list](#what-xplobox-stores)). Windows program: `%APPDATA%\XploBox` |
 | `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
 | `XPLOBOX_SESSION_IDLE_MIN` | `120` | Log out after this many minutes without activity |
 | `XPLOBOX_SESSION_MAX_HOURS` | `12` | Log out this many hours after login, even if XploBox is in use |
@@ -116,7 +132,7 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 
 ## Security
 
-- XploBox never stores your router password. You type it on the login page; it is kept in memory for that session only, never written to disk, and XploBox does not encrypt anything at rest because it keeps nothing secret at rest (apart from an optional Telegram bot token, see below).
+- XploBox never stores your router password. You type it on the login page; it is kept in memory for that session only and never written to disk. What it does store is listed [below](#what-xplobox-stores).
 - By default XploBox only listens on this computer (`127.0.0.1`). LAN mode is your choice; over plain HTTP the router password can be seen by others on the network (see *LAN mode*).
 - The first time you connect to a router, XploBox shows its SSH host-key (or API-SSL certificate) fingerprint and asks you to trust it. It remembers it in `known-routers.json` in the data folder. If the key ever changes, login stops with a warning until you confirm you know why (router reset or reinstalled). This protects the password against someone pretending to be your router.
 - Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
@@ -126,11 +142,27 @@ The installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\
 - Backups you make ask for a password (RouterOS encrypts them). You can download them, and restoring asks you to type RESTORE.
 - Don't open XploBox's port to the internet. To manage from outside, use a VPN to your network.
 
+### What XploBox stores
+
+Everything is in one folder on this computer: `%APPDATA%\XploBox` (Windows program), `~/.xplobox` (install from source), or the `xplobox-data` volume (Docker). Only your user (and administrators of the computer) can read it.
+
+| File | What is in it |
+|---|---|
+| `known-routers.json` | Fingerprints of routers you trusted |
+| `notif-config.json` | Alert settings, with the Telegram bot token or webhook address **in plain text** |
+| `ai-config.json`, `ai-secret.key` | AI service and your key, encrypted ([how, and its limits](docs/AI.md#where-things-are-stored)) |
+| `snapshots/` | Copies of router settings saved before an AI change, without passwords |
+| `audit.log` | What was run in the terminal and by the AI assistant, with passwords replaced by `***` |
+| `config.json`, `running.json` | Windows program only: chosen port, and the copy that is running now |
+
+Router passwords, Wi-Fi passwords and VPN keys are not stored.
+
 ### What XploBox sends where
 
 - **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728, not encrypted).
 - **To Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): the page loads the Inter and JetBrains Mono fonts if this computer is online, which tells Google your IP address. Offline, the page uses system fonts and works the same.
 - **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet down). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
+- **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. [Details](docs/AI.md#what-is-sent-and-what-is-not).
 - Nothing else: no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
 
 ## Troubleshooting

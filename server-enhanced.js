@@ -2437,10 +2437,17 @@ app.post('/api/system/update/install', async (req, res) => {
 
     // Safety net first: a binary backup and a text export snapshot.
     const backup = await runSafetyBackup(conn, 'xplobox-before-update');
+    if (!backup.ok && req.body.withoutBackup !== true) {
+      return res.status(409).json({ error: `Not updated: the safety backup could not be saved (${backup.out}). Often the MikroTik's storage is full: delete old files under Backup and try again.`, backupFailed: true });
+    }
     try { await takeConfigSnapshot(conn, sessionId, `before RouterOS ${info.latest}`); } catch {}
 
-    // Install reboots the router, so don't wait for the command to return.
-    conn.execute('/system package update install').catch(() => {});
+    // Install reboots the router, so the command may never return. A refusal comes back at once.
+    const refused = await Promise.race([
+      conn.execute('/system package update install').then(out => (rosError(out) ? rosErrorLine(out) : (/ERROR:.*/.exec(out) || [null])[0]), () => null),
+      new Promise(done => setTimeout(done, 4000, null)),
+    ]);
+    if (refused) return res.status(500).json({ error: `The MikroTik did not start the update: ${refused}` });
     res.json({ success: true, message: `Installing RouterOS ${info.latest}. The MikroTik will reboot; reconnect in about 3 minutes.`, backupName: backup.ok ? backup.name : null, backupEncrypted: backup.ok ? backup.encrypted : null });
   } catch (err) { sendError(res, err); }
 });
@@ -3182,14 +3189,14 @@ async function wireguardNetworkCheck(conn, iface, peerCidr) {
   let routerAddr = null;
   if (!ifAddr && peer) routerAddr = `${intToIp(((peer.ip & 0xFFFFFF00) >>> 0) + 1)}/24`;
   checks.push({ id: 'address', ok: !!ifAddr, label: ifAddr ? `Tunnel address ${ifAddr.address} on ${iface.name}` : `No IP address on ${iface.name}`,
-    fix: routerAddr && peer && routerAddr.split('/')[0] !== peer.ipStr ? `/ip address add address=${routerAddr} interface=${iface.name} comment="xplobox-wg"` : null });
+    fix: routerAddr && peer && routerAddr.split('/')[0] !== peer.ipStr ? `/ip address add address=${routerAddr} interface="${rosEscape(iface.name)}" comment="xplobox-wg"` : null });
   const port = String(iface.listenPort);
   const open = filters.some(f => f.chain === 'input' && f.action === 'accept' && !f.disabled && f.protocol === 'udp' && String(f.dst_port || '').split(',').includes(port));
   checks.push({ id: 'firewall', ok: open, label: open ? `UDP ${port} is open on the router` : `UDP ${port} is not open: phones can't reach WireGuard from the internet`,
-    fix: `/ip firewall filter add chain=input protocol=udp dst-port=${port} action=accept comment="xplobox-wg-${iface.name}"` });
+    fix: `/ip firewall filter add chain=input protocol=udp dst-port=${port} action=accept comment="xplobox-wg-${rosEscape(iface.name)}"` });
   const inLan = members.some(m => m.list === 'LAN' && m.interface === iface.name);
   checks.push({ id: 'lan', ok: inLan, label: inLan ? `${iface.name} is in the LAN list (can use the router and the internet)` : `${iface.name} is not in the LAN list: the default firewall drops tunnel traffic`,
-    fix: `/interface list member add list=LAN interface=${iface.name} comment="xplobox-wg"` });
+    fix: `/interface list member add list=LAN interface="${rosEscape(iface.name)}" comment="xplobox-wg"` });
   const masq = nat.some(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled);
   checks.push({ id: 'nat', ok: masq, label: masq ? 'Internet sharing (masquerade) is on' : 'No masquerade rule: tunnel clients get no internet', fix: null });
   return checks;
@@ -5084,12 +5091,15 @@ app.post('/api/setup/apply', setupGuard(async (req, res, conn, session, sessionI
     }
     results.push(r);
     if (!r.ok) { failedStep = step.id; break; }
+    if (r.cmds.length && r.cmds.every(c => !c.ok)) r.ok = false; // optional (the backup): carry on, but show it failed
   }
   const backupOk = results[0] && results[0].id === 'backup' && results[0].cmds.every(c => c.ok);
   const deferred = failedStep ? [] : plan.steps.filter(s => s.deferred);
   for (const s of deferred) results.push({ id: s.id, title: s.title, ok: true, deferred: true, cmds: [] });
   const backupInfo = backupOk ? (results[0].cmds.find(c => c.backup) || {}).backup : null;
-  res.json({ success: !failedStep, failedStep, steps: results.map(r => ({ ...r, cmds: (r.cmds || []).map(({ backup, ...c }) => c) })), backupName: backupOk ? 'xplobox-before-setup.backup' : null, backupEncrypted: backupInfo ? backupInfo.encrypted : null, reconnectAt: plan.reconnectAt || null });
+  const failed = failedStep && results[results.length - 1];
+  const error = failed && `Setup stopped at "${failed.title}": ${(failed.cmds.find(c => !c.ok && !c.optional) || {}).out || 'the router refused a command'}. The steps before it were applied.`;
+  res.status(failedStep ? 500 : 200).json({ success: !failedStep, failedStep, ...(error ? { error } : {}), steps: results.map(r => ({ ...r, cmds: (r.cmds || []).map(({ backup, ...c }) => c) })), backupName: backupOk ? 'xplobox-before-setup.backup' : null, backupEncrypted: backupInfo ? backupInfo.encrypted : null, reconnectAt: plan.reconnectAt || null });
 
   // Steps that can cut our own connection to the router (old LAN address removal)
   // run only after the response has been sent.
@@ -5260,7 +5270,7 @@ app.post('/api/health-check/fix', setupGuard(async (req, res, conn, session, ses
     cmds = protectCmds(det);
   } else if (id === 'services') {
     const usingApi = session.connectionType === 'api';
-    cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}`, optional: true }));
+    cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}` }));
   } else if (id === 'backup') {
     cmds = [safetyBackupItem(`xplobox-${backupStamp()}`)];
   } else {
@@ -5406,8 +5416,10 @@ app.post('/api/guest/apply', setupGuard(async (req, res, conn, session, sessionI
     results.push(r);
     if (!r.ok) {
       // Don't leave a half-made guest network behind
-      await removeGuest(conn, { ...det, ports: [String(req.body.port)] });
-      return res.status(500).json({ error: `Couldn't finish: ${step.title}. Nothing was left changed.`, steps: results });
+      const undo = await removeGuest(conn, { ...det, ports: [String(req.body.port)] });
+      const left = undo.filter(u => !u.ok);
+      const why = (r.cmds.find(c => !c.ok && !c.optional) || {}).out;
+      return res.status(500).json({ error: `Couldn't finish "${step.title}"${why ? ` (${why})` : ''}. ${left.length ? `Undoing it was not complete either: turn the guest network off, or remove what is marked "${GUEST_TAG}" by hand.` : 'Everything was undone.'}`, steps: results, undo });
     }
   }
   res.json({ success: true, network: plan.network, steps: results });

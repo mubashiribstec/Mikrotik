@@ -43,19 +43,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Everything up to the checksums runs even if a test failed, so one run shows every problem; the job still fails.
       - run: npm test
       - run: npm run lint
+        if: ${{ !cancelled() }}
       - name: Build XploBox.exe
+        if: ${{ !cancelled() }}
         run: node packaging/build-exe.js
       - name: Test the built exe (start, page, SSH login to the mock router, second start, stop)
+        if: ${{ !cancelled() }}
         run: node packaging/smoke.js build/XploBox.exe
       - name: Build XploBox-Setup.exe
+        if: ${{ !cancelled() }}
         run: |
           $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { throw 'Inno Setup 6 is not on this machine' }
           & $iscc /Qp "/DAppVersion=${{ steps.pin.outputs.version }}" packaging\xplobox.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
       - name: Test Setup (install, upgrade while running, uninstall)
+        if: ${{ !cancelled() }}
         run: ./packaging/test-setup.ps1
       - name: Checksums and sizes
         run: |

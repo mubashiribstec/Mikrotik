@@ -20,6 +20,24 @@ Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try eve
 
 First time for the browser test: `npx playwright install chromium`.
 
+## The Windows program
+
+```bash
+npm run build:exe                          # single program for this system, in build/
+node packaging/smoke.js build/xplobox      # starts it, logs in to the mock router, stops it
+node packaging/build-exe.js --node node.exe   # XploBox.exe from Linux/macOS (official node.exe of the pinned version)
+iscc /DAppVersion=2.0.0 packaging\xplobox.iss # XploBox-Setup.exe, on Windows with Inno Setup 6.3+
+```
+
+- **How it's made.** esbuild bundles the server and its packages into one script. Node's own `--build-sea` puts it into a copy of `node.exe`. The page, scripts and logo are embedded and read from memory (`lib/runtime.js`); nothing is unpacked to disk.
+- **Exact Node version:** 26.15.0 (LTS), pinned with its SHA-256 in `packaging/node.json`. Node calls this feature "active development", so after changing the version, run the Windows workflow.
+- **No native add-ons inside.** `ssh2` and `ws` use their JavaScript/WebAssembly code instead. The smoke test logs in over SSH with the built program.
+- **New files:** a file the server must serve needs an entry in `ASSETS` in `packaging/build-exe.js`.
+- **Icon.** `assets/windows/xplobox.ico` has the images of `favicon.ico` plus 64, 128 and 256 px reductions of `xplobox-icon-512.png`.
+- **Workflow:** `.github/workflows/windows.yml` runs the tests, builds both files, tests the built exe and Setup, and attaches them with checksums and sizes to the run. It runs when packaging files change and for `v*` tags. The manual *Run workflow* button only appears once the file is on the default branch. It never publishes a release.
+
+## CI
+
 CI (`.github/workflows/ci.yml`) runs the tests on Node 20, 22 and 24, the browser test, both installers (Linux and Windows) and a Docker build.
 
 ## The mock router

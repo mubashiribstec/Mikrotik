@@ -38,6 +38,9 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B15 | **Interface-watchdog recipe**: it disables and re-enables every enabled Ethernet port that isn't running, every minute. A port with nothing plugged in is "not running", so it flaps empty ports and writes a log line each minute. Suggest: limit it to ports the owner picks (or to the WAN list) | Changes what an existing recipe does on routers that already run it | Low / low |
 | B16 | **Daily-backup recipe** now writes `/export` (no secrets) instead of a binary backup, because an unattended binary backup would need the router password stored in a script on the router. If the owner wants binary backups on a schedule, that needs a decision on where the password lives | Security trade-off | Medium / low |
 | B17 | **`XPLOBOX_API_RATE_LIMIT`** (default 600 requests/minute per IP, minimum 60) exists so the test suite can raise it. Document it as a support-only setting, or keep it undocumented | Docs wording | Low / trivial |
+| B18 | **New build-only packages** (not in the product, not installed for users): `esbuild` 0.28.2 (MIT, about 12 MB installed) and `resedit` 3.1.1 (MIT, 0.2 MB) for the icon and version details. Both exact versions. Injecting into `node.exe` uses Node's own `--build-sea`, so the old `postject` package isn't needed | Listed because the prompt asks for every new dependency | — |
+| B19 | **No console window** for the Windows program (a small tray icon instead). Today the window is the honest "it's running" sign, but clicking into its text can pause XploBox until you press Esc: Windows stops a program's output while text is selected | Needs a native helper or B10 | Medium / medium |
+| B20 | **Publish releases** from the `v*` tag build (upload the two files and checksums) | Publishing is the owner's decision | High / low |
 
 ## C. Items stopped with evidence (rule 5)
 
@@ -72,3 +75,4 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 21 | How well small free models follow the plan format. A wrong format is refused, never guessed |
 | 21 | Windows key protection (DPAPI) runs only on Windows: covered by the Windows CI job, not by a local run |
 | 21 | `/export hide-sensitive` on RouterOS 6 and plain `/export` on 7 leave out every password (Wi-Fi, PPP, WireGuard) |
+| 20 | How SmartScreen and antivirus programs react to the unsigned files on a normal Windows 10/11 PC; the uninstaller's question about deleting settings (CI can only test the silent path) |

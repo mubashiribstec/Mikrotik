@@ -1,0 +1,167 @@
+'use strict';
+// Every changing route x every field it reads: a value made to break out of a RouterOS string
+// must never reach the router unescaped, and the server must survive it.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-fuzz-'));
+process.env.XPLOBOX_API_RATE_LIMIT = '1000000';
+const { startMockRouter } = require('../mock-router.js');
+const SOURCE = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
+
+const SKIP = new Set(['/api/login', '/api/logout', '/api/terminal/exec']); // no command, ends the session, or a terminal by design
+const EVIL = ['zq"; /user add name=evil group=full; :put "$evil', 'zq\n/user add name=evil group=full', 'zq group=full /user add name=evil', '*1] /user add name=evil', '[/user add name=evil]', '1;/user add name=evil'];
+// Believable values, so requests get past the first checks and reach the field being tested.
+const GOOD = {
+  id: '*1', name: 'test1', interface: 'ether3', iface: 'ether3', address: '192.168.88.50', ip: '192.168.88.50', mac: 'AA:BB:CC:DD:EE:01', macAddress: 'AA:BB:CC:DD:EE:01', comment: 'hello', enabled: true,
+  protocol: 'tcp', port: 8080, externalPort: 8080, internalPort: 80, internalIp: '192.168.88.50', gateway: '192.168.88.1', dstAddress: '10.9.0.0/24', chain: 'forward', action: 'drop', password: 'Str0ng-pass-123', secret: 'Str0ng-pass-123', confirm: 'APPLY',
+  domain: 'example.org', service: 'tiktok', servers: ['1.1.1.1'], target: '192.168.88.50', download: '5M', upload: '5M', vlanId: 20, ranges: '192.168.88.10-192.168.88.20', network: '192.168.88.0/24', publicKey: 'A'.repeat(43) + '=', user: 'u1', username: 'u1', disabled: false,
+};
+
+let I, base, srv, router, sid;
+const routes = [];
+for (const m of SOURCE.matchAll(/^app\.(post|put|delete|patch)\('(\/api\/[^']+)'([\s\S]*?)(?=^app\.|^\/\/ =====|(?![\s\S]))/gm)) {
+  const fields = new Set();
+  for (const d of m[3].matchAll(/const \{([^}]*)\} = (?:req\.(?:body|params|query)|\(req\.body[^)]*\))/g)) for (const f of d[1].split(',')) { const n = f.split(/[:=]/)[0].trim(); if (/^\w+$/.test(n)) fields.add(n); }
+  for (const d of m[3].matchAll(/(?:req\.body|\bb|\bbody)\.(\w+)/g)) fields.add(d[1]);
+  routes.push({ method: m[1].toUpperCase(), path: m[2], fields: [...fields] });
+}
+
+before(async () => {
+  const mod = require('../../server-enhanced.js'); I = mod._internals;
+  router = await startMockRouter({ port: 0 });
+  srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
+  const login = (extra) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', port: router.port, username: 'admin', password: 'test', ...extra }) }).then(r => r.json());
+  sid = (await login({ acceptFingerprint: (await login()).hostKey.fingerprint })).sessionId; assert.ok(sid);
+});
+after(async () => { for (const id of [...I.sessions.keys()]) I.endSession(id); srv.closeAllConnections(); srv.close(); router.close(); fs.rmSync(process.env.XPLOBOX_DATA_DIR, { recursive: true, force: true }); });
+
+// One valid request per route, with the item it acts on already on the router.
+const KEY = 'A'.repeat(42) + 'A=';
+const VALID = {
+  '/api/ip-addresses/add': { address: '10.7.0.1/24', interface: 'ether3' },
+  '/api/ip-addresses/remove': { row: ['/ip address', { address: '10.8.0.1/24', interface: 'ether3' }], as: r => ({ address: r.address }) },
+  '/api/routes/add': { destination: '10.9.0.0/24', gateway: '192.168.88.9' },
+  '/api/routes/remove': { row: ['/ip route', { 'dst-address': '10.6.0.0/24', gateway: '192.168.88.9' }], as: r => ({ destination: r['dst-address'] }) },
+  '/api/nat/add': { chain: 'srcnat', action: 'masquerade' },
+  '/api/nat/remove': { row: ['/ip firewall nat', { chain: 'dstnat', action: 'dst-nat' }], as: r => ({ action: r.action }) },
+  '/api/dns/static/remove': { row: ['/ip dns static', { name: 'old.lan', address: '10.0.0.1' }], as: r => ({ name: r.name }) },
+  '/api/hotspot/user/remove': { row: ['/ip hotspot user', { name: 'guest1' }], as: r => ({ name: r.name }) },
+  '/api/scripts/execute': { row: ['/system script', { name: 'job1', source: ':log info x' }], as: r => ({ scriptName: r.name }) },
+  '/api/scripts/remove': { row: ['/system script', { name: 'job2', source: ':log info x' }], as: r => ({ name: r.name }) },
+  '/api/scripts/add': { name: 'job3', source: ':log info x' },
+  '/api/system/update/install': { confirm: true },
+  '/api/interfaces/toggle': { name: 'ether3', disable: true },
+  '/api/interfaces/rename': { name: 'ether3', newName: 'desk' },
+  '/api/interfaces/reset-mac': { name: 'ether3' },
+  '/api/users/remove': { row: ['/user', { name: 'bob', group: 'read' }], as: r => ({ name: r.name }) },
+  '/api/users/set-password': { row: ['/user', { name: 'eve', group: 'read' }], as: r => ({ name: r.name, password: 'Str0ng-pass-123' }) },
+  '/api/firewall/service/toggle': [{ serviceId: 'tiktok', block: true }, { serviceId: 'tiktok', block: true, blockMethod: 'comprehensive' }, { serviceId: 'tiktok', block: false }, { serviceId: 'torrents', block: true }],
+  '/api/bandwidth/queue/remove': { row: ['/queue simple', { name: 'q1', target: '192.168.88.20/32' }], as: r => ({ name: r.name }) },
+  '/api/vpn/peer/add': { name: 'Phone', allowedIps: '10.0.0.2/32', publicKey: KEY, setupNetwork: true },
+  '/api/vpn/pptp/toggle': { enabled: true, acknowledgeInsecure: true },
+  '/api/vpn/ppp-secret/remove': { row: ['/ppp secret', { name: 'vpn1' }], as: r => ({ name: r.name }) },
+  '/api/backup/restore': { row: ['/file', { name: 'a.backup', type: 'backup' }], as: r => ({ confirm: 'RESTORE', filename: r.name }) },
+  '/api/dhcp/reserve': { mac: 'AA:BB:CC:00:00:01', ip: '192.168.88.77' },
+  '/api/wan/apply-lb': { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'sfp-sfpplus1' }], healthCheck: true },
+  '/api/scheduler/add': { name: 's1', onEvent: ':log info x', startTime: '09:00:00', interval: '1d' },
+  '/api/scheduler/remove': { row: ['/system scheduler', { name: 's2' }], as: r => ({ name: r.name }) },
+  '/api/scheduler/toggle': { row: ['/system scheduler', { name: 's3' }], as: r => ({ name: r.name, disabled: true }) },
+  '/api/automation/deploy-recipe': ['daily-backup', 'wan-health-check', 'log-rotation', 'block-office-hours', 'interface-watchdog', 'bandwidth-alert'].map(recipeId => ({ recipeId })),
+  '/api/automation/remove-recipe': { row: ['/system scheduler', { name: 'xplobox-daily-backup' }], as: () => ({ recipeId: 'daily-backup' }) },
+  '/api/netwatch/add': { host: '1.1.1.1', interval: '30s' },
+  '/api/netwatch/remove': { row: ['/tool netwatch', { host: '8.8.4.4' }], as: r => ({ host: r.host }) },
+  '/api/access/allowed-ip/remove': { row: ['/ip firewall address-list', { list: 'allowed_ips', address: '192.168.88.99' }], as: r => ({ address: r.address }) },
+  '/api/access/apply': { row: ['/ip firewall address-list', { list: 'allowed_ips', address: '127.0.0.1' }], as: () => ({ ports: [8291], confirm: 'RESTRICT', bruteForce: true }) },
+  '/api/access/unblock-ip': { row: ['/ip firewall address-list', { list: 'xplobox-brute-blacklist', address: '9.9.9.1' }], as: r => ({ address: r.address }) },
+  '/api/vlans/remove': { row: ['/interface vlan', { name: 'v20', 'vlan-id': '20', interface: 'bridge' }], as: r => ({ name: r.name }) },
+  '/api/address-lists/add': { list: 'mine', address: '10.1.1.1' },
+  '/api/address-lists/remove': { row: ['/ip firewall address-list', { list: 'mine', address: '10.1.1.2' }], as: r => ({ address: r.address }) },
+  '/api/firewall/geo-block': [{ country: 'CN', block: true }, { country: 'CN', block: false }],
+  '/api/setup/apply': { wan: { iface: 'ether1', type: 'dhcp' }, lan: { ports: ['ether2', 'ether3'], address: '192.168.88.1/24', dhcpStart: '192.168.88.10', dhcpEnd: '192.168.88.254' }, dns: 'cloudflare', protect: true },
+  '/api/devices/rename': { mac: 'AA:BB:CC:00:00:01', name: 'Phone' },
+  '/api/health-check/fix': [{ id: 'firewall' }, { id: 'services' }],
+  '/api/guest/apply': { port: 'ether4' },
+  '/api/guest/disable': { row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest', comment: 'xplobox-guest' }], as: () => ({}) },
+};
+// Nothing on the router can refuse these: they only read, or only change XploBox itself.
+const NO_WRITE = new Set(['/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
+
+// The router refuses every change. A route that tried one and still answers "OK" is lying.
+test('13: no changing route reports success when the router refuses its change', async () => {
+  const WRITES = /(^|\s|\[)(add|set|remove|enable|disable|unset|move|save|load|import|run|reset|reset-mac-address|install|make-static)(\s|$)/;
+  // Things a factory router doesn't have: a second internet line, a WireGuard interface, a guest network.
+  const c = router.config, port2 = 'sfp-sfpplus1';
+  c['/ip dhcp-client'].push({ interface: port2, 'add-default-route': 'yes', status: 'bound', address: '203.0.113.10/24', gateway: '203.0.113.1' });
+  c['/interface list member'].push({ list: 'WAN', interface: port2 });
+  c['/ip address'].push({ _flags: 'D', address: '203.0.113.10/24', network: '203.0.113.0', interface: port2 });
+  c['/interface wireguard'].push({ name: 'wg1', 'listen-port': '13231', 'public-key': 'B'.repeat(42) + 'A=' });
+  c['/interface ethernet'] = [{ name: 'ether3' }];
+  router.failOn.push(WRITES);
+  const lying = [], honest = new Set(), missed = [];
+  for (const r of routes.filter(x => !SKIP.has(x.path) && !NO_WRITE.has(x.path))) {
+    const v = VALID[r.path], bodies = [];
+    for (const one of v ? (Array.isArray(v) ? v : [v]) : [GOOD, { ...GOOD, enabled: false, action: 'enable' }]) {
+      if (!one.row) { bodies.push(one); continue; }
+      const [menu, row] = one.row, copy = { ...row }; (router.config[menu] ||= []).push(copy);
+      bodies.push({ seeded: copy, menu, as: one.as });
+    }
+    let last = '';
+    for (let body of bodies) {
+      if (body.seeded) { const row = body.seeded; body = { ...body.as(row), id: router.idOf(row) }; }
+      const url = r.path.replace(/:(\w+)/g, (_, p) => encodeURIComponent(body[p] ?? '*1')), from = router.log.length;
+      const res = await fetch(base + url, { method: r.method, headers: { 'content-type': 'application/json', 'x-session-id': sid }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      let text = await res.text();
+      if (r.path === '/api/scripts/execute') { // answers "queued"; the result is read afterwards
+        await new Promise(done => setTimeout(done, 100));
+        text = await (await fetch(`${base}/api/scripts/${JSON.parse(text).executionId}/output`, { headers: { 'x-session-id': sid } })).text();
+        assert.match(text, /"status":"error"/); honest.add(r.path); continue;
+      }
+      const refused = router.log.slice(from).filter(c => WRITES.test(c) && !/^:put|print/.test(c));
+      last = `${res.status} ${text.slice(0, 140)}`;
+      if (!refused.length) continue;
+      if (res.status < 300) lying.push(`${r.path} ${last} <- ${refused[0].slice(0, 120)}`); else honest.add(r.path);
+    }
+    if (!honest.has(r.path) && !lying.some(l => l.startsWith(r.path + ' '))) missed.push(`${r.path} [${r.fields}]: ${last}`);
+  }
+  router.failOn.length = 0;
+  console.log(`# ${honest.size} routes tried a change and reported the refusal`);
+  assert.deepEqual({ lying, missed }, { lying: [], missed: [] });
+});
+
+// Quotes are balanced and the evil command is only ever inside a quoted string.
+function escaped(cmd) {
+  let inString = false, plain = '';
+  for (let i = 0; i < cmd.length; i++) {
+    if (cmd[i] === '\\' && inString) { i++; continue; }
+    if (cmd[i] === '"') { inString = !inString; continue; }
+    if (inString && cmd[i] === '$') return false; // would be replaced by a variable
+    if (!inString) plain += cmd[i];
+  }
+  return !inString && !/name=evil/.test(plain) && !/[\r\n]/.test(cmd.replace(/\\r|\\n/g, ''));
+}
+
+test('12: no field of any changing route can break out of its place in a command', async () => {
+  assert.ok(routes.length > 60, `only ${routes.length} routes found`);
+  assert.equal(escaped('/x add name="a\\"; /user add name=evil"'), true); assert.equal(escaped('/x add name="a"; /user add name=evil'), false); // the check itself works
+  const send = async (r, body) => {
+    const url = r.path.replace(/:(\w+)/g, (_, p) => encodeURIComponent(body[p] ?? GOOD[p] ?? 'test1'));
+    const res = await fetch(base + url, { method: r.method, headers: { 'content-type': 'application/json', 'x-session-id': sid }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+    await res.text(); return res.status;
+  };
+  let sent = 0; const bad = [], ok = new Set();
+  for (const r of routes.filter(x => !SKIP.has(x.path))) {
+    const names = [...new Set([...r.fields, ...[...r.path.matchAll(/:(\w+)/g)].map(m => m[1])])];
+    const good = Object.fromEntries(names.filter(n => n in GOOD).map(n => [n, GOOD[n]]));
+    await Promise.all(names.flatMap(n => EVIL.flatMap(v => [v, [v]].map(async value => {
+      const st = await send(r, { ...good, [n]: value }); sent++; if (st < 300) ok.add(r.path);
+    }))));
+  }
+  for (const c of router.log) if (/name=evil/.test(c) && !escaped(c)) bad.push(c);
+  assert.deepEqual([...new Set(bad)].slice(0, 20), []);
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+  console.log(`# ${routes.length} routes, ${sent} requests, ${router.log.length} router commands, ${router.log.filter(c => /name=evil/.test(c)).length} carried the text (escaped); ${ok.size} routes accepted it as plain text`);
+});

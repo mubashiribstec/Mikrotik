@@ -276,7 +276,7 @@ test('item 4: WireGuard peer needs a real public key; exact command; network gap
   // report only (setupNetwork false)
   r = await j('/api/vpn/peer/add', { method: 'POST', body: { name: 'Ali "phone"', allowedIps: '10.0.0.2/32', publicKey: keys.publicKey } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(sent(/peers add/), [`/interface wireguard peers add interface=wireguard1 public-key="${keys.publicKey}" allowed-address=10.0.0.2/32 comment="Ali \\"phone\\""`]);
+  assert.deepEqual(sent(/peers add/), [`/interface wireguard peers add interface="wireguard1" public-key="${keys.publicKey}" allowed-address=10.0.0.2/32 comment="Ali \\"phone\\""`]);
   assert.equal(r.body.router.publicKey, routerKey);
   assert.equal(r.body.router.listenPort, 51820);
   assert.deepEqual(r.body.network.filter(n => !n.ok).map(n => n.id).sort(), ['address', 'firewall', 'lan']);
@@ -293,7 +293,7 @@ test('item 4: WireGuard peer needs a real public key; exact command; network gap
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.added.sort(), ['address', 'firewall', 'lan']);
   assert.ok(r.body.network.every(n => n.ok), JSON.stringify(r.body.network));
-  assert.ok(sent(/^\/ip address add address=10\.0\.0\.1\/24 interface=wireguard1/).length === 1);
+  assert.ok(sent(/^\/ip address add address=10\.0\.0\.1\/24 interface="wireguard1"/).length === 1);
   const input = router.config['/ip firewall filter'].filter(f => f.chain === 'input');
   const accIdx = input.findIndex(f => f.comment === 'xplobox-wg-wireguard1');
   const dropIdx = input.findIndex(f => f.comment === 'defconf: drop all not coming from LAN');
@@ -862,7 +862,7 @@ test('item 15: notification settings — admin only, no SSRF, bounded, honest er
     assert.ok(!JSON.stringify(got).includes('SECRET123'));
     assert.equal((await save({ ...base15, webhook: { url: got.webhook.url } })).status, 200);
     assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'notif-config.json'), 'utf8')).webhook.url, url);
-    assert.equal(fs.statSync(path.join(DATA, 'notif-config.json')).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(DATA, 'notif-config.json')).mode & 0o777, 0o600); // Windows: rights come from the user's folder
     // test send: 2xx → success; 500 → 502 with no secret in the message
     assert.equal((await j('/api/notifications/test', { method: 'POST' })).status, 200);
     srv.code = 500;

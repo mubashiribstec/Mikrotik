@@ -44,6 +44,16 @@ refer to the owner's prompt; details and evidence are in `docs/SUGGESTIONS.md`.
   Passwords and keys are removed before anything is sent. Not tested with a live service yet.
 - Turning the guest network off now reports an error when the router refuses part of it.
 
+### Windows program
+- **20** `XploBox.exe` (one file, nothing else needed) and `XploBox-Setup.exe` (current user only, no administrator rights). Double-click opens the browser; only this computer can connect; settings are in `%APPDATA%\XploBox`. Not code-signed, and not published as a release.
+- A port that is already in use gives a clear message instead of a crash.
+
+### Found in the final self-audit
+- **RouterOS update** went ahead and said "Installing" even when the safety backup had failed, or when the router refused. It now stops and asks first.
+- **Health check → turn off unused services** said "Done" when the router refused. **Quick Setup** answered "OK" to the browser when a step failed, and could show "Settings saved" after a server error.
+- **Guest network**: a failed start claimed "Nothing was left changed" without checking.
+- New tests send hostile text to every field of every changing route, and make the router refuse every change.
+
 ### Terminal
 - **22** Tab completion with live interface and list names, `?` help, a searchable command guide,
   the router's real name in the prompt, highlighting, saved history with Ctrl+R, favourites,

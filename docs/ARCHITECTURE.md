@@ -52,6 +52,10 @@ Items created by older NetForge versions (`netforge-…` tags) are shown and rem
 
 Inside the page: `API.call` adds the session header, asks for confirmation on destructive endpoints (`CONFIRM_RULES`) and raises the "server unreachable" banner. `UI.toast` / `UI.confirm` replace browser dialogs. Colours are CSS variables, so light and dark themes switch without re-rendering. Below 860px the sidebar becomes a drawer.
 
+## Running from source or as one program
+
+`npm start` runs `server-enhanced.js` directly. The Windows program starts in `lib/launcher.js` (one copy at a time, port, browser, `--stop`), which then loads the same server. `lib/runtime.js` is the only place that knows the difference. How it is built: [DEVELOPMENT.md](DEVELOPMENT.md#the-windows-program).
+
 ## AI assistant
 
 `lib/ai-assistant.js` registers `/api/ai/*` and gets everything it needs passed in. `ai-providers.js` talks to the AI service, `ai-context.js` chooses and cleans the data, `ai-operations.js` is the allow-list, `ai-guard.js` is the stand-in connection for preview and enforcement, `ai-store.js` keeps the encrypted key and the snapshots. Operations run through the normal routes, so register new ones there first. The design and its limits are in [AI.md](AI.md).

@@ -584,8 +584,8 @@ const API = {
     return this.call(sessionId, `/api/system/update${check ? '?check=1' : ''}`);
   },
 
-  async installUpdate(sessionId) {
-    return this.call(sessionId, '/api/system/update/install', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+  async installUpdate(sessionId, withoutBackup = false) {
+    return this.call(sessionId, '/api/system/update/install', { method: 'POST', body: JSON.stringify({ confirm: true, withoutBackup }) });
   },
 
   async testDomain(sessionId, domain) {
@@ -6994,8 +6994,14 @@ const UpdatesPanel = ({ sessionId }) => {
     const ok = await UI.confirm(`Install RouterOS ${info.latest}? XploBox first saves a backup on the MikroTik. The device then downloads the update and reboots, so the internet will be down for about 3 minutes.`, { title: 'Update RouterOS?', okLabel: 'Update now', danger: false, destructive: false });
     if (!ok) return;
     setBusy('install');
-    try { const r = await API.installUpdate(sessionId); setMsg(r.message); UI.toast(r.message, r.success ? 'good' : 'info'); }
-    catch (e) { setMsg(e.message); }
+    const run = async (withoutBackup) => { const r = await API.installUpdate(sessionId, withoutBackup); setMsg(r.message); UI.toast(r.message, r.success ? 'good' : 'info'); };
+    try { await run(false); }
+    catch (e) {
+      setMsg(e.message);
+      if (e.body && e.body.backupFailed && await UI.confirm(`${e.message}\n\nWithout a backup you can't go back to the current settings if the update goes wrong.`, { title: 'Update without a backup?', okLabel: 'Update without backup' })) {
+        try { await run(true); } catch (e2) { setMsg(e2.message); }
+      }
+    }
     finally { setBusy(''); }
   };
   return (
@@ -7964,8 +7970,8 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
       if (r.success && !r.reconnectAt) runTest(true);
     } catch (e) {
       // Losing the connection is expected when the router's own address changes
-      if (preview && preview.reconnectAt) setResult({ success: true, reconnectAt: preview.reconnectAt, steps: [], lostConnection: true });
-      else setResult({ success: false, error: e.message, steps: [] });
+      if (!e.status && preview && preview.reconnectAt) setResult({ success: true, reconnectAt: preview.reconnectAt, steps: [], lostConnection: true });
+      else setResult({ steps: [], ...(e.body || {}), success: false, error: e.message });
     }
     setApplying(false);
   };
@@ -8018,7 +8024,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
                   </div>
                   {s.cmds && s.cmds.filter(c => !c.ok).map((c, j) => (
                     <div key={j} style={{ marginLeft: 30, marginTop: 6, fontSize: 11.5, fontFamily: A.mono, color: c.optional ? A.textFaint : 'var(--bad-text)' }}>
-                      {c.optional ? 'skipped (not supported on this router): ' : 'router said: '}{c.out}
+                      {c.optional && s.ok ? 'skipped (not supported on this router): ' : 'router said: '}{c.out}
                     </div>
                   ))}
                 </div>

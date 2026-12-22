@@ -8,7 +8,7 @@
     "start": "node server-enhanced.js",
     "dev": "node --watch server-enhanced.js",
     "build": "node build.js",
-    "test": "node --test test/unit/parse.test.js test/unit/terminal.test.js test/api/api.test.js test/api/ai.test.js test/api/launcher.test.js",
+    "test": "node --test test/unit/parse.test.js test/unit/terminal.test.js test/api/api.test.js test/api/ai.test.js test/api/launcher.test.js test/api/fuzz.test.js",
     "test:e2e": "node --test test/e2e/screens.e2e.js",
     "lint": "node test/lint.js",
     "build:exe": "node packaging/build-exe.js",
