@@ -239,6 +239,11 @@ test('two quick clicks end with the last choice, once', async () => {
   assert.equal(lineFor('192.168.88.20').line, W4);
 });
 
+test('the user list names the real service, and only connected users have an address', async () => {
+  const u = (await j('/api/hotspot/users')).body.find(x => x.name === 'boss home');
+  assert.deepEqual([u.type, u.service, u.address, u.uptime], ['pppoe', 'l2tp', '', '']);
+});
+
 test('naming a line', async () => {
   assert.equal((await j('/api/internet-lines/label', { name: W1, label: 'Office "4G" $x' })).status, 200);
   assert.equal((await j('/api/internet-lines')).body.lines.find(l => l.name === W1).label, 'Office "4G" $x');

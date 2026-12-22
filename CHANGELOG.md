@@ -16,7 +16,7 @@
 - **Internet traffic** was counted once per interface it passed, so two or three times.
 - An internet line's old static route could hide the gateway its provider gives now.
 - A lost connection no longer looks like an empty list.
-- Hotspot and PPPoE users showed "Online" when they were not connected.
+- Hotspot and PPPoE users showed "Online" when they were not connected, and VPN users were labelled "pppoe".
 - Removing something asked twice on seven screens.
 - Phones: tables show a label with each value, and the DNS, WAN, port forward and home screens fit.
 

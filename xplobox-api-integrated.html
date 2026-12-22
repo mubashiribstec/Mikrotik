@@ -3658,7 +3658,7 @@ const HotspotScreen = ({ sessionId }) => {
   const isOnline = (u) => !!(u.address || u.uptime); // only a connected user has these
   const TABS = [
     { id: 'all',     label: 'All' },
-    { id: 'pppoe',   label: 'PPPoE' },
+    { id: 'pppoe',   label: 'PPPoE & VPN' },
     { id: 'hotspot', label: 'Hotspot' },
     { id: 'online',  label: 'Online now' },
     { id: 'disabled',label: 'Disabled' },
@@ -3722,7 +3722,7 @@ const HotspotScreen = ({ sessionId }) => {
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
                 <span style={COL.name}>{u.name || u.username || '—'}</span>
-                <APill tone={u.type === 'pppoe' ? 'accent' : 'dim'}>{u.type || 'hotspot'}</APill>
+                <APill tone={u.type === 'pppoe' ? 'accent' : 'dim'}>{u.service || u.type || 'hotspot'}</APill>
                 <span style={{ fontSize: 11, color: A.textDim }}>{u.profile || 'default'}</span>
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{u.address || '—'}</span>
                 <span style={COL.time}>{u.uptime || '—'}</span>

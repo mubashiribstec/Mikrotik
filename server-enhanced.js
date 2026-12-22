@@ -2173,7 +2173,7 @@ app.get('/api/hotspot/users', async (req, res) => {
     const pppoeData = secrets.map(p => {
       const active = pppActive.find(a => a.name === p.name);
       return {
-        id: p.name || '', name: p.name || '', type: 'pppoe', profile: p.profile || 'default',
+        id: p.name || '', name: p.name || '', type: 'pppoe', service: !p.service || p.service === 'any' ? 'any login' : p.service, profile: p.profile || 'default',
         disabled: truthy(p.disabled), comment: p.comment || '',
         address: active?.address || '', uptime: active?.uptime || '', bytesIn: 0,
       };
