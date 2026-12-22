@@ -23,6 +23,8 @@ const DATA_DIR = process.env.XPLOBOX_DATA_DIR || (packaged ? userDataDir() : __d
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
 const { createInternetLines } = require('./lib/internet-lines.js');
+const { MacConsole, localLinks } = require('./lib/mac-telnet.js');
+const { createAccessRepair } = require('./lib/access-repair.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
 let notifConfigCache = null;
 
@@ -864,6 +866,63 @@ class RouterAPIConnection {
   }
 }
 
+// ========== CONNECTION BY MAC ADDRESS (lib/mac-telnet.js) ==========
+
+// Same interface as RouterConnection, so every screen works. Commands share one console and run
+// one after the other. What is typed and shown is not encrypted on the local network.
+class RouterMacConnection {
+  constructor(config) {
+    this.config = config; this.console = null; this.live = new Set();
+    this.isConnected = false; this.lastActivity = Date.now();
+    this._connectPromise = null; this._reads = new Map();
+  }
+  async connect() {
+    if (this._connectPromise) return this._connectPromise;
+    const con = this._newConsole();
+    this._connectPromise = con.connect().then(() => {
+      this.console = con; this.isConnected = true; this.passwordAsked = con.passwordAsked;
+      this.link = con.link; // the network card used: name, address, netmask, mac (kept up to date)
+      con.onClose = () => { if (this.console === con) { this.isConnected = false; this.console = null; } };
+    }).finally(() => { this._connectPromise = null; });
+    return this._connectPromise;
+  }
+  _newConsole() {
+    const { host, username, password, legacyAlgorithms } = this.config;
+    if (typeof password !== 'string') throw new Error('Invalid or expired session');
+    return new MacConsole({ mac: host, username, password, allowOldLogin: legacyAlgorithms });
+  }
+  get localAddress() { return this.link ? this.link.address : null; }
+  async execute(cmd) { return legacyAwareExecute(this, cmd); }
+  async _executeRaw(cmd, { answer } = {}) {
+    // Several screens asking the same question at once share one answer from the router.
+    const read = !answer && /^\/[a-z0-9 /-]+ print(\s|$)/.test(cmd);
+    const waiting = read && this._reads.get(cmd);
+    if (waiting) return waiting;
+    const run = (async () => {
+      if (!this.isConnected) await this.connect();
+      const out = await this.console.exec(cmd, { answer });
+      this.lastActivity = Date.now();
+      return out;
+    })();
+    if (read) { this._reads.set(cmd, run); run.catch(() => {}).finally(() => this._reads.delete(cmd)); }
+    return run;
+  }
+  async executeConfirmed(cmd) { return this._executeRaw(cmd, { answer: 'y' }); }
+  async startStream(cmd, { answer, onData, onClose }) {
+    // On its own connection: a long ping would keep every other screen waiting.
+    const con = this._newConsole();
+    this.live.add(con);
+    con.onClose = () => this.live.delete(con);
+    await con.connect();
+    const run = con.exec(cmd, { answer, onData, timeoutMs: 0 });
+    run.catch(() => {}).then(() => { con.close(); onClose(); });
+    return { stop: () => run.stop() };
+  }
+  async readFile() { throw badInput('Downloading a file needs an SSH connection. You are connected by MAC address.'); }
+  async close() { this.isConnected = false; const c = this.console; this.console = null; for (const x of [c, ...this.live]) if (x) x.close(); }
+}
+const isMac = (conn) => conn instanceof RouterMacConnection;
+
 // ========== HELPERS ==========
 
 // Sessions end after SESSION_IDLE_MS without a request, and SESSION_MAX_MS after login no
@@ -1593,8 +1652,11 @@ async function fetchTraffic(sessionId, conn) {
 }
 
 // Turn low-level connection errors into advice a non-technical user can act on.
-function friendlyConnectError(err, { host, port, useApi, apiSsl, legacyAlgorithms }) {
+function friendlyConnectError(err, { host, port, useApi, apiSsl, legacyAlgorithms, byMac }) {
   const m = String(err && err.message || err);
+  if (byMac && err.noAnswer) return `No answer from ${host}. This computer must be on the same cable, switch or Wi-Fi as the MikroTik (not behind another router). Try a LAN port: by default the MikroTik only answers there. If Windows asks whether XploBox may use the network, allow it.`;
+  if (byMac && err.oldLogin) return `${host} uses the old login of RouterOS before 6.43, which is easy to attack. Turn on "Old RouterOS (6.x) compatibility" if you trust everyone on this network, and update RouterOS afterwards.`;
+  if (byMac && !/user name or password/i.test(m)) return m;
   const via = apiSsl ? `API-SSL (port ${port})` : useApi ? `the RouterOS API (port ${port})` : `SSH (port ${port})`;
   if (!useApi && !legacyAlgorithms && /no matching|handshake failed|unsupported .*algorithm/i.test(m)) {
     return `${host} only offers old SSH encryption. Turn on "Old RouterOS (6.x) compatibility" below, or better, update RouterOS (and set /ip ssh strong-crypto=yes).`;
@@ -1617,7 +1679,8 @@ function discoverRouters(timeoutMs = 3000) {
   return new Promise((resolve) => {
     const found = new Map();
     const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
-    const finish = () => { try { sock.close(); } catch {} resolve([...found.values()]); };
+    const extra = [];
+    const finish = () => { for (const s of [sock, ...extra]) { try { s.close(); } catch {} } resolve([...found.values()]); };
     sock.on('error', finish);
     sock.on('message', (msg, rinfo) => {
       if (msg.length < 8 || msg.length > 1500) return;
@@ -1637,14 +1700,24 @@ function discoverRouters(timeoutMs = 3000) {
         else if (type === 17 && len === 4) dev.address = [...v].join('.');
       }
       if (!dev.identity && !dev.mac) return; // not an MNDP announcement
-      const ip = dev.address || dev.ip;
-      found.set(dev.mac || ip, { ...dev, ip });
+      // A router without an address still announces itself; it can be reached by MAC address.
+      const ip = [dev.address || dev.ip].find(a => a !== '0.0.0.0') || '';
+      if (!ip && !dev.mac) return;
+      const before = found.get(dev.mac || ip);
+      if (!before || !before.ip || ip) found.set(dev.mac || ip, { ...dev, ip });
     });
     sock.bind(5678, () => {
       try {
         sock.setBroadcast(true);
         sock.send(Buffer.alloc(4), 5678, '255.255.255.255');
       } catch {}
+      // The line above leaves through one network card only; ask on the others as well.
+      for (const l of localLinks()) {
+        const s = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+        extra.push(s); s.on('error', () => {});
+        s.bind(5678, l.address, () => { try { s.setBroadcast(true); s.send(Buffer.alloc(4), 5678, l.send, () => {}); } catch {} });
+        s.on('message', (m, r) => sock.emit('message', m, r)); // an answer sent straight to this card
+      }
       setTimeout(finish, timeoutMs);
     });
   });
@@ -1706,8 +1779,8 @@ function targetLockedFor(key) {
 
 app.post('/api/login', loginLimiter, async (req, res) => {
   try {
-    const { host, port = 22, username, connectionType = 'ssh', apiPort = 8728 } = req.body || {};
-    let { password } = req.body || {};
+    const { port = 22, username, connectionType = 'ssh', apiPort = 8728 } = req.body || {};
+    let { host, password } = req.body || {};
 
     // An empty password is allowed: older MikroTik devices ship with "admin" and no password.
     if (typeof host !== 'string' || !host || typeof username !== 'string' || !username || (typeof password !== 'string' && password !== undefined)) {
@@ -1719,7 +1792,13 @@ app.post('/api/login', loginLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Invalid input length' });
     }
 
-    if (!isValidRouterHost(host)) {
+    const byMac = connectionType === 'mac';
+    if (byMac) {
+      const mac = normMac(host);
+      if (!mac || parseInt(mac.slice(0, 2), 16) & 1) return res.status(400).json({ error: 'Enter the MAC address of the MikroTik, for example 48:A9:8A:12:34:56. It is on the sticker of the device.' });
+      host = mac;
+    } else if (normMac(host)) return res.status(400).json({ error: 'This is a MAC address. Choose the connection type "MAC address".' });
+    else if (!isValidRouterHost(host)) {
       return res.status(400).json({ error: 'Router address must be an IP address (e.g. 192.168.88.1) or a host name.' });
     }
     const targetKey = host.trim().toLowerCase();
@@ -1733,7 +1812,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     if (!Number.isInteger(parsedPort)    || parsedPort    < 1 || parsedPort    > 65535) return res.status(400).json({ error: 'Invalid port number' });
     if (!Number.isInteger(parsedApiPort) || parsedApiPort < 1 || parsedApiPort > 65535) return res.status(400).json({ error: 'Invalid API port number' });
 
-    if (!['ssh', 'api', 'api-ssl'].includes(connectionType)) return res.status(400).json({ error: 'connectionType must be ssh, api or api-ssl' });
+    if (!['ssh', 'api', 'api-ssl', 'mac'].includes(connectionType)) return res.status(400).json({ error: 'connectionType must be ssh, api, api-ssl or mac' });
     const { acceptFingerprint, replacePin, legacyAlgorithms } = req.body || {};
     if (acceptFingerprint !== undefined && (typeof acceptFingerprint !== 'string' || !/^SHA256:[A-Za-z0-9+/:=]{20,200}$/.test(acceptFingerprint))) {
       return res.status(400).json({ error: 'Invalid fingerprint' });
@@ -1741,14 +1820,14 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     const useApi = connectionType === 'api' || connectionType === 'api-ssl';
     const apiSsl = connectionType === 'api-ssl';
     const trust = { acceptFingerprint, replacePin: replacePin === true };
-    const config = useApi
+    const config = byMac ? { host, username, password, legacyAlgorithms: legacyAlgorithms === true } : useApi
       ? { host, apiPort: parsedApiPort, apiSsl, username, password, ...trust }
       : { host, port: parsedPort, username, password, legacyAlgorithms: legacyAlgorithms === true, ...trust };
     const pinKind = useApi ? 'api-ssl' : 'ssh';
     const pinPort = useApi ? parsedApiPort : parsedPort;
 
     // Open the connection once and KEEP IT — don't open+close+open a second one
-    const conn = useApi ? new RouterAPIConnection(config) : new RouterConnection(config);
+    const conn = byMac ? new RouterMacConnection(config) : useApi ? new RouterAPIConnection(config) : new RouterConnection(config);
     try {
       await conn.connect();
       const out = await conn.execute('/system identity print'); // verify credentials work
@@ -1766,8 +1845,8 @@ app.post('/api/login', loginLimiter, async (req, res) => {
           hostKey: h,
         });
       }
-      noteTargetFailure(targetKey);
-      return res.status(401).json({ error: friendlyConnectError(err, { host, port: pinPort, useApi, apiSsl, legacyAlgorithms: config.legacyAlgorithms }) });
+      if (!(byMac && (err.noAnswer || err.oldLogin))) noteTargetFailure(targetKey); // nobody was asked for a password
+      return res.status(401).json({ error: friendlyConnectError(err, { host, port: pinPort, useApi, apiSsl, byMac, legacyAlgorithms: config.legacyAlgorithms }) });
     }
 
     // Login worked: remember the key the user accepted, and stop honouring the one-time
@@ -1781,7 +1860,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
     targetFailures.delete(targetKey);
     const sessionId = newSecureId();
-    const connPort = useApi ? parseInt(apiPort) : parseInt(port);
+    const connPort = byMac ? null : useApi ? parseInt(apiPort) : parseInt(port);
     sessions.set(sessionId, {
       sessionId, host, port: connPort, username, connectionType, emptyPassword: password === '',
       createdAt: Date.now(), lastActivity: Date.now(), expiresAt: Date.now() + SESSION_MAX_MS,
@@ -1790,8 +1869,10 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
     const warnings = [];
     if (connectionType === 'api') warnings.push('The RouterOS API on port 8728 is not encrypted: the password and all settings cross the network in plain text. Prefer SSH or API-SSL (8729).');
-    if (config.legacyAlgorithms) warnings.push('Old RouterOS compatibility is on: weak SSH algorithms are allowed for this connection. Update RouterOS and turn it off when you can.');
-    res.json({ sessionId, message: 'Connected successfully', router: `${host}:${connPort}`, connectionType, hostFingerprint: conn.hostFingerprint || null, pinned, warnings, expiresAt: Date.now() + SESSION_MAX_MS });
+    if (byMac) warnings.push('Connected by MAC address. Your password was not sent, but what you do next is not encrypted on this network. Use "Fix access" to get normal access back, then log in with SSH.');
+    if (byMac && conn.passwordAsked) warnings.push('This router asks for a new password. Set one in Users.');
+    if (config.legacyAlgorithms && !byMac) warnings.push('Old RouterOS compatibility is on: weak SSH algorithms are allowed for this connection. Update RouterOS and turn it off when you can.');
+    res.json({ sessionId, message: 'Connected successfully', router: byMac ? host : `${host}:${connPort}`, connectionType, hostFingerprint: conn.hostFingerprint || null, pinned, warnings, expiresAt: Date.now() + SESSION_MAX_MS });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -2445,6 +2526,12 @@ app.post('/api/interfaces/toggle', setupGuard(async (req, res, conn) => {
 // Which router interface owns the address XploBox connected to (null if unknown).
 async function interfaceForRouterAddress(conn, session) {
   try {
+    if (session && session.connectionType === 'mac') {
+      const at = (await rosPrintSafe(conn, '/interface')).filter(i => String(i.mac_address || '').toUpperCase() === session.host);
+      const bridge = at.find(i => i.type === 'bridge');
+      if (bridge || !at.length) return bridge ? bridge.name : null;
+      return ((await rosPrintSafe(conn, '/interface bridge port')).find(p => p.interface === at[0].name) || {}).bridge || at[0].name;
+    }
     if (!session || !ipv4Re.test(session.host)) return null;
     const rows = await rosPrintSafe(conn, '/ip address');
     const hit = rows.find(r => String(r.address || '').split('/')[0] === session.host);
@@ -3397,11 +3484,13 @@ function backupSaveCmd(name, password) {
 }
 
 // A plan item for runSetupCmd: the real command (with the password) is built only when it runs.
-function safetyBackupItem(base) {
-  return { safetyBackup: base, show: `/system backup save name=${base} password=<your router password>`, optional: true };
+// Without the password over a MAC connection, see runSafetyBackup.
+function safetyBackupItem(base, byMac = false) {
+  return { safetyBackup: base, show: `/system backup save name=${base}${byMac ? '' : ' password=<your router password>'}`, optional: true };
 }
 async function runSafetyBackup(conn, base) {
-  const pw = conn.config && conn.config.password;
+  // A MAC connection is not encrypted, so the router password must not travel over it.
+  const pw = !isMac(conn) && conn.config && conn.config.password;
   let out;
   try { out = await conn.execute(backupSaveCmd(base, pw)); } catch (e) { out = `failure: ${e.message}`; }
   return { ok: !rosError(out), encrypted: !!pw, name: `${base}.backup`, out: rosError(out) ? rosErrorLine(out) : '' };
@@ -3695,7 +3784,7 @@ app.post('/api/wan/preview-lb', setupGuard(async (req, res, conn) => {
 app.post('/api/wan/apply-lb', setupGuard(async (req, res, conn, session, sessionId) => {
   const det = await detectMultiWan(conn);
   const plan = buildMultiWanPlan(req.body, det);
-  if (conn instanceof RouterAPIConnection) plan.notes.push('No copy of the settings was saved first: that needs an SSH login.');
+  if (conn instanceof RouterAPIConnection || isMac(conn)) plan.notes.push('No copy of the settings was saved first: that needs an SSH login.');
   else await takeConfigSnapshot(conn, sessionId, 'Before multi-WAN');
   const { done, failed } = await runMultiWanCommands(conn, plan.commands);
   if (!failed) {
@@ -3726,6 +3815,18 @@ const internetLines = createInternetLines({
   rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, rosToken, normMac, isIPv4: (s) => ipv4Re.test(String(s || '')),
   isPrivateIp, ipToInt, intToIp, detectMultiWan, fetchDhcpClients, takeConfigSnapshot, badInput, conflict,
 });
+
+const accessRepair = createAccessRepair({ rosPrint, rosPrintSafe, rosRun, rosEscape, placeBefore, ipToInt, intToIp, parseCidr, isPrivateIp, addressListCovers, V, badInput, conflict, localLinks });
+app.get('/api/access-repair', setupGuard(async (req, res, conn) => { res.json(await accessRepair.status(conn)); }));
+app.post('/api/access-repair/preview', setupGuard(async (req, res, conn) => {
+  const { addAddress, address, interface: iface, ssh, allow } = req.body;
+  res.json(await accessRepair.preview(conn, { addAddress, address, interface: iface, ssh, allow }));
+}));
+app.post('/api/access-repair/apply', setupGuard(async (req, res, conn) => {
+  const { addAddress, address, interface: iface, ssh, allow } = req.body;
+  res.json({ success: true, ...await accessRepair.apply(conn, { addAddress, address, interface: iface, ssh, allow }) });
+}));
+app.post('/api/access-repair/remove-rule', setupGuard(async (req, res, conn) => { await accessRepair.removeRule(conn); res.json({ success: true }); }));
 
 app.get('/api/internet-lines', setupGuard(async (req, res, conn) => {
   res.json(await internetLines.overview(conn));
@@ -4645,7 +4746,7 @@ app.get('/api/config/export', async (req, res) => {
 
 // The router's settings as text. RouterOS only gives that over SSH.
 async function exportConfig(conn) {
-  if (conn instanceof RouterAPIConnection) throw conflict('Exporting the settings needs an SSH login. You are logged in over the API.');
+  if (conn instanceof RouterAPIConnection || isMac(conn)) throw conflict(`Exporting the settings needs an SSH login. You are ${isMac(conn) ? 'connected by MAC address, which is not encrypted' : 'logged in over the API'}.`);
   const out = await conn.execute('/export');
   if (rosError(out)) throw new RouterError(rosErrorLine(out));
   return out;
@@ -4860,7 +4961,7 @@ async function detectSetup(conn, session) {
 
   // Is the user managing the router from inside the home network?
   const host = session.host;
-  let connectedVia = 'unknown';
+  let connectedVia = isMac(conn) ? 'mac' : 'unknown';
   if (ipv4Re.test(host)) {
     const hostN = ipToInt(host);
     const onLan = addrs.some(a => {
@@ -4963,7 +5064,7 @@ function buildSetupPlan(input, det) {
   const steps = [];
 
   steps.push({ id: 'backup', title: 'Save a backup of the current settings', cmds: [
-    safetyBackupItem('xplobox-before-setup'),
+    safetyBackupItem('xplobox-before-setup', det.connectedVia === 'mac'),
   ]});
 
   if (identity) steps.push({ id: 'identity', title: `Name the router "${identity}"`, cmds: [
@@ -5296,7 +5397,7 @@ app.post('/api/health-check/fix', setupGuard(async (req, res, conn, session, ses
     const usingApi = session.connectionType === 'api';
     cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}` }));
   } else if (id === 'backup') {
-    cmds = [safetyBackupItem(`xplobox-${backupStamp()}`)];
+    cmds = [safetyBackupItem(`xplobox-${backupStamp()}`, isMac(conn))];
   } else {
     return res.status(400).json({ error: 'Unknown fix' });
   }
@@ -5343,7 +5444,7 @@ async function detectGuest(conn) {
   });
   return {
     enabled: !!guestAddr, network: guestAddr ? guestAddr.address : null, ports: guestPorts,
-    candidates: ports, lanBridge, wanReady: wanIfaces.size > 0, freeNet: free || null, filterTop: filter,
+    candidates: ports, lanBridge, wanReady: wanIfaces.size > 0, freeNet: free || null, filterTop: filter, connectedVia: isMac(conn) ? 'mac' : undefined,
   };
 }
 
@@ -5377,7 +5478,7 @@ function buildGuestPlan(input, det) {
   const fw = rules.map(r => c(`/ip firewall filter add ${r}${det.filterTop || ''}`));
   const steps = [
     { id: 'backup', title: 'Save a backup of the current settings', cmds: [
-      safetyBackupItem('xplobox-before-guest'),
+      safetyBackupItem('xplobox-before-guest', det.connectedVia === 'mac'),
     ]},
     { id: 'port', title: `Take ${port} out of your home network`, cmds: [
       c(`/interface bridge add name=${B} comment="${T}"`, { okIf: EXISTS }),
@@ -5831,7 +5932,7 @@ function start(port = PORT, host = HOST, { quiet = false } = {}) {
 
 module.exports = { app, server, start, announce, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, _internals: {
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
-  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
   TERMINAL_LIMITS, auditLog,

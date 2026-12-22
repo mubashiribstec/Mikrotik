@@ -12,7 +12,8 @@ process.env.XPLOBOX_API_RATE_LIMIT = '1000000';
 const { startMockRouter, startMockApi, officeRouter } = require('../mock-router.js');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
 
-const SKIP = new Set(['/api/login', '/api/logout', '/api/terminal/exec']); // no command, ends the session, or a terminal by design
+const SKIP = new Set(['/api/login', '/api/logout', '/api/terminal/exec', // no command, ends the session, or a terminal by design
+  '/api/access-repair/preview', '/api/access-repair/apply', '/api/access-repair/remove-rule']); // only over a MAC connection: mac.test.js
 const EVIL = ['zq"; /user add name=evil group=full; :put "$evil', 'zq\n/user add name=evil group=full', 'zq group=full /user add name=evil', '*1] /user add name=evil', '[/user add name=evil]', '1;/user add name=evil'];
 // Believable values, so requests get past the first checks and reach the field being tested.
 const GOOD = {

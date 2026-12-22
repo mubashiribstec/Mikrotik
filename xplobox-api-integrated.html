@@ -84,6 +84,7 @@
     @media (max-width: 860px) {
       .xb-main { overflow-y: auto !important; -webkit-overflow-scrolling: touch; }
       .xb-main > * { flex: 0 0 auto !important; min-height: 100%; overflow: visible !important; }
+      .xb-main > .xb-note { min-height: 0; }
       .xb-main [style*="grid-template-columns"]:not([style*="auto-fi"]) { grid-template-columns: minmax(0, 1fr) !important; }
       .xb-main [style*="min-width"] { min-width: 0 !important; }
       .xb-main [style*="grid-column"] { grid-column: auto !important; }
@@ -179,6 +180,7 @@ const useIsMobile = (breakpoint = 860) => {
 // UI.toast('Saved', 'good')            — short message at the bottom of the screen
 // await UI.confirm('Remove it?', {...}) — modal yes/no, resolves true/false
 const CANCELLED = 'Cancelled';
+const MAC_RE = /^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i;
 const Prefs = {
   get(key, fallback) { try { const v = localStorage.getItem('xplobox_pref_' + key); return v === null ? fallback : JSON.parse(v); } catch (e) { return fallback; } },
   set(key, value) { try { localStorage.setItem('xplobox_pref_' + key, JSON.stringify(value)); } catch (e) {} },
@@ -683,6 +685,10 @@ const API = {
     return this.call(sessionId, '/api/health-check/fix', { method: 'POST', body: JSON.stringify({ id }) });
   },
 
+  getAccessRepair(sessionId) { return this.call(sessionId, '/api/access-repair'); },
+  previewAccessRepair(sessionId, { addAddress, address, iface, ssh, allow }) { return this.call(sessionId, '/api/access-repair/preview', { method: 'POST', body: JSON.stringify({ addAddress, address, interface: iface, ssh, allow }) }); },
+  applyAccessRepair(sessionId, { addAddress, address, iface, ssh, allow }) { return this.call(sessionId, '/api/access-repair/apply', { method: 'POST', body: JSON.stringify({ addAddress, address, interface: iface, ssh, allow }) }); },
+  removeAccessRepairRule(sessionId) { return this.call(sessionId, '/api/access-repair/remove-rule', { method: 'POST', body: '{}' }); },
   getInternetLines(sessionId) { return this.call(sessionId, '/api/internet-lines'); },
   assignInternetLine(sessionId, target, primary, backup) { return this.call(sessionId, '/api/internet-lines/assign', { method: 'POST', body: JSON.stringify({ target, primary, backup }) }); },
   removeInternetLines(sessionId) { return this.call(sessionId, '/api/internet-lines/remove-all', { method: 'POST', body: '{}' }); },
@@ -1209,6 +1215,7 @@ const ATopBar = ({ title, sub, right }) => (
 const NAV_ITEMS = [
   { label: 'Quick Setup',       page: 'QuickSetup',   sub: 'guided · 2 minutes',    icon: 'M3 8l3 3 7-7M2 14h12', simple: ['Quick Setup', 'set up internet in 2 min'] },
   { label: 'Dashboard',         page: 'Dashboard',    sub: 'overview',              icon: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z', simple: ['Home', 'is everything OK?'] },
+  { label: 'Fix access',        page: 'FixAccess',    sub: 'ip · ssh · firewall',   icon: 'M10 2a4 4 0 0 0-3.800 5.200L2 11.400V14h2.600l4.200-4.200A4 4 0 1 0 10 2z', simple: ['Fix access', 'log in normally again'], macOnly: true },
   { label: 'AI Assistant',      page: 'AI',           sub: 'ask · plan · approve',  icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6zM13 11v4M11 13h4', simple: ['AI helper', 'ask or set up by chat'] },
   { label: 'Interfaces',        page: 'Interfaces',   sub: 'ethernet · sfp',        icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
   { label: 'IP Addresses',      page: 'IP Addresses', sub: 'ip · cidr',             icon: 'M8 1l1.5 3h3l-2.5 2 1 3L8 7.5 5 9l1-3L3.5 4h3z' },
@@ -1275,7 +1282,7 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
 
     {/* Nav items */}
     <nav style={{ flex: 1, overflowY: 'auto', padding: '4px 8px' }}>
-      {NAV_ITEMS.filter(item => !simpleMode || item.simple).map(item => {
+      {NAV_ITEMS.filter(item => (!simpleMode || item.simple) && (!item.macOnly || router?.connectionType === 'mac')).map(item => {
         const isActive = item.page === active;
         const label = simpleMode && item.simple ? item.simple[0] : item.label;
         const sub   = simpleMode && item.simple ? item.simple[1] : item.sub;
@@ -1582,6 +1589,113 @@ const TerminalOutput = ({ output, status, exitCode, elapsed, isLoading }) => (
 
 // ========== SCREENS ==========
 
+// ── Fix access: normal login again, from a MAC connection ─────────────────────
+const FixAccessScreen = ({ sessionId, router, onNavigate, onLogout }) => {
+  const [st, setSt] = React.useState(null);
+  const [error, setError] = React.useState('');
+  const [want, setWant] = React.useState(null);
+  const [steps, setSteps] = React.useState([]);
+  const [problem, setProblem] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [result, setResult] = React.useState(null);
+
+  const show = (d) => {
+    setSt(d);
+    setWant({ addAddress: !d.reachAt && !!d.suggested, address: d.suggested || '', iface: d.iface || '', ssh: !d.ssh.on || !d.ssh.allowsPc, allow: d.firewall.drops && !d.firewall.allowed });
+  };
+  const load = async () => { setError(''); try { show(await API.getAccessRepair(sessionId)); } catch (e) { setError(e.message); } };
+  React.useEffect(() => { load(); }, [sessionId]);
+
+  // The exact commands, before anything is changed.
+  React.useEffect(() => {
+    if (!want) return;
+    let current = true;
+    const t = setTimeout(() => {
+      API.previewAccessRepair(sessionId, want).then(p => { if (current) { setSteps(p.steps); setProblem(''); } }).catch(e => { if (current) { setSteps([]); setProblem(e.message); } });
+    }, 300);
+    return () => { current = false; clearTimeout(t); };
+  }, [want]);
+
+  const apply = async () => {
+    setBusy(true); setResult(null);
+    try { const d = await API.applyAccessRepair(sessionId, want); setResult(d); show(d); }
+    catch (e) { setResult({ error: e.message }); await load(); }
+    finally { setBusy(false); }
+  };
+  const removeRule = async () => {
+    try { await API.removeAccessRepairRule(sessionId); UI.toast('Allow rule removed', 'good'); setResult(null); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
+  };
+  const loginSsh = () => {
+    try { sessionStorage.setItem('xplobox_next_login', JSON.stringify({ host: st.reachAt, port: st.ssh.port, username: router?.username || 'admin' })); } catch {}
+    onLogout();
+  };
+  const set = (patch) => { setResult(null); setWant(w => ({ ...w, ...patch })); };
+  const line = (ok, title, text) => (
+    <div style={{ display: 'flex', gap: 10, padding: '9px 0', borderBottom: `1px solid ${A.border}` }}>
+      <span aria-hidden="true" style={{ color: ok ? A.good : A.warn, fontWeight: 700, width: 14 }}>{ok ? '✓' : '!'}</span>
+      <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 500 }}>{title}</div><div style={{ fontSize: 12, color: A.textDim, overflowWrap: 'anywhere' }}>{text}</div></div>
+    </div>
+  );
+
+  if (error) return <div style={{ padding: 20 }}><AAlert title="Could not read the router">{error}</AAlert><div style={{ marginTop: 12 }}><ABtn kind="secondary" onClick={load}>Try again</ABtn></div></div>;
+  if (!st || !want) return <div style={{ padding: 20 }}><ASkeleton /></div>;
+  const ready = !!st.reachAt && st.ssh.on && st.ssh.allowsPc && (!st.firewall.drops || st.firewall.allowed);
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: '16px 20px 28px' }}>
+      <div style={{ maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 600 }}>Fix access</div>
+          <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 2 }}>You are connected by MAC address. Every screen works, but slower and without encryption. Here you get the normal login back.</div>
+        </div>
+
+        <ACard pad={16}>
+          {line(!!st.reachAt, 'IP address', st.reachAt ? `The router is ${st.reachAt} in this computer's network.` : st.addresses.length ? `The router has ${st.addresses.map(a => a.address).join(', ')}, but this computer is ${st.pc.address}. They are not in the same network.` : `The router has no IP address. This computer is ${st.pc.address}.`)}
+          {line(st.ssh.on && st.ssh.allowsPc, 'SSH login', !st.ssh.on ? 'SSH is turned off.' : st.ssh.allowsPc ? `SSH is on (port ${st.ssh.port}).` : `SSH only accepts ${st.ssh.limits.join(', ')}, not this computer.`)}
+          {line(!st.firewall.drops || st.firewall.allowed, 'Firewall', !st.firewall.drops ? 'No firewall rule blocks logins.' : st.firewall.allowed ? 'This computer is always let through.' : 'The firewall has blocking rules. They may be what keeps this computer out.')}
+        </ACard>
+
+        <ACard pad={16}>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>What to do</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {!st.reachAt && <AToggleRow label="Give the router an IP address" sub="in this computer's network" on={want.addAddress} onChange={v => set({ addAddress: v })} />}
+            {!st.reachAt && want.addAddress && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <ALabeledField style={{ flex: '1 1 200px' }} label="Address" sub="not used by another device" value={want.address} onChange={e => set({ address: e.target.value })} mono />
+                <label style={{ flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 500 }}>Port or bridge
+                  <ASelect value={want.iface} onChange={e => set({ iface: e.target.value })}>{st.interfaces.map(i => <option key={i} value={i}>{i}</option>)}</ASelect>
+                </label>
+              </div>
+            )}
+            {st.pc.selfAssigned && !st.reachAt && <div style={{ fontSize: 12, color: A.textDim }}>This computer got no address from the network, so it gave itself one. The suggested address works right away. Run Quick Setup afterwards for a normal home network.</div>}
+            {(!st.ssh.on || !st.ssh.allowsPc) && <AToggleRow label={st.ssh.on ? 'Let this computer use SSH' : 'Turn on SSH'} sub="encrypted login" on={want.ssh} onChange={v => set({ ssh: v })} />}
+            {!st.firewall.allowed && <AToggleRow label="Let this computer through the firewall" sub={`one rule for its network card ${st.pc.mac}; your own rules stay`} on={want.allow} onChange={v => set({ allow: v })} />}
+            {st.firewall.allowed && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: A.textDim }}><span style={{ flex: '1 1 220px' }}>The rule for this computer (xplobox-repair) stays until you remove it.</span><ABtn kind="secondary" onClick={removeRule}>Remove the rule</ABtn></div>}
+          </div>
+          {problem && <div style={{ marginTop: 12 }}><AAlert>{problem}</AAlert></div>}
+          {steps.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 11.5, color: A.textFaint, marginBottom: 6 }}>These commands will run on the router:</div>
+              <pre style={{ margin: 0, padding: 10, borderRadius: 8, background: 'rgba(var(--ink),0.05)', fontFamily: A.mono, fontSize: 11.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{steps.map(s => s.cmd).join('\n')}</pre>
+            </div>
+          )}
+          <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <ABtn kind="primary" onClick={apply} disabled={busy || !steps.length}>{busy ? 'Working…' : 'Fix access'}</ABtn>
+            <ABtn kind="secondary" onClick={() => onNavigate('QuickSetup')}>Open Quick Setup</ABtn>
+          </div>
+        </ACard>
+
+        {result && result.error && <AAlert title="Not finished">{result.error}</AAlert>}
+        {result && !result.error && (
+          <div role="status" style={{ fontSize: 12.5, padding: '10px 12px', borderRadius: 8, border: `1px solid ${A.border}`, background: 'rgba(var(--ink),0.04)' }}>
+            {result.sshAnswers ? `Done. SSH answers at ${result.reachAt}.` : 'The changes are on the router, but SSH does not answer this computer yet. Check the points above, or keep using the MAC connection.'}
+          </div>
+        )}
+        {(ready || (result && result.sshAnswers)) && st.reachAt && <div><ABtn kind={result && result.sshAnswers ? 'primary' : 'secondary'} onClick={loginSsh}>Log in with SSH</ABtn></div>}
+      </div>
+    </div>
+  );
+};
+
 const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
   const [host, setHost] = React.useState('192.168.88.1');
   const [port, setPort] = React.useState('22');
@@ -1602,6 +1716,11 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
     setConnTypeRaw(v); setTrust(null);
     setApiPort(p => (v === 'api-ssl' && (p === '8728' || !p)) ? '8729' : (v === 'api' && (p === '8729' || !p)) ? '8728' : p);
   };
+  // A MAC address typed as the host means a MAC connection, like in WinBox.
+  const changeHost = (v) => {
+    setHost(v); setActiveIdx(null);
+    if (MAC_RE.test(v.trim())) { if (connType !== 'mac') setConnType('mac'); } else if (connType === 'mac' && /^\d{1,3}(\.\d{1,3}){3}$/.test(v.trim())) setConnType('ssh');
+  };
   const [discovering, setDiscovering] = React.useState(false);
   const [found, setFound] = React.useState(null); // null = not searched yet
 
@@ -1611,9 +1730,12 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
     catch (e) { setFound([]); setError(e.message); }
     finally { setDiscovering(false); }
   };
-  const pickFound = (d) => {
-    setHost(d.ip); setActiveIdx(null); setError(null);
-    if (connType === 'ssh') setPort('22');
+  const pickFound = (d, byMac) => {
+    setActiveIdx(null); setError(null);
+    if (byMac || !d.ip) { setHost(d.mac); setConnType('mac'); return; }
+    setHost(d.ip);
+    if (connType === 'mac') setConnType('ssh');
+    if (connType === 'ssh' || connType === 'mac') setPort('22');
   };
   const onFormKey = (e) => {
     if (e.key === 'Enter' && !loading && host && username) { e.preventDefault(); handleLogin(); }
@@ -1628,8 +1750,15 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
         setHost(stored[0].host);
         setPort(String(stored[0].port || '22'));
         setUsername(stored[0].username || 'admin');
+        if (MAC_RE.test(stored[0].host)) setConnType('mac');
         setActiveIdx(0);
       }
+    } catch {}
+    // Coming from "Fix access": the address that works again.
+    try {
+      const next = JSON.parse(sessionStorage.getItem('xplobox_next_login') || 'null');
+      sessionStorage.removeItem('xplobox_next_login');
+      if (next) { setHost(next.host); setPort(String(next.port)); setUsername(next.username); setConnType('ssh'); setActiveIdx(null); }
     } catch {}
   }, []);
 
@@ -1647,6 +1776,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
     setHost(r.host);
     setPort(String(r.port || '22'));
     setUsername(r.username || 'admin');
+    if (MAC_RE.test(r.host)) setConnType('mac'); else if (connType === 'mac') setConnType('ssh');
     setError(null);
   };
 
@@ -1686,7 +1816,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
   };
   const trustExtra = (accepted) => {
     const extra = {};
-    if (connType === 'ssh' && legacySsh) extra.legacyAlgorithms = true;
+    if ((connType === 'ssh' || connType === 'mac') && legacySsh) extra.legacyAlgorithms = true;
     if (accepted) { extra.acceptFingerprint = accepted.fingerprint; if (accepted.status === 'changed') extra.replacePin = true; }
     return extra;
   };
@@ -1699,19 +1829,20 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       setTrust(null);
       (result.warnings || []).forEach(w => UI.toast(w, 'warn'));
       const sid = result.sessionId;
-      const connPort = connType === 'ssh' ? parseInt(port) || 22 : parseInt(apiPort) || (connType === 'api-ssl' ? 8729 : 8728);
+      const at = connType === 'mac' ? result.router : host; // the MAC address in its usual form
+      const connPort = connType === 'mac' ? null : connType === 'ssh' ? parseInt(port) || 22 : parseInt(apiPort) || (connType === 'api-ssl' ? 8729 : 8728);
       try {
         localStorage.setItem('xplobox_session', JSON.stringify({
-          sessionId: sid, host, port: connPort, username, ts: Date.now(),
+          sessionId: sid, host: at, port: connPort, username, connectionType: connType, ts: Date.now(),
         }));
       } catch {}
       API.initWebSocket(sid); // background — no blocking
       if (saveCredentials) {
-        saveRecent({ name: deviceLabel, host, port: connPort, username, timestamp: Date.now() });
+        saveRecent({ name: deviceLabel, host: at, port: connPort, username, timestamp: Date.now() });
       }
       setSessionId(sid);
-      setRouter({ host, port: connPort, username, connectionType: connType });
-      setPage(Prefs.get('startPage', 'Dashboard'));
+      setRouter({ host: at, port: connPort, username, connectionType: connType });
+      setPage(connType === 'mac' ? 'FixAccess' : Prefs.get('startPage', 'Dashboard'));
     } catch (err) {
       if (!askTrust(err, false)) setError(err.message || 'Connection failed');
     } finally {
@@ -1727,7 +1858,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
       setTrust(null);
       if (r.sessionId) {
         try { await API.logout(r.sessionId); } catch {}
-        const via = { ssh: 'SSH', 'api-ssl': 'API-SSL', api: 'RouterOS API (not encrypted)' }[r.connectionType] || r.connectionType;
+        const via = { ssh: 'SSH', 'api-ssl': 'API-SSL', api: 'RouterOS API (not encrypted)', mac: 'MAC address' }[r.connectionType] || r.connectionType;
         setError(`✓ Connection successful via ${via}`);
       }
     } catch (err) {
@@ -1803,9 +1934,10 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
                 <div key={d.mac || d.ip} onClick={() => pickFound(d)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') pickFound(d); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 10, cursor: 'pointer', background: host === d.ip ? A.accentSoft : A.surface, border: `1px solid ${host === d.ip ? A.accent : A.border}`, marginBottom: 6 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 500 }}>{d.identity || 'MikroTik'} <span style={{ color: A.textFaint, fontWeight: 400 }}>{d.board || d.platform || ''}</span></div>
-                    <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{d.ip}{d.version ? ` · RouterOS ${d.version.split(' ')[0]}` : ''}</div>
+                    <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{d.ip || 'no IP address'}{d.version ? ` · RouterOS ${d.version.split(' ')[0]}` : ''}</div>
                   </div>
-                  <APill tone="good" mono>use</APill>
+                  {d.mac && <button onClick={e => { e.stopPropagation(); pickFound(d, true); }} onKeyDown={e => e.stopPropagation()} title={`Connect by MAC address ${d.mac}: works without an IP address`} aria-label={`Connect to ${d.identity || 'MikroTik'} by MAC address`} style={{ background: 'rgba(var(--ink),0.06)', border: `1px solid ${A.border}`, borderRadius: 999, color: A.text, fontFamily: A.mono, fontSize: 11, padding: '3px 10px', cursor: 'pointer' }}>MAC</button>}
+                  {d.ip && <APill tone="good" mono>IP</APill>}
                 </div>
               ))}
             </div>
@@ -1829,19 +1961,24 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <ALabeledField label="Host" sub="ip address or hostname" value={host} onChange={e => { setHost(e.target.value); setActiveIdx(null); }} mono />
+            <ALabeledField label="Host" sub={connType === 'mac' ? 'MAC address, e.g. 48:A9:8A:12:34:56' : 'ip address, hostname or MAC address'} value={host} onChange={e => changeHost(e.target.value)} mono />
 
             {/* Connection type selector */}
             <div>
               <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 6 }}>Connection type</div>
-              <div role="radiogroup" aria-label="Connection type" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 6 }}>
-                {[['ssh','SSH (port 22)','Encrypted · recommended'],['api-ssl','API-SSL (8729)','Encrypted · needs a certificate on the router'],['api','RouterOS API (8728)','Not encrypted · password visible on the network']].map(([v, label, sub]) => (
+              <div role="radiogroup" aria-label="Connection type" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                {[['ssh','SSH (port 22)','Encrypted · recommended'],['api-ssl','API-SSL (8729)','Encrypted · needs a certificate on the router'],['api','RouterOS API (8728)','Not encrypted · password visible on the network'],['mac','MAC address','Works without an IP address · same network only']].map(([v, label, sub]) => (
                   <div key={v} role="radio" aria-checked={connType === v} tabIndex={0} onClick={() => setConnType(v)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setConnType(v); } }} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(59,130,246,0.1)' : 'transparent' }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: connType === v ? 'var(--accent-text)' : A.text }}>{label}</div>
                     <div style={{ fontSize: 10, color: v === 'api' ? 'var(--warn-text)' : A.textFaint, marginTop: 2 }}>{sub}</div>
                   </div>
                 ))}
               </div>
+              {connType === 'mac' && (
+                <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 11.5, background: A.accentSoft, color: A.textDim, border: `1px solid ${A.border}` }}>
+                  For a router without an IP address, or one that blocks you. Connect this computer to a LAN port of the MikroTik, or to the same switch. Your password is not sent, but what you do afterwards is not encrypted.
+                </div>
+              )}
               {connType === 'api' && (
                 <div role="alert" style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 11.5, background: 'rgba(245,158,11,0.1)', color: 'var(--warn-text)', border: '1px solid rgba(245,158,11,0.3)' }}>
                   Port 8728 sends the router password and every setting unencrypted. Anyone on the network path can read them. Use SSH, or API-SSL once the router has a certificate.
@@ -1849,9 +1986,9 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: connType === 'mac' ? '1fr' : '1fr 110px', gap: 10 }}>
               <ALabeledField label="Username" sub="router username" value={username} onChange={e => setUsername(e.target.value)} />
-              {connType === 'ssh'
+              {connType === 'mac' ? null : connType === 'ssh'
                 ? <ALabeledField label="SSH Port" sub="default 22" value={port} onChange={e => setPort(e.target.value)} mono type="number" />
                 : <ALabeledField label="API Port" sub={connType === 'api-ssl' ? 'default 8729' : 'default 8728'} value={apiPort} onChange={e => setApiPort(e.target.value)} mono type="number" />
               }
@@ -1859,7 +1996,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             <ALabeledField label="Password" sub="router password" value={password} onChange={e => setPassword(e.target.value)} type="password" mono />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <AToggleRow label="Remember this router" sub="address & username only" on={saveCredentials} onChange={setSaveCredentials} />
-              {connType === 'ssh' && <AToggleRow label="Old RouterOS (6.x) compatibility" sub="allows weak SSH encryption; only if connecting fails" on={legacySsh} onChange={setLegacySsh} />}
+              {(connType === 'ssh' || connType === 'mac') && <AToggleRow label="Old RouterOS (6.x) compatibility" sub={connType === 'mac' ? 'allows the old, weak login; only if connecting fails' : 'allows weak SSH encryption; only if connecting fails'} on={legacySsh} onChange={setLegacySsh} />}
             </div>
           </div>
 
@@ -5117,7 +5254,7 @@ const BackupScreen = ({ sessionId }) => {
         <div style={{ fontSize: 11, color: A.textFaint, lineHeight: 1.6 }}>
           Backups stay on the router until you delete them (Files in WinBox). Download a copy to keep one off the router.
           For a daily copy, use the <b>Daily backup</b> recipe in Automation: it saves a text export without passwords or keys.
-          Automatic backups (before Quick Setup, guest network, RouterOS updates) are encrypted with the router password you logged in with.
+          Automatic backups (before Quick Setup, guest network, RouterOS updates) are encrypted with the router password you logged in with. When you are connected by MAC address they are saved without a password, so the password never crosses the network unprotected.
         </div>
       </div>}
     </div>
@@ -7182,10 +7319,10 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
     if (!host || !username) { setConnMsg('Router address and username are required'); return; }
     setConnMsg('Connecting…');
     try {
-      const result = await API.login(host, parseInt(port), username, password);
+      const result = await API.login(host, parseInt(port), username, password, MAC_RE.test(host.trim()) ? 'mac' : 'ssh');
       (result.warnings || []).forEach(w => UI.toast(w, 'warn'));
       if (result.sessionId) {
-        try { localStorage.setItem('xplobox_session', JSON.stringify({ sessionId: result.sessionId, host, port: parseInt(port) || 22, username, ts: Date.now() })); } catch {}
+        try { localStorage.setItem('xplobox_session', JSON.stringify({ sessionId: result.sessionId, host, port: result.connectionType === 'mac' ? null : parseInt(port) || 22, username, connectionType: result.connectionType, ts: Date.now() })); } catch {}
         setConnMsg('✓ Connected — reloading…');
         setTimeout(() => window.location.reload(), 1200);
       } else { setConnMsg('✗ Connection failed'); }
@@ -7260,7 +7397,7 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
                 { label: 'MikroTik', val: router?.host     || 'N/A', mono: true },
                 { label: 'Port',     val: router?.port     || 'N/A' },
                 { label: 'Username', val: router?.username || 'N/A' },
-                { label: 'Method',   val: router?.connectionType === 'api' ? 'RouterOS API' : 'SSH' },
+                { label: 'Method',   val: { api: 'RouterOS API', 'api-ssl': 'API-SSL', mac: 'MAC address' }[router?.connectionType] || 'SSH' },
               ].map(row => (
                 <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '7px 0', borderBottom: `1px solid ${A.border}` }}>
                   <span style={{ fontSize: 11, color: A.textFaint }}>{row.label}</span>
@@ -8450,7 +8587,7 @@ const App = () => {
     try {
       const saved = JSON.parse(localStorage.getItem('xplobox_session') || 'null');
       if (saved?.sessionId && Date.now() - saved.ts < 6 * 3600 * 1000)
-        return { host: saved.host, port: saved.port, username: saved.username };
+        return { host: saved.host, port: saved.port, username: saved.username, connectionType: saved.connectionType };
     } catch {}
     return null;
   });
@@ -8463,6 +8600,8 @@ const App = () => {
   });
   const isMobile = useIsMobile();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  // On a phone the whole screen scrolls: a new screen starts at its top.
+  React.useEffect(() => { const m = document.querySelector('.xb-main'); if (m) m.scrollTop = 0; }, [page]);
   React.useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e) => { if (e.key === 'Escape') setDrawerOpen(false); };
@@ -8567,6 +8706,7 @@ const App = () => {
     if (!sessionId && page !== 'Login') return null;
     switch (page) {
       case 'Login':       return <LoginScreen setPage={setPage} setSessionId={setSessionId} setRouter={setRouter} />;
+      case 'FixAccess':   return <FixAccessScreen sessionId={sessionId} router={router} onNavigate={navigate} onLogout={handleLogout} />;
       case 'QuickSetup':  return <QuickSetupScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'Dashboard':   return <DashboardScreen sessionId={sessionId} router={router} onNavigate={navigate} />;
       case 'Interfaces':  return <InterfacesScreen sessionId={sessionId} />;
@@ -8659,6 +8799,12 @@ const App = () => {
             </>
           )}
           <main className="xb-main" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+            {sessionId && router?.connectionType === 'mac' && page !== 'FixAccess' && page !== 'Login' && (
+              <div className="xb-note" style={{ flex: '0 0 auto', padding: '7px 14px', borderBottom: `1px solid ${A.border}`, background: 'rgba(245,158,11,0.10)', color: 'var(--warn-text)', fontSize: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ flex: '1 1 200px' }}>Connected by MAC address: slower and not encrypted.</span>
+                <ABtn kind="secondary" onClick={() => navigate('FixAccess')}>Fix access</ABtn>
+              </div>
+            )}
             {renderScreen()}
           </main>
         </div>
