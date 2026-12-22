@@ -41,6 +41,11 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B18 | **New build-only packages** (not in the product, not installed for users): `esbuild` 0.28.2 (MIT, about 12 MB installed) and `resedit` 3.1.1 (MIT, 0.2 MB) for the icon and version details. Both exact versions. Injecting into `node.exe` uses Node's own `--build-sea`, so the old `postject` package isn't needed | Listed because the prompt asks for every new dependency | — |
 | B19 | **No console window** for the Windows program (a small tray icon instead). Today the window is the honest "it's running" sign, but clicking into its text can pause XploBox until you press Esc: Windows stops a program's output while text is selected | Needs a native helper or B10 | Medium / medium |
 | B20 | **Publish releases** from the `v*` tag build (upload the two files and checksums) | Publishing is the owner's decision | High / low |
+| B21 | **ssh2 2.0.0** came out on 18 Dec 2026. Stay on 1.17.0 until it has been in use for some weeks: every router login depends on it | New major version | Medium / low |
+| B22 | **Babel 8** needs Node 22.18 or newer; XploBox supports Node 20. It builds the page correctly in a trial. Move when Node 20 support is dropped | Drops a supported version | Low / trivial |
+| B23 | **React 19** no longer ships ready-made browser files, so it needs a bundler step. 18.3.1 has no known vulnerability | Build change | Low / medium |
+| B24 | **Multi-WAN health check** switches a line off after one unanswered ping (RouterOS netwatch). "Internet per PC" uses the router's own route check instead, which needs two. Moving load balancing to the same method would make it calmer, and would also follow a provider's new gateway address | Changes a working feature on live routers | Medium / medium |
+| B25 | **AI assistant and internet lines**: the AI can't change them. Allowing it is possible with the same approve step | A wrong choice cuts a PC's internet | Low / low |
 
 ## C. Items stopped with evidence (rule 5)
 
@@ -75,4 +80,9 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 21 | How well small free models follow the plan format. A wrong format is refused, never guessed |
 | 21 | Windows key protection (DPAPI) runs only on Windows: covered by the Windows CI job, not by a local run |
 | 21 | `/export hide-sensitive` on RouterOS 6 and plain `/export` on 7 leave out every password (Wi-Fi, PPP, WireGuard) |
+| Lines | Real failover and return: `check-gateway=ping` through a recursive route (`scope=10`, `target-scope=11`) in a separate routing table, on RouterOS 6 and 7, and how long it takes |
+| Lines | The DHCP client script (`$bound`, `$"gateway-address"`) moving the probe route when the provider changes its gateway |
+| Lines | Accept rules before FastTrack really keep marked connections out of it, for LAN devices and VPN users; speed on an RB5009 with FastTrack bypassed for those devices |
+| Lines | An IPsec, L2TP or WireGuard tunnel re-establishing through the backup line, and IPsec policies matching after the route mark |
+| Read | Exact text of `print terse` for Wi-Fi (`configuration.ssid`, `.ssid`), WireGuard counters and `/log print` on each RouterOS version (several forms are accepted) |
 | 20 | How SmartScreen and antivirus programs react to the unsigned files on a normal Windows 10/11 PC; the uninstaller's question about deleting settings (CI can only test the silent path) |

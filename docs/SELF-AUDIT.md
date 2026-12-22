@@ -36,6 +36,19 @@ Three rounds, as the owner's prompt asks. Everything was tested against the mock
 | Failed backup shown as "skipped (not supported on this router)" in Quick Setup | Shows what the router said |
 | Every link and anchor in the README and docs, dead buttons, "coming soon" texts | None broken or left |
 
+## Round 4: audit for 2.1.0 (22 Dec 2026)
+
+Three checks that compare things with each other found what reading the code had missed:
+
+| Check | Found |
+|---|---|
+| Every field the page sends against what the server reads | Port forwards never worked from their screen |
+| Every screen and every change over SSH and over the API | Six functions that failed or did nothing over the API |
+| A stricter mock router (FastTrack's built-in rule, routing tables, active routes) | Rules placed "first" could be refused; load balancing lost its connections to FastTrack |
+| Every screen on a phone, measured and looked at | Stacked table headers, squeezed DNS and home cards |
+
+The first two are now tests. Everything in 2.1.0 is checked on the mock router only; what needs a real one is in SUGGESTIONS.md, section D.
+
 ## Windows build
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.

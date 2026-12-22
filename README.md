@@ -13,6 +13,7 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Quick Setup**: internet (automatic, PPPoE or fixed IP), home network, which port does what (with RB5009 port names), DNS and recommended protection in about 2 minutes. You see every change before it happens, and a backup is saved first.
 - **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**.
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
+- **Internet per PC**: with two or more internet lines, choose for every PC which line it uses and which one takes over when that line fails. One click switches a PC to another line. The same works for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds, such as IPsec. [How it works](#internet-per-pc-details).
 - **Guest network**: turn one port into a separate network for visitors (plug a Wi-Fi access point into it). Guests get internet but can't see your devices or the router settings. Turning it off puts everything back.
 - **Block sites and apps**: 9 ready-made services (YouTube, Facebook, TikTok, Netflix, Snapchat, adult sites, torrents, gambling, crypto mining) or any domain, and test whether a site is really blocked. Blocks apply to every device on the network.
 - **Updates**: see whether a newer RouterOS is available and install it, with a backup first.
@@ -115,6 +116,20 @@ Give the router a strong password (16 or more characters, not used anywhere else
 
 (Make up your own; don't copy this one.)
 
+## Internet per PC: details
+
+Open **Internet per PC** (Expert mode: **Internet Lines**). Every internet line has a card with its state; **Name** gives it a name such as "Fiber". Click a line next to a PC to use it, and pick its **Backup** beside it. Clicking the line that is now the backup swaps the two. **Automatic** gives the choice back to the router.
+
+- **A PC only uses the lines you chose.** If its line and its backup are both down, it has no internet; it never moves to a third line by itself.
+- **Failure means "no internet", not just "cable out".** The router pings a public address through each line and switches when it stops answering, usually within about 20 seconds. It switches back by itself.
+- **The router does the work.** The rules stay on the MikroTik and keep working when XploBox is closed. They are tagged `xplobox-line`, and **Set all to automatic** removes them.
+- **Changing a line ends that PC's open connections**, so a call or video restarts.
+- **IPv6 is not controlled.** If your network has IPv6, that traffic keeps using the automatic line. The page tells you when this applies.
+- **Name lookups** answered by the router itself use the automatic line.
+- **VPN**: a user you choose a line for gets a fixed VPN address. A tunnel to a host *name* can't be tied to a line; use the other side's IP address.
+- **Port forwards** are answered through the line they came in on.
+- The ping addresses are public DNS servers (Cloudflare, Quad9, AdGuard, OpenDNS and similar). While the feature is on, each one is reached only through its own line.
+
 ## Settings
 
 For an install from source: the installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\.xplobox\xplobox.env`). Change them, then stop and start XploBox. The Windows program uses its own options (`XploBox.exe --help`); the `XPLOBOX_…` settings also work there as Windows environment variables.
@@ -189,15 +204,18 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 <td><img src="screenshots/05-dhcp.png" width="420"/><br><sub>Devices: pause, rename, reserve</sub></td>
 </tr>
 <tr>
+<td><img src="screenshots/26-internet-per-pc.png" width="420"/><br><sub>Internet per PC: line and backup</sub></td>
+<td><img src="screenshots/06-wan.png" width="420"/><br><sub>WAN and load balancing</sub></td>
+</tr>
+<tr>
 <td><img src="screenshots/25-guest-network.png" width="420"/><br><sub>Guest network</sub></td>
 <td><img src="screenshots/03-firewall.png" width="420"/><br><sub>Firewall and site blocking</sub></td>
 </tr>
 <tr>
-<td><img src="screenshots/06-wan.png" width="420"/><br><sub>WAN and load balancing</sub></td>
 <td><img src="screenshots/04-vpn.png" width="420"/><br><sub>VPN: WireGuard, L2TP, PPTP</sub></td>
+<td><img src="screenshots/24-settings.png" width="420"/><br><sub>Settings and RouterOS updates</sub></td>
 </tr>
 <tr>
-<td><img src="screenshots/24-settings.png" width="420"/><br><sub>Settings and RouterOS updates</sub></td>
 <td><img src="screenshots/16-terminal.png" width="420"/><br><sub>RouterOS terminal</sub></td>
 </tr>
 </table>

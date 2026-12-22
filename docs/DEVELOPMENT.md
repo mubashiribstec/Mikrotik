@@ -15,6 +15,7 @@ Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try eve
 | Command | What it checks |
 |---|---|
 | `npm test` | Unit tests (parsers, escaping, plans) and API tests against the mock router, including the exact commands sent |
+| (part of `npm test`) `test/unit/contract.test.js` | Every request the page makes has a server route that reads every field it sends |
 | `npm run test:e2e` | Playwright logs in through the login page and opens every screen in Simple and Expert mode on a desktop and a phone. Any page or console error fails. External hosts are blocked |
 | `npm run lint` | ESLint over the server, scripts, tests and the compiled `dist/app.js` (catches undefined variables in the page) |
 

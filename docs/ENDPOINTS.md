@@ -75,7 +75,7 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/network/traceroute` | host → IP | |
 | `POST /api/netwatch/add` | host → ipv4, interval → duration, up/downScript → text (≤4000), comment → text | |
 | `POST /api/netwatch/remove` | id → id, host → ipv4 | id+host check |
-| `POST /api/nat/port-forward` | ports → port, internalIp → ipv4, protocol → oneOf, wanInterface → name, comment → text (≤100) | limited to the WAN list when there is no interface |
+| `POST /api/nat/port-forward` | ports → port, internalIp → ipv4, protocol → tcp, udp or tcp+udp, wanInterface → name, comment → text (≤100) | both rules or none; limited to the WAN list when there is no interface |
 | `POST /api/vlans/add` | name → name, vlanId → int 1–4094, interface → name, comment → text | |
 | `POST /api/vlans/remove` | name → name | existence check |
 | `POST /api/address-lists/add` | list → name, address → addrOrRange/hostname, comment → text | |
@@ -84,6 +84,9 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/firewall/service/toggle` | serviceId → known service, blockMethod → oneOf, applyTo must be `all` | rollback (items 3, 6, 7) |
 | `POST /api/firewall/block-domain` | domain → hostname | full-domain L7 (item 3) |
 | `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
+| `POST /api/internet-lines/assign` | target.type → oneOf, target.id → must be one the router has now, primary/backup → one of the router's own lines or null | undo when a step fails |
+| `POST /api/internet-lines/remove-all` | none | removes only `xplobox-line` items |
+| `POST /api/internet-lines/label` | name → name (existing interface), label → text (≤40) | |
 | `POST /api/wan/apply-lb` etc. | names and weights only | plan with rollback (item 5) |
 | `POST /api/devices/pause`, `/rename` | mac → mac, ip → ipv4, name → text (≤60) | |
 | `POST /api/access/allowed-ip/add` | address → addrOrRange, comment → text (≤60) | 409 if already listed |

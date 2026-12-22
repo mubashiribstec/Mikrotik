@@ -1,8 +1,31 @@
 # Changelog
 
-## Unreleased (safety round, 21 Dec 2026)
+## 2.1.0 (22 Dec 2026)
 
-Work on `claude/debug-mikrotik-connection-28O00`; nothing merged or released. Item numbers
+### New
+- **Internet per PC**: choose the internet line and the backup line for every PC with one click. Also for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds (IPsec, L2TP, SSTP, OpenVPN, PPTP, WireGuard, GRE, IPIP, EoIP). Works on RouterOS 6 and 7. Failover has not been tried on a real router yet.
+- Internet lines can have a name.
+- The WAN screen and dashboard show the real traffic of each line (it always said 0 %).
+
+### Fixed
+- **Port forwards** could not be created from the Port Forwards screen: the page and the server used different names. UDP and "tcp+udp" now work.
+- **Multi-WAN with FastTrack** (on in MikroTik's default firewall): balanced connections jumped back to the main line. They are now kept out of FastTrack. A line without internet is also no longer used as another line's backup.
+- **Pause internet, guest network and other "first" rules** could be refused on a router with FastTrack.
+- **API logins**: Reserve address did nothing; removing or pausing a scheduled task, changing a user's password and removing a VPN user failed; ping and traceroute came back empty; VPN servers always showed as off; exporting settings returned nothing and said OK (it now explains that it needs SSH). Old-style logins (before RouterOS 6.43) work again.
+- **WireGuard** peers always said "never" for the last handshake. **Wi-Fi** names and client counts were empty on RouterOS 7. **Scripts** could be missing.
+- **Internet traffic** was counted once per interface it passed, so two or three times.
+- An internet line's old static route could hide the gateway its provider gives now.
+- A lost connection no longer looks like an empty list.
+- Hotspot and PPPoE users showed "Online" when they were not connected.
+- Removing something asked twice on seven screens.
+- Phones: tables show a label with each value, and the DNS, WAN, port forward and home screens fit.
+
+### Maintenance
+- ESLint 10. New tests: page and server use the same fields; every screen and change gives the same result over SSH and API.
+
+## 2.0.0 safety round (21 Dec 2026)
+
+Item numbers
 refer to the owner's prompt; details and evidence are in `docs/SUGGESTIONS.md`.
 
 ### Safety (P0)

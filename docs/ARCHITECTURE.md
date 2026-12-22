@@ -12,6 +12,7 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 |---|---|
 | `server-enhanced.js` | Express 5 server: login/sessions, REST API, WebSocket push, RouterOS command building |
 | `xplobox-api-integrated.html` | The whole web app (React 18 JSX in one file) |
+| `lib/internet-lines.js` | Main and backup internet line per device and VPN |
 | `build.js` | Compiles the JSX ahead of time into `dist/` (no CDN, no in-browser Babel) |
 | `test/mock-router.js` | A fake RB5009 over SSH used by all tests |
 | `install.sh`, `start.sh`, `stop.sh`, `uninstall.sh` | Linux/macOS install and run |
@@ -36,7 +37,9 @@ RouterOS's normal `print` output is a column table that is hard to parse reliabl
 
 - `rosPrint(conn, menu, { where })`: `print terse` over SSH (one `key=value` line per item, parsed by `parseTerse`) or a structured `/print` over the API. Returns an array of objects with flag fields (`disabled`, `running`, `dynamic`, …).
 - `rosPrintSafe`: same, but returns `[]` if the menu doesn't exist on this RouterOS version.
-- `printRows`: `rosPrint` with a fallback to the old column parser.
+- `printRows`: `rosPrint` with a fallback to the old column parser. A menu the router doesn't have gives an empty list; a lost connection throws, so a screen never shows "nothing here" when the router could not be asked.
+
+The API has no scripting and no `/export`. `:put [find …]`, `:put [get …]` and `print count-only` are answered from a print; exports are refused with an explanation. `test/api/fuzz.test.js` checks that every screen and every change gives the same result over SSH and over the API.
 
 ## Changing the router
 
@@ -45,6 +48,19 @@ All values put into commands are either validated (`rosToken`, `normMac`, IP reg
 Larger changes (Quick Setup, health fixes, guest network) are built as **plans**: a list of steps, each with commands. The same plan is shown to the user as a preview and then run by `runSetupCmd`, which understands `okIf` (an "already exists" message is fine), `fallback` (try another syntax) and `optional`. Everything XploBox creates carries a comment tag (`xplobox-setup`, `xplobox-guest`, `xplobox-pause-<MAC>`, `xplobox-svc-…`) so it can be found and removed again. A text export is saved as a snapshot before big changes (Backup → Config diff).
 
 Items created by older NetForge versions (`netforge-…` tags) are shown and removed as if they had the new tag (`legacyAwareExecute`).
+
+## Internet line per device and VPN
+
+`lib/internet-lines.js`, tag `xplobox-line`. Nothing is stored in XploBox; the state is read back from the tags.
+
+1. Each line gets a public **probe address** with a `/32` route through that line's gateway (`scope=10`).
+2. Each (line, backup) pair in use gets a routing table: a default route through the main line's probe (distance 1), one through the backup's probe (distance 2), both with `target-scope=11 check-gateway=ping`, and a blackhole (distance 250) so a line nobody chose is never used.
+3. An address list per pair holds the devices. Mangle marks their connections and routes. Traffic to local networks is left alone.
+4. Connections from the internet are answered through the line they came in on.
+5. FastTrack ignores route marks, so accept rules for the marked connections go before the FastTrack rule.
+6. DHCP lines get a lease script that keeps the probe route on the current gateway. An owner's own script is never overwritten.
+
+RouterOS 6 uses `routing-mark=` and `type=blackhole` instead of routing tables. Every change has an undo list, and changes on one router run one after the other. FastTrack shows a built-in counter rule at the top of the filter and mangle lists; nothing can be placed before it, so "first" means the first rule that isn't dynamic (`placeBefore`).
 
 ## The web page
 
