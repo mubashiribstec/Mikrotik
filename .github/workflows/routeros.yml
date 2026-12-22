@@ -1,0 +1,39 @@
+name: RouterOS (virtual router)
+
+# Runs XploBox against MikroTik's free virtual router (CHR) in a virtual machine.
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chr:
+    name: RouterOS ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [stable, 7.16.2, 6.49.18]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 unzip
+      - name: Start RouterOS
+        run: |
+          v="${{ matrix.version }}"
+          if [ "$v" = stable ]; then v="$(curl -fsSL https://upgrade.mikrotik.com/routeros/NEWESTa7.stable | cut -d' ' -f1)"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          test/chr/boot.sh "$v" "$RUNNER_TEMP/chr"
+      - name: Ask RouterOS how it behaves
+        run: node test/chr/probe.js
+      - name: Console of the virtual router
+        if: failure()
+        run: sudo tail -c 4000 "$RUNNER_TEMP/chr/serial.log" || true
