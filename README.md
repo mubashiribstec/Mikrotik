@@ -31,7 +31,7 @@ You need a computer on the same network as your MikroTik: Windows, Linux, macOS,
 
 > **Not published yet.** These files are built and tested automatically but there is no public release. Until there is one, use *Windows: from source* below, or, signed in to GitHub, open **Actions → Windows build**, choose the latest run and download the file under *Artifacts*.
 
-1. Download **`XploBox-Setup.exe`** and double-click it. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**: the same program without installing.)
+1. Download **`XploBox-Setup.exe`** (about 28 MB) and double-click it. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**, about 99 MB: the same program without installing.)
 2. Windows shows **"Windows protected your PC"**, because XploBox is not code-signed. Click **More info → Run anyway**. To be sure the file is the real one, compare it with `SHA256SUMS.txt` from the same place: `certutil -hashfile XploBox-Setup.exe SHA256`.
 3. XploBox opens in your browser. A small window stays open while it runs; **close that window to stop XploBox**.
 

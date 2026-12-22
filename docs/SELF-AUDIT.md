@@ -36,6 +36,10 @@ Three rounds, as the owner's prompt asks. Everything was tested against the mock
 | Failed backup shown as "skipped (not supported on this router)" in Quick Setup | Shows what the router said |
 | Every link and anchor in the README and docs, dead buttons, "coming soon" texts | None broken or left |
 
+## Windows build
+
+[Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.
+
 ## What this audit can't show
 
 No real MikroTik, no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).
