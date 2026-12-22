@@ -200,7 +200,11 @@ test('assistant: set up, ask, plan, edit, approve, undo, manual commands', async
     const plan = page.getByRole('region', { name: 'Plan' });
     await plan.getByText('Nothing has been changed yet.').waitFor();
     assert.ok(!(await page.locator('.xb-ai').innerText()).includes('"operations"'));
-    if (process.env.SHOT_DIR) { await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-plan.png` }); }
+    if (process.env.SHOT_DIR) {
+      await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-plan.png` });
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light')); await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-plan-light.png` });
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+    }
     await plan.getByRole('button', { name: 'Edit' }).click();
     await plan.getByLabel(/^external port/).fill('9443');
     await plan.getByRole('button', { name: 'Update plan' }).click();
