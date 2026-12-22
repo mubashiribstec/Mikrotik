@@ -1,0 +1,41 @@
+# Self-audit before handover (21–22 Dec 2026)
+
+Three rounds, as the owner's prompt asks. Everything was tested against the mock router only.
+
+## Round 1: the diff against the prompt, item by item
+
+| Found | Result |
+|---|---|
+| Item 1 `/api/discover` can't require a login: it's used on the login page | Stopped with evidence (`SUGGESTIONS.md` C); the network gets 401, this computer is allowed |
+| Item 20e: the workflow can't be started by hand while it isn't on the default branch (GitHub's rule), and merging is not allowed | It runs on every push that changes packaging files; that run is the dry run |
+| Item 20a: `postject` (last released 2023) would have been a new dependency | Not used: Node 26 has `--build-sea` built in |
+| README still said XploBox stores nothing secret, which stopped being true with the AI key | New table of everything that is stored |
+| Item 21b over the RouterOS API: the settings can't be exported first | Changes are refused there; asking still works |
+
+## Round 2: trying to break it
+
+| Attack | Result |
+|---|---|
+| Hostile text in every field of all 78 changing routes (2,004 requests) | Nothing left its quotes. Now a permanent test (`test/api/fuzz.test.js`) |
+| Router refuses every change, one valid request per route | **3 false successes found and fixed**: RouterOS update, turning services off, Quick Setup's status. Permanent test |
+| Reading the code around those three | **2 more fixed**: guest network claimed "Nothing was left changed" unchecked; Quick Setup page showed "Settings saved" after a server error if the router's address was changing |
+| WireGuard interface with a space in its name | **Fixed**: the name was sent without quotes |
+| Port already in use | **Fixed**: the server crashed instead of explaining |
+| 69 inputs against the terminal check, most hiding a dangerous command (`"$([…])"`, `do={}`, `:execute`, abbreviations, line breaks) | Every input that would run one was caught |
+| AI: unknown operation, wrong values, other login's plan, changed router, second command after `;` | Refused. The last check was added in this round |
+| AI key on Windows | **Fixed**: Windows protection failed when XploBox was started from PowerShell 7 and fell back to the weaker method (the settings page would have shown that honestly) |
+| Exe: copied alone into an empty folder, `HOST=0.0.0.0` and a bad `NODE_OPTIONS` set, port taken, two starts at once, killed and restarted | Works; stays on this computer only |
+
+## Round 3: fresh eyes
+
+| Found | Result |
+|---|---|
+| Windows section told people to download files that aren't published | Says so, and where to get the test build |
+| A Windows console pauses the program while text is selected | Explained under Troubleshooting; tray icon suggested (B19) |
+| `--lan` for the Windows program was missing from the LAN section | Added |
+| Failed backup shown as "skipped (not supported on this router)" in Quick Setup | Shows what the router said |
+| Every link and anchor in the README and docs, dead buttons, "coming soon" texts | None broken or left |
+
+## What this audit can't show
+
+No real MikroTik, no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).

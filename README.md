@@ -83,7 +83,7 @@ Windows program: run the new `XploBox-Setup.exe`. From source: download the new 
 
 ### LAN mode (phones and other computers)
 
-By default only the computer running XploBox can open it. To use it from a phone, install with `./install.sh --lan` or `install.bat -Lan` (or set `HOST=0.0.0.0`), then open the "On your network" address the installer prints, for example `http://192.168.88.10:4444`.
+By default only the computer running XploBox can open it. To use it from a phone, install with `./install.sh --lan` or `install.bat -Lan` (or set `HOST=0.0.0.0`; Windows program: start it with `XploBox.exe --lan` each time, and allow it when Windows Firewall asks), then open the "On your network" address the installer prints, for example `http://192.168.88.10:4444`.
 
 **Warning: anyone on this network can see the router password while you log in over HTTP.** XploBox shows this warning on the login page whenever it is opened over plain HTTP from another device. Only use LAN mode on a network where you trust every device, or turn on HTTPS:
 
@@ -177,8 +177,9 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 | "only offers old SSH encryption" | Turn on **Old RouterOS (6.x) compatibility**, or update RouterOS and run `/ip ssh set strong-crypto=yes`. |
 | Phone can't open XploBox | XploBox is local-only by default: install with `--lan` / `-Lan` (read the warning first), then use the "On your network" address. On Windows, run `install.bat -Lan` once as administrator. |
 | "XploBox does not answer to the host name …" | You opened it by a name XploBox doesn't know. Use the IP address, or add the name to `XPLOBOX_ALLOWED_HOSTS` in the settings file. |
-| "Port 4444 is already in use" | Install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
-| XploBox doesn't start | Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
+| "Port 4444 is already in use" | The Windows program takes the next free port by itself. From source: install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
+| The Windows program stops answering | If you clicked inside its window, Windows pauses it while text is selected: click the window and press **Esc**. |
+| XploBox doesn't start | Windows program: read the message in its window. Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows from source: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
 
 ## Screens
 
