@@ -34,6 +34,8 @@
       --page: #070c18;
       --sidebar: rgba(7,11,20,0.35);
       --sunken: rgba(0,0,0,0.25);
+      --chart-1: #338ced;
+      --chart-2: #e76624;
       color-scheme: dark;
     }
     [data-theme="light"] {
@@ -57,6 +59,8 @@
       --page: #F3F5FA;
       --sidebar: rgba(255,255,255,0.65);
       --sunken: rgba(15,23,42,0.045);
+      --chart-1: #257de0;
+      --chart-2: #f47230;
       color-scheme: light;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -373,7 +377,7 @@ class WebSocketManagerClass {
         // 4001: the server ended this session (logout elsewhere, or it expired). Don't retry.
         if (ev && ev.code === 4001) {
           this.closed = true;
-          if (/expired/i.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:session-expired'));
+          if (/expired/i.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:session-expired', { detail: this.sessionId }));
           return;
         }
         if (!this.closed) this.attemptReconnect();
@@ -436,6 +440,7 @@ const API = {
   wsManager: null,
 
   initWebSocket(sessionId) {
+    if (this.wsManager && this.wsManager.sessionId !== sessionId) { this.wsManager.close(); this.wsManager = null; } // another router
     if (!this.wsManager) {
       this.wsManager = new WebSocketManagerClass(sessionId);
     }
@@ -478,6 +483,8 @@ const API = {
     if (sessionId) {
       headers['x-session-id'] = sessionId;
     }
+    // The router gets a timer that takes a risky change back unless it is kept (see UndoBanner).
+    if (method !== 'GET' && Prefs.get('safeUndo', true)) headers['X-Safe-Undo'] = '1';
 
     let response;
     try {
@@ -489,8 +496,10 @@ const API = {
     }
     window.dispatchEvent(new CustomEvent('xplobox:online'));
 
-    if (response.status === 401) {
-      window.dispatchEvent(new CustomEvent('xplobox:session-expired'));
+    if (response.headers.get('X-Undo')) window.dispatchEvent(new CustomEvent('xplobox:undo'));
+
+    if (response.status === 401 && sessionId) {
+      window.dispatchEvent(new CustomEvent('xplobox:session-expired', { detail: sessionId }));
       throw new Error('Session expired. Please login again.');
     }
 
@@ -692,6 +701,20 @@ const API = {
   getInternetLines(sessionId) { return this.call(sessionId, '/api/internet-lines'); },
   assignInternetLine(sessionId, target, primary, backup) { return this.call(sessionId, '/api/internet-lines/assign', { method: 'POST', body: JSON.stringify({ target, primary, backup }) }); },
   removeInternetLines(sessionId) { return this.call(sessionId, '/api/internet-lines/remove-all', { method: 'POST', body: '{}' }); },
+  getUndo(sessionId) { return this.call(sessionId, '/api/undo'); },
+  startUndo(sessionId, minutes) { return this.call(sessionId, '/api/undo/start', { method: 'POST', body: JSON.stringify({ minutes }) }).then(r => { window.dispatchEvent(new CustomEvent('xplobox:undo')); return r; }); },
+  keepChange(sessionId) { return this.call(sessionId, '/api/undo/keep', { method: 'POST', body: '{}' }); },
+  undoChange(sessionId) { return this.call(sessionId, '/api/undo/now', { method: 'POST', body: '{}' }); },
+  getMonitor(sessionId) { return this.call(sessionId, '/api/monitor'); },
+  saveMonitor(sessionId, settings) { return this.call(sessionId, '/api/monitor/settings', { method: 'POST', body: JSON.stringify(settings) }); },
+  getQuality(sessionId, hours) { return this.call(sessionId, `/api/monitor/quality?hours=${hours}`); },
+  enableLineChecks(sessionId) { return this.call(sessionId, '/api/monitor/enable-checks', { method: 'POST', body: '{}' }); },
+  speedTest(sessionId, line) { return this.call(sessionId, '/api/monitor/speed-test', { method: 'POST', body: JSON.stringify({ line }) }); },
+  getUsage(sessionId, period) { return this.call(sessionId, `/api/usage${period ? `?period=${period}` : ''}`); },
+  setDataLimit(sessionId, body) { return this.call(sessionId, '/api/usage/limit', { method: 'POST', body: JSON.stringify(body) }); },
+  getBedtimes(sessionId) { return this.call(sessionId, '/api/devices/schedules'); },
+  setBedtime(sessionId, body) { return this.call(sessionId, '/api/devices/schedule', { method: 'POST', body: JSON.stringify(body) }); },
+  getSummary(sessionId) { return this.call(sessionId, '/api/summary'); },
   labelInternetLine(sessionId, name, label) { return this.call(sessionId, '/api/internet-lines/label', { method: 'POST', body: JSON.stringify({ name, label }) }); },
 
   async reserveDhcpIp(sessionId, mac, ip) {
@@ -1130,10 +1153,10 @@ const ASelect = ({ value, onChange, children, disabled = false, style: styleProp
 );
 
 const AToggleRow = ({ label, sub, on, onChange }) => (
-  <div onClick={() => onChange && onChange(!on)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 9, cursor: 'pointer', userSelect: 'none' }}>
+  <div role="switch" aria-checked={!!on} aria-label={label} tabIndex={0} onClick={() => onChange && onChange(!on)} onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (onChange) onChange(!on); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 9, cursor: 'pointer', userSelect: 'none' }}>
     <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ fontSize: 12.5, fontWeight: 500 }}>{label}</div>
-      <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{sub}</div>
+      <div style={{ fontSize: 11, color: A.textFaint, lineHeight: 1.45 }}>{sub}</div>
     </div>
     <div style={{ width: 32, height: 18, borderRadius: 999, background: on ? A.accent : 'rgba(var(--ink),0.1)', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}>
       <div style={{ width: 14, height: 14, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: on ? 16 : 2, transition: 'left 0.2s' }} />
@@ -1215,6 +1238,7 @@ const ATopBar = ({ title, sub, right }) => (
 const NAV_ITEMS = [
   { label: 'Quick Setup',       page: 'QuickSetup',   sub: 'guided · 2 minutes',    icon: 'M3 8l3 3 7-7M2 14h12', simple: ['Quick Setup', 'set up internet in 2 min'] },
   { label: 'Dashboard',         page: 'Dashboard',    sub: 'overview',              icon: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z', simple: ['Home', 'is everything OK?'] },
+  { label: 'Routers',           page: 'Routers',      sub: 'all logins',            icon: 'M2 3h12v4H2zM2 9h12v4H2zM4.500 5h.1M4.500 11h.1', simple: ['My routers', 'all in one window'] },
   { label: 'Fix access',        page: 'FixAccess',    sub: 'ip · ssh · firewall',   icon: 'M10 2a4 4 0 0 0-3.800 5.200L2 11.400V14h2.600l4.200-4.200A4 4 0 1 0 10 2z', simple: ['Fix access', 'log in normally again'], macOnly: true },
   { label: 'AI Assistant',      page: 'AI',           sub: 'ask · plan · approve',  icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6zM13 11v4M11 13h4', simple: ['AI helper', 'ask or set up by chat'] },
   { label: 'Interfaces',        page: 'Interfaces',   sub: 'ethernet · sfp',        icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
@@ -1225,6 +1249,8 @@ const NAV_ITEMS = [
   { label: 'VLANs',            page: 'VLANs',        sub: 'virtual · 802.1q',      icon: 'M2 4h12M2 8h12M2 12h12M5 2v12M9 2v12M13 2v12' },
   { label: 'WAN & Load Balance',page: 'WAN',          sub: 'pcc · nth · failover',  icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c-2 3-2 7 0 12' },
   { label: 'Internet Lines',    page: 'Lines',        sub: 'wan per device · vpn',  icon: 'M2 4h4c3 0 3 8 6 8h2M2 12h4c1.200 0 1.900-1.200 2.500-2.700M9.500 6.500C10 5 10.800 4 12 4h2M12 2l2 2-2 2M12 10l2 2-2 2', simple: ['Internet per PC', 'pick line and backup'] },
+  { label: 'Internet Quality',  page: 'Quality',      sub: 'history · speed · alerts', icon: 'M1 14h14M3 11V8M6.500 11V5M10 11V7M13.500 11V2', simple: ['Internet quality', 'failures · speed · alerts'] },
+  { label: 'Data Use',          page: 'Usage',        sub: 'per device · limits',   icon: 'M8 2v8M5 7l3 3 3-3M2 13h12', simple: ['Data use', 'who uses how much'] },
   { label: 'Firewall',          page: 'Firewall',     sub: 'rules · L7 · NAT',      icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z', simple: ['Block websites', 'parental controls'] },
   { label: 'Bandwidth',         page: 'Bandwidth',    sub: 'simple queue · pcq',    icon: 'M1 12l3-6 3 3 3-6 3 3 2-4', simple: ['Speed limits', 'per device'] },
   { label: 'DHCP & Clients',    page: 'Clients',      sub: 'leases · arp',          icon: 'M11 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14s-1-5 4-5M14 14s1-5-4-5', simple: ['Connected devices', 'who is online'] },
@@ -1244,19 +1270,33 @@ const NAV_ITEMS = [
   { label: 'Settings',          page: 'Settings',     sub: 'preferences · theme',   icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 6v4M8 10v.5', simple: ['Settings', 'alerts · preferences'] },
 ];
 
-const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode, onToggleMode }) => (
+const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogout, alertCount, simpleMode, onToggleMode }) => {
+  const list = useRouters();
+  const [pick, setPick] = React.useState(false);
+  const mine = list.find(s => s.sessionId === sessionId) || {};
+  const others = list.filter(s => s.sessionId !== sessionId);
+  React.useEffect(() => { if (sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model })).catch(() => {}); }, [sessionId, !mine.name]);
+  return (
   <aside style={{ width: 232, flex: '0 0 232px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', background: 'var(--sidebar)', overflow: 'hidden' }}>
     {/* Device info card */}
     <div style={{ padding: '14px 14px 10px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '6px 8px', borderRadius: 9, background: A.surface, border: `1px solid ${A.border}` }}>
+      <button type="button" aria-expanded={pick} aria-label="Change router" onClick={() => setPick(!pick)} style={{ width: '100%', textAlign: 'start', cursor: 'pointer', color: A.text, display: 'flex', alignItems: 'center', gap: 9, padding: '6px 8px', borderRadius: 9, background: A.surface, border: `1px solid ${A.border}` }}>
         <div style={{ width: 26, height: 26, borderRadius: 7, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
           <XploBoxMark size={14} color="#fff" />
         </div>
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{router?.model || 'MikroTik Router'}</div>
+          <div style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{mine.name || router?.model || 'MikroTik Router'}</div>
           <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{router?.host || '—'}</div>
         </div>
-      </div>
+        <span style={{ flex: 1 }} />
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true" style={{ color: A.textFaint, flexShrink: 0 }}><path d={pick ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'} /></svg>
+      </button>
+      {pick && (
+        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {others.map(o => <button key={o.sessionId} type="button" onClick={() => { setPick(false); onOpen(o); }} style={{ textAlign: 'start', padding: '8px 10px', borderRadius: 8, border: `1px solid ${A.border}`, background: 'transparent', color: A.text, fontSize: 12.5, cursor: 'pointer', overflowWrap: 'anywhere' }}>{o.name || o.host}<div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{o.host}</div></button>)}
+          <button type="button" onClick={() => { setPick(false); onAdd(); }} style={{ textAlign: 'start', padding: '8px 10px', borderRadius: 8, border: `1px dashed ${A.borderStrong}`, background: 'transparent', color: 'var(--accent-text)', fontSize: 12.5, cursor: 'pointer' }}>Add a router</button>
+        </div>
+      )}
     </div>
 
     {/* Search bar */}
@@ -1287,7 +1327,7 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
         const label = simpleMode && item.simple ? item.simple[0] : item.label;
         const sub   = simpleMode && item.simple ? item.simple[1] : item.sub;
         return (
-          <div key={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
+          <div key={item.page} data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isActive ? A.accent : A.textFaint }}>
               <path d={item.icon} />
             </svg>
@@ -1319,7 +1359,8 @@ const ASidebar = ({ active, router, onNavigate, onLogout, alertCount, simpleMode
       </div>
     </div>
   </aside>
-);
+  );
+};
 
 // ========== ALERT SYSTEM ==========
 
@@ -1696,7 +1737,8 @@ const FixAccessScreen = ({ sessionId, router, onNavigate, onLogout }) => {
   );
 };
 
-const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
+const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
+  const open = useRouters();
   const [host, setHost] = React.useState('192.168.88.1');
   const [port, setPort] = React.useState('22');
   const [username, setUsername] = React.useState('admin');
@@ -1837,6 +1879,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
         }));
       } catch {}
       API.initWebSocket(sid); // background — no blocking
+      for (const old of Routers.add({ sessionId: sid, host: at, port: connPort, username, connectionType: connType, ts: Date.now() })) API.logout(old.sessionId).catch(() => {});
       if (saveCredentials) {
         saveRecent({ name: deviceLabel, host: at, port: connPort, username, timestamp: Date.now() });
       }
@@ -1899,6 +1942,10 @@ const LoginScreen = ({ setPage, setSessionId, setRouter }) => {
             </div>
           </div>
 
+          {open.length > 0 && <div style={{ marginBottom: 18, flexShrink: 0 }}>
+            <div style={{ fontSize: 11, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600, marginBottom: 10 }}>Open now</div>
+            {open.map(s => <button key={s.sessionId} type="button" onClick={() => onOpen(s)} style={{ width: '100%', textAlign: 'start', padding: '10px 12px', marginBottom: 6, borderRadius: 10, cursor: 'pointer', background: A.accentSoft, border: `1px solid ${A.border}`, color: A.text, fontSize: 13, fontWeight: 500 }}><span>Go back to</span>{' '}<b>{s.name || s.host}</b></button>)}
+          </div>}
           <div style={{ fontSize: 11, color: A.textFaint, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600, marginBottom: 10 }}>Recent connections</div>
 
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', minHeight: 0 }}>
@@ -3268,7 +3315,7 @@ const FirewallScreen = ({ sessionId }) => {
             <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 6 }}>Who is affected</div>
             <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5 }}>
               Blocks apply to <b>every device</b> on your network, all the time. The router answers DNS the same way for everyone, so a block can't be limited to some devices or some hours.
-              To limit one device or set a schedule, use <b>Devices → Pause</b>.
+              For one device, use <b>Devices</b>: Pause internet, or Bedtime for fixed hours.
             </div>
           </ACard>
         </div>
@@ -3500,6 +3547,12 @@ const ClientsScreen = ({ sessionId }) => {
   const [busy, setBusy]       = React.useState('');   // mac of the row being changed
   const [edit, setEdit]       = React.useState(null); // { kind: 'rename'|'reserve', client, value }
   const [saving, setSaving]   = React.useState(false);
+  const [beds, setBeds]       = React.useState(null);  // { schedules, clock }
+  const [bedFor, setBedFor]   = React.useState(null);  // the device whose bedtime is open
+
+  const loadBeds = React.useCallback(async () => { try { setBeds(await API.getBedtimes(sessionId)); } catch (e) { UI.loadError('bedtimes', e); } }, [sessionId]);
+  React.useEffect(() => { loadBeds(); const iv = setInterval(loadBeds, 60000); return () => clearInterval(iv); }, [loadBeds]);
+  const bedOf = (c) => (beds && beds.schedules.find(s => s.mac === String(c.mac || '').toUpperCase())) || null;
 
   const load = React.useCallback(async () => {
     try { const d = await API.getDhcpClients(sessionId); setClients(Array.isArray(d) ? d : []); setError(''); }
@@ -3581,6 +3634,8 @@ const ClientsScreen = ({ sessionId }) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 14, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nameOf(c)}</span>
                 {c.paused && <APill tone="warn">Paused</APill>}
+                {c.limited && <APill tone="warn">Data limit reached</APill>}
+                {bedOf(c) && <APill tone={bedOf(c).activeNow ? 'warn' : 'dim'}><span>{bedOf(c).activeNow ? 'Bedtime now' : 'Bedtime'}</span> <span dir="ltr">{bedOf(c).from}–{bedOf(c).to}</span>{bedOf(c).days.length < 7 && <span> · {daysText(bedOf(c).days)}</span>}</APill>}
                 {c.static && <APill tone="accent">Reserved</APill>}
                 {c.blocked && <APill tone="bad">Blocked</APill>}
               </div>
@@ -3593,13 +3648,16 @@ const ClientsScreen = ({ sessionId }) => {
               <ABtn kind={c.paused ? 'primary' : 'secondary'} disabled={busy === c.mac} onClick={() => togglePause(c)}>
                 {busy === c.mac ? '…' : c.paused ? 'Resume' : 'Pause internet'}
               </ABtn>
+              <ABtn kind="ghost" onClick={() => setBedFor(c)}>Bedtime</ABtn>
               <ABtn kind="ghost" onClick={() => setEdit({ kind: 'rename', client: c, value: c.hostname || c.deviceName || '' })}>Rename</ABtn>
               {!c.static && <ABtn kind="ghost" onClick={() => setEdit({ kind: 'reserve', client: c, value: c.ip || '' })}>Reserve address</ABtn>}
             </div>
           </div>
         ))}
       </ACard>
-      <div style={{ fontSize: 11, color: A.textFaint }}>Pausing blocks internet for one device with a firewall rule. Renaming and reserving keep the device's address the same from now on.</div>
+      <div style={{ fontSize: 11, color: A.textFaint }}>Pausing blocks internet for one device with a firewall rule. Bedtime does it by itself at fixed hours. Renaming and reserving keep the device's address the same from now on.</div>
+
+      {bedFor && <BedtimeModal sessionId={sessionId} device={bedFor} current={bedOf(bedFor)} clock={beds && beds.clock} onClose={() => setBedFor(null)} onSaved={() => { setBedFor(null); loadBeds(); }} />}
 
       {edit && (
         <div onClick={() => setEdit(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
@@ -6976,7 +7034,7 @@ const SETTINGS_NAV = [
 // ========== NOTIFICATIONS PANEL ==========
 
 const NotificationsPanel = ({ sessionId }) => {
-  const [cfg, setCfg] = React.useState({ type:'none', telegram:{token:'',chatId:''}, webhook:{url:''}, thresholds:{cpu:90,memory:95}, events:{cpuHigh:true,memHigh:true,wanDown:true} });
+  const [cfg, setCfg] = React.useState({ type:'none', telegram:{token:'',chatId:''}, webhook:{url:''}, thresholds:{cpu:90,memory:95}, events:{wanDown:true,newDevice:true,dataLimit:true,cpuHigh:true,memHigh:true} });
   const [saving, setSaving] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
   const [msg, setMsg] = React.useState('');
@@ -7052,7 +7110,7 @@ const NotificationsPanel = ({ sessionId }) => {
           </div>
           <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16, marginBottom: 14 }}>
             <div style={{ fontSize: 11, color: C.textMuted, fontWeight: 600, marginBottom: 10 }}>EVENTS</div>
-            {[['cpuHigh','🔥 CPU High'],['memHigh','💾 Memory High'],['wanDown','🌐 WAN Down']].map(([k,l]) => (
+            {[['wanDown','Internet line fails, switches or comes back'],['newDevice','A new device joins the network'],['dataLimit','A device reaches its data limit'],['cpuHigh','Processor is very busy'],['memHigh','Memory is almost full']].map(([k,l]) => (
               <label key={k} style={{ display:'flex', alignItems:'center', gap:10, marginBottom:8, cursor:'pointer', fontSize:13 }}>
                 <input type="checkbox" checked={!!cfg.events[k]} onChange={e => setCfg(c => ({...c, events:{...c.events, [k]:e.target.checked}}))} />
                 {l}
@@ -7084,6 +7142,548 @@ const NotificationsPanel = ({ sessionId }) => {
         )}
       </div>
       </fieldset>
+    </div>
+  );
+};
+
+// ========== SAFE UNDO ==========
+// The router takes a risky change back by itself unless "Keep" is pressed (lib/safe-undo.js).
+const UndoBanner = ({ sessionId }) => {
+  const [st, setSt] = React.useState(null);   // { pending, last }
+  const [left, setLeft] = React.useState(null);
+  const [busy, setBusy] = React.useState('');
+  const [lost, setLost] = React.useState(false);
+  const seen = React.useRef({ pending: false, last: 0 });
+
+  const load = React.useCallback(async () => {
+    try {
+      const d = await API.getUndo(sessionId);
+      const was = seen.current;
+      // The clock ran out while this page was open: say what happened.
+      if (was.pending && !d.pending && d.last && d.last.result === 'undone' && d.last.at !== was.last) UI.toast(`Undone: ${d.last.label}. The old settings are back.`, 'warn');
+      seen.current = { pending: !!d.pending, last: d.last ? d.last.at : 0 };
+      setSt(d); setLost(false); setLeft(d.pending ? d.pending.secondsLeft : null);
+      return d;
+    } catch (e) { setLost(true); return null; }
+  }, [sessionId]);
+
+  React.useEffect(() => {
+    load();
+    const now = () => load();
+    window.addEventListener('xplobox:undo', now);
+    return () => window.removeEventListener('xplobox:undo', now);
+  }, [load]);
+  const pending = st && st.pending;
+  React.useEffect(() => {
+    if (!pending) return;
+    const tick = setInterval(() => setLeft(s => (s === null ? s : Math.max(0, s - 1))), 1000);
+    const poll = setInterval(load, 10000);
+    return () => { clearInterval(tick); clearInterval(poll); };
+  }, [!!pending, load]);
+  React.useEffect(() => { if (left === 0) { const t = setTimeout(load, 4000); return () => clearTimeout(t); } }, [left, load]);
+
+  if (!pending) return null;
+  const act = async (what) => {
+    if (what === 'undo' && pending.restarts && !(await UI.confirm('The router loads the settings from before the change and restarts. The internet is off for about 2 minutes, and you log in again.', { title: 'Undo and restart the router?', okLabel: 'Undo and restart' }))) return;
+    setBusy(what);
+    try {
+      const r = what === 'keep' ? await API.keepChange(sessionId) : await API.undoChange(sessionId);
+      UI.toast(r.message, 'good');
+      seen.current = { pending: false, last: 0 };
+      setSt({ pending: null, last: null });
+      if (what === 'undo') window.dispatchEvent(new CustomEvent('xplobox:refresh'));
+    } catch (e) { UI.toast(e.message, 'bad'); load(); }
+    setBusy('');
+  };
+  const clock = left === null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  return (
+    <div role="status" className="xb-note" style={{ flex: '0 0 auto', padding: '10px 16px', borderBottom: `1px solid ${A.border}`, background: 'rgba(59,130,246,0.12)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
+      <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+        <div style={{ fontWeight: 600, color: A.text }}>Does everything still work?{clock && <span dir="ltr" style={{ fontFamily: A.mono, marginInlineStart: 8, color: 'var(--accent-text)' }}>{clock}</span>}</div>
+        <div style={{ color: A.textDim, marginTop: 2, lineHeight: 1.45, overflowWrap: 'anywhere' }}>
+          <span>{pending.label}</span>{'. '}
+          <span>{pending.restarts ? 'If you do nothing, the router goes back to the old settings and restarts.' : 'If you do nothing, the router goes back to the old settings.'}</span>
+          {lost && <b style={{ color: 'var(--warn-text)' }}>{' '}XploBox can't reach the router now. Wait: it puts the old settings back by itself.</b>}
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <ABtn kind="secondary" disabled={!!busy} onClick={() => act('undo')}>{busy === 'undo' ? 'Undoing…' : 'Undo now'}</ABtn>
+        <ABtn kind="primary" disabled={!!busy} onClick={() => act('keep')}>{busy === 'keep' ? 'Saving…' : 'Keep the change'}</ABtn>
+      </div>
+    </div>
+  );
+};
+
+// For work XploBox can't judge, such as commands in the terminal.
+const SafeUndoStart = ({ sessionId }) => {
+  const [minutes, setMinutes] = React.useState('10');
+  const [busy, setBusy] = React.useState(false);
+  const start = async () => {
+    setBusy(true);
+    try { await API.startUndo(sessionId, Number(minutes)); UI.toast('Safe undo is on. Press “Keep the change” when you are happy.', 'good'); } catch (e) { UI.toast(e.message, 'bad'); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <ASelect value={minutes} onChange={e => setMinutes(e.target.value)} aria-label="Time before the undo" style={{ width: 130 }}>
+        <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option>
+      </ASelect>
+      <ABtn kind="secondary" disabled={busy} onClick={start}>{busy ? 'Saving a backup…' : 'Start safe undo'}</ABtn>
+    </div>
+  );
+};
+
+// ========== CHART WITH TIME ==========
+const roundUp = (v, base = 10) => {
+  if (!(v > 0)) return 1;
+  let unit = 1; if (base === 1024) while (v / unit >= 1024) unit *= 1024;
+  const x = v / unit, p = 10 ** Math.floor(Math.log10(x));
+  return unit * ([1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= x) || 10 * p);
+};
+// points: [{ at, a, b… }], series: [{ key, label, color }]. type: line (one series over time) or
+// bars (stacked, one bar per point). Hover, touch or arrow keys show the values; the table has them all.
+const TimeChart = ({ label, points, series, type = 'line', from, to, gap = 0, fmt, fmtTime, base = 10, height = 140, onPick, picked }) => {
+  const box = React.useRef(null);
+  const [w, setW] = React.useState(600);
+  const [hot, setHot] = React.useState(null);
+  React.useEffect(() => {
+    const el = box.current; if (!el) return;
+    const size = () => setW(Math.max(160, el.clientWidth));
+    size();
+    const ro = window.ResizeObserver ? new window.ResizeObserver(size) : null; if (ro) ro.observe(el);
+    return () => ro && ro.disconnect();
+  }, []);
+  const L = 52, R = 8, T = 10, B = 20, W = w - L - R, H = height - T - B;
+  const total = (p) => series.reduce((a, s) => a + (p[s.key] || 0), 0);
+  const max = roundUp(Math.max(0, ...points.map(p => (type === 'bars' ? total(p) : Math.max(...series.map(s => p[s.key] || 0))))), base);
+  const step = W / Math.max(points.length, 1), barW = Math.max(2, Math.min(24, step - 2));
+  const x = (p, i) => (type === 'bars' ? L + step * (i + 0.5) : L + ((p.at - from) / Math.max(1, to - from)) * W);
+  const y = (v) => T + H - (v / max) * H;
+  const pick = (e) => {
+    const r = e.currentTarget.getBoundingClientRect(), px = e.clientX - r.left;
+    let best = null, d = Infinity;
+    points.forEach((p, i) => { const k = Math.abs(x(p, i) - px); if (k < d) { d = k; best = i; } });
+    setHot(best);
+  };
+  const onKey = (e) => {
+    const go = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (go) { e.preventDefault(); setHot(h => Math.min(points.length - 1, Math.max(0, h === null ? (go > 0 ? 0 : points.length - 1) : h + go))); }
+    if (e.key === 'Enter' && hot !== null && onPick) onPick(points[hot]);
+    if (e.key === 'Escape') setHot(null);
+  };
+  const path = (key) => {
+    let d = '', prev = null;
+    points.forEach((p, i) => { if (p[key] === null || p[key] === undefined) { prev = null; return; } d += `${prev && (!gap || p.at - prev.at <= gap) ? 'L' : 'M'}${x(p, i).toFixed(1)},${y(p[key]).toFixed(1)}`; prev = p; });
+    return d;
+  };
+  const alone = (key, i) => { const ok = (p) => p && p[key] !== null && p[key] !== undefined; const p = points[i]; return ok(p) && !(ok(points[i - 1]) && (!gap || p.at - points[i - 1].at <= gap)) && !(ok(points[i + 1]) && (!gap || points[i + 1].at - p.at <= gap)); };
+  const h = hot !== null ? points[hot] : null, hx = h ? x(h, hot) : 0;
+  const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor(W / 74))));
+  const axis = type === 'bars' ? points.map((p, i) => ({ at: x(p, i), text: fmtTime(p.at, true), show: i % every === 0 })).filter(t => t.show)
+    : Array.from({ length: Math.max(2, Math.min(7, Math.floor(W / 90) + 1)) }, (_, i, a) => { const f = i / (a.length - 1); return { at: L + f * W, text: fmtTime(from + f * (to - from), true), end: f === 0 ? 'start' : f === 1 ? 'end' : 'middle' }; });
+  return (
+    <div>
+      {series.length > 1 && (
+        <div style={{ display: 'flex', gap: 14, fontSize: 11.5, color: A.textDim, marginBottom: 4 }}>
+          {series.map(s => <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: s.color }} /><span>{s.label}</span></span>)}
+        </div>
+      )}
+      <div ref={box} dir="ltr" style={{ position: 'relative' }}>
+        <svg role="group" aria-label={label} tabIndex={0} width={w} height={height} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHot(null)} onBlur={() => setHot(null)} onKeyDown={onKey} onClick={() => { if (h && onPick) onPick(h); }} style={{ display: 'block', touchAction: 'pan-y', cursor: onPick ? 'pointer' : 'default' }}>
+          {[0, 0.5, 1].map(f => (
+            <g key={f}>
+              <line x1={L} x2={L + W} y1={y(max * f)} y2={y(max * f)} stroke="var(--border)" strokeWidth="1" />
+              <text x={L - 7} y={y(max * f) + 3.5} textAnchor="end" fontSize="10" fill="var(--text-faint)">{f === 0 ? '0' : fmt(max * f)}</text>
+            </g>
+          ))}
+          {axis.map((t, i) => <text key={i} x={t.at} y={height - 5} textAnchor={t.end || 'middle'} fontSize="10" fill="var(--text-faint)">{t.text}</text>)}
+          {type === 'bars' ? points.map((p, i) => {
+            let at = 0; const cx = x(p, i) - barW / 2, on = hot === i || picked === p.at;
+            const parts = series.filter(s => p[s.key] > 0);
+            return <g key={p.at} opacity={hot === null && picked === undefined ? 1 : on ? 1 : 0.6}>
+              {parts.map((s, k) => { const top = y(at + p[s.key]), bottom = y(at) - (k ? 2 : 0), hh = Math.max(1, bottom - top); at += p[s.key]; const r = k === parts.length - 1 ? Math.min(4, barW / 2, hh) : 0;
+                return <path key={s.key} fill={s.color} d={`M${cx},${top + hh}V${top + r}q0,${-r} ${r},${-r}h${barW - 2 * r}q${r},0 ${r},${r}V${top + hh}z`} />; })}
+            </g>;
+          }) : series.map(s => (
+            <g key={s.key}>
+              <path d={path(s.key)} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+              {points.map((p, i) => (alone(s.key, i) ? <circle key={p.at} cx={x(p, i)} cy={y(p[s.key])} r="3" fill={s.color} /> : null))}
+            </g>
+          ))}
+          {h && type === 'line' && <>
+            <line x1={hx} x2={hx} y1={T} y2={T + H} stroke="var(--border-strong)" />
+            {series.map(s => (h[s.key] === null || h[s.key] === undefined ? null : <circle key={s.key} cx={hx} cy={y(h[s.key])} r="4" fill={s.color} stroke="var(--modal)" strokeWidth="2" />))}
+          </>}
+        </svg>
+        {h && (
+          <div role="status" style={{ position: 'absolute', top: 0, left: Math.min(Math.max(4, hx + 10), w - 156), width: 150, pointerEvents: 'none', background: 'var(--modal)', border: `1px solid ${A.borderStrong}`, borderRadius: 8, padding: '7px 10px', fontSize: 11.5, boxShadow: '0 8px 24px rgba(0,0,0,0.3)', zIndex: 5 }}>
+            <div style={{ color: A.textDim, marginBottom: 3 }}>{fmtTime(h.at)}</div>
+            {series.map(s => <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 10, height: 2, background: s.color }} /><b style={{ color: A.text }}>{h[s.key] === null || h[s.key] === undefined ? '—' : fmt(h[s.key])}</b><span style={{ color: A.textDim }}>{s.label}</span></div>)}
+          </div>
+        )}
+      </div>
+      <details style={{ marginTop: 4, fontSize: 11.5, color: A.textDim }}>
+        <summary style={{ cursor: 'pointer' }}>Show as table</summary>
+        <div style={{ maxHeight: 220, overflow: 'auto', marginTop: 6 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontVariantNumeric: 'tabular-nums' }}>
+            <thead><tr>{['Time', ...series.map(s => s.label)].map(t => <th key={t} style={{ textAlign: 'start', padding: '3px 8px 3px 0', fontWeight: 600 }}>{t}</th>)}</tr></thead>
+            <tbody>{[...points].reverse().map(p => <tr key={p.at}><td style={{ padding: '3px 8px 3px 0' }}>{fmtTime(p.at)}</td>{series.map(s => <td key={s.key} style={{ padding: '3px 8px 3px 0' }}>{p[s.key] === null || p[s.key] === undefined ? '—' : fmt(p[s.key])}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  );
+};
+const two = (n) => String(n).padStart(2, '0');
+const hhmm = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+const dayText = (at) => { const d = new Date(at); return `${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]}`; };
+const ago = (at) => { const s = Math.max(0, (Date.now() - at) / 1000); return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : new Date(at).toDateString() === new Date().toDateString() ? hhmm(at) : `${dayText(at)} ${hhmm(at)}`; };
+
+// A choice shown as buttons in a row
+const ATabs = ({ label, options, value, onChange }) => (
+  <div role="radiogroup" aria-label={label} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+    {options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} style={{ padding: '7px 12px', borderRadius: 8, fontSize: 12, fontWeight: v === value ? 600 : 500, fontFamily: A.ui, cursor: 'pointer', border: `1px solid ${v === value ? A.accent : A.border}`, background: v === value ? A.accentSoft : 'transparent', color: v === value ? 'var(--accent-text)' : A.textDim }}>{text}</button>)}
+  </div>
+);
+// A small dialog with a form in it
+const AModal = ({ title, sub, onClose, onSubmit, children, footer, width = 380 }) => {
+  React.useEffect(() => { const k = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
+      <form role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); onSubmit(); }}
+        style={{ background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 22, width: `min(${width}px, 100%)`, maxHeight: '88vh', overflow: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
+        <div style={{ fontSize: 15, fontWeight: 600 }}>{title}</div>
+        {sub && <div style={{ fontSize: 12, color: A.textFaint, marginTop: 4 }}>{sub}</div>}
+        <div style={{ marginTop: 16 }}>{children}</div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 18, justifyContent: 'flex-end', flexWrap: 'wrap' }}>{footer}</div>
+      </form>
+    </div>
+  );
+};
+const ASubmit = ({ children, disabled }) => <button type="submit" disabled={disabled} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: A.accent, color: '#fff', fontWeight: 600, fontSize: 13, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 }}>{children}</button>;
+
+// ========== INTERNET QUALITY ==========
+// What XploBox saw while watching: failures, response time, speed tests, and what happened when.
+const QualityScreen = ({ sessionId, onNavigate }) => {
+  const mobile = useIsMobile();
+  const [view, setView] = React.useState(null);
+  const [q, setQ] = React.useState(null);
+  const [hours, setHours] = React.useState(24);
+  const [error, setError] = React.useState('');
+  const [busy, setBusy] = React.useState('');
+
+  const load = React.useCallback(async () => {
+    try { const [v, d] = await Promise.all([API.getMonitor(sessionId), API.getQuality(sessionId, hours)]); setView(v); setQ(d); setError(''); }
+    catch (e) { setError(e.message); }
+  }, [sessionId, hours]);
+  React.useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, [load]);
+
+  if (!view || !q) return <div style={{ flex: 1, padding: 20 }}>{error ? <AAlert tone="info">{error}</AAlert> : <><ASkeleton height={70} /><div style={{ height: 10 }} /><ASkeleton height={220} /></>}</div>;
+
+  const run = async (key, fn, done) => { setBusy(key); try { const r = await fn(); UI.toast(done ? done(r) : r.message, 'good'); await load(); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(''); };
+  const test = async (l) => {
+    if (!(await UI.confirm('The router downloads a file over this line for a few seconds and measures it. A fast line uses up to 50 MB of data.', { title: `Test the speed of ${l.label}?`, okLabel: 'Start the test', danger: false }))) return;
+    run(l.name, () => API.speedTest(sessionId, l.name), r => `${l.label}: ${r.mbps} Mbps`);
+  };
+  const long = hours > 48, fmtTime = (at, axis) => (axis ? (long ? dayText(at) : hhmm(at)) : `${dayText(at)}, ${hhmm(at)}`);
+  const names = [...new Set([...view.lines.map(l => l.name), ...Object.keys(q.lines)])];
+  const plain = view.lines.filter(l => l.checks !== 'internet');
+  const toneOf = (g) => (g >= 0.995 ? A.good : g >= 0.9 ? A.warn : A.bad);
+  const Strip = ({ points }) => {
+    const n = Math.min(mobile ? 30 : 60, Math.ceil((q.to - q.from) / 3600000)), size = (q.to - q.from) / n;
+    const cells = Array.from({ length: n }, (_, i) => { const a = q.from + i * size, ps = points.filter(p => p.at >= a - 1 && p.at < a + size - 1), c = ps.reduce((s, p) => s + p.checks, 0); return { a, share: c ? ps.reduce((s, p) => s + p.good, 0) / c : null }; });
+    return <div dir="ltr" role="img" aria-label="Working time" style={{ display: 'flex', gap: 2, height: 22 }}>{cells.map(c => <span key={c.a} title={`${fmtTime(c.a)}: ${c.share === null ? 'not watched' : `${(c.share * 100).toFixed(1)}%`}`} style={{ flex: 1, borderRadius: 2, background: c.share === null ? 'rgba(var(--ink),0.08)' : toneOf(c.share) }} />)}</div>;
+  };
+  const stat = (name, value) => <div style={{ minWidth: 88 }}><div style={{ fontSize: 17, fontWeight: 600, color: A.text }}>{value}</div><div style={{ fontSize: 11.5, color: A.textDim }}>{name}</div></div>;
+
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Internet quality</div>
+          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Failures, response time and speed of each internet line</div>
+        </div>
+        <ATabs label="Period" value={hours} onChange={setHours} options={[[24, '24 hours'], [168, '7 days'], [720, '30 days']]} />
+      </div>
+      {(error || view.problem) && <AAlert tone="warn">{error || view.problem}</AAlert>}
+      {plain.length > 0 && (
+        <AAlert tone="info" title="Check the internet, not only the cable">
+          <div style={{ marginBottom: 8 }}>For some lines XploBox only sees if the provider's box answers. With one small route per line on the router, it also sees when the internet behind the box is down.</div>
+          <ABtn kind="secondary" disabled={!!busy} onClick={() => run('checks', () => API.enableLineChecks(sessionId))}>{busy === 'checks' ? 'Adding…' : 'Turn on full checks'}</ABtn>
+        </AAlert>
+      )}
+
+      {names.length === 0 && <ACard pad={28}><div style={{ textAlign: 'center', color: A.textFaint, fontSize: 13 }}>XploBox has not seen an internet line yet. The first check takes about 20 seconds.</div></ACard>}
+      {names.map(name => {
+        const l = view.lines.find(x => x.name === name) || { name, label: name, gone: true }, points = q.lines[name] || [];
+        const checks = points.reduce((s, p) => s + p.checks, 0), good = points.reduce((s, p) => s + p.good, 0);
+        const withAvg = points.filter(p => p.avg !== null), avg = withAvg.length ? withAvg.reduce((s, p) => s + p.avg, 0) / withAvg.length : null;
+        const withLoss = points.filter(p => p.loss !== null), loss = withLoss.length ? withLoss.reduce((s, p) => s + p.loss, 0) / withLoss.length : null;
+        const speeds = q.speeds.filter(s => s.line === name), last = speeds[speeds.length - 1];
+        return (
+          <ACard key={name} pad={mobile ? 14 : 18}>
+            <div data-quality-line={name} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 15, fontWeight: 600, color: A.text }}>{l.label}</span>
+                {l.gone ? <APill>Not used now</APill> : <APill tone={l.ok === false ? 'bad' : l.ok ? 'good' : 'dim'}>{l.ok === false ? 'Not working' : l.ok ? 'Working' : 'Checking…'}</APill>}
+                {l.isDefault && <APill tone="accent">In use</APill>}
+              </div>
+              {!l.gone && <ABtn kind="secondary" disabled={!!busy || l.ok === false} onClick={() => test(l)}>{busy === name ? 'Testing…' : 'Test speed'}</ABtn>}
+            </div>
+            <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', margin: '14px 0' }}>
+              {stat('Worked', checks ? `${(good / checks * 100).toFixed(good === checks ? 0 : 1)}%` : '—')}
+              {stat('Response time', avg === null ? '—' : `${avg.toFixed(0)} ms`)}
+              {stat('Lost packets', loss === null ? '—' : `${loss.toFixed(1)}%`)}
+              {stat('Last speed test', last ? `${last.mbps} Mbps` : '—')}
+            </div>
+            {points.length > 0 && <>
+              <Strip points={points} />
+              <div style={{ fontSize: 11, color: A.textFaint, margin: '5px 0 14px' }}>Green: worked. Orange: short failures. Red: long failures. Grey: not watched.</div>
+              {withAvg.length > 0 && <>
+                <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 4 }}>Response time</div>
+                <TimeChart label={`Response time of ${l.label}`} points={points} series={[{ key: 'avg', label: 'average', color: 'var(--chart-1)' }]} from={q.from} to={q.to} gap={3600000 * 1.5} fmt={v => `${Math.round(v * 10) / 10} ms`} fmtTime={fmtTime} />
+              </>}
+            </>}
+            {speeds.length > 1 && <div style={{ marginTop: 14 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 4 }}>Speed tests</div>
+              <TimeChart label={`Speed tests of ${l.label}`} type="bars" height={120} points={speeds.map(s => ({ at: s.at, mbps: s.mbps }))} series={[{ key: 'mbps', label: 'download', color: 'var(--chart-1)' }]} fmt={v => `${Math.round(v * 10) / 10} Mbps`} fmtTime={fmtTime} />
+            </div>}
+          </ACard>
+        );
+      })}
+
+      <ACard pad={mobile ? 14 : 18}>
+        <div style={{ fontSize: 14, fontWeight: 600, color: A.text }}>What happened</div>
+        <div style={{ fontSize: 12, color: A.textFaint, margin: '2px 0 10px' }}>Line failures, new devices and data limits</div>
+        {view.events.length === 0 ? <div style={{ fontSize: 12.5, color: A.textFaint, padding: '10px 0' }}>Nothing yet. That is good news.</div>
+          : <div style={{ maxHeight: 340, overflow: 'auto' }}>{view.events.map((e, i) => (
+            <div key={`${e.at}-${i}`} style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: i ? `1px solid ${A.border}` : 'none', fontSize: 12.5 }}>
+              <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 99, flexShrink: 0, background: { good: A.good, bad: A.bad, warn: A.warn }[e.tone] || A.accent }} />
+              <span style={{ flex: 1, minWidth: 0, color: A.text, overflowWrap: 'anywhere' }}>{e.text}</span>
+              <span style={{ color: A.textFaint, fontSize: 11.5, whiteSpace: 'nowrap' }}>{ago(e.at)}</span>
+            </div>))}</div>}
+      </ACard>
+
+      <ACard pad={mobile ? 14 : 18}>
+        <div style={{ fontSize: 14, fontWeight: 600, color: A.text, marginBottom: 10 }}>Messages on your phone</div>
+        <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, marginBottom: 12 }}>{view.notifications === 'none' ? 'XploBox can send a Telegram message when a line fails or comes back.' : 'XploBox sends you a message when a line fails, switches or comes back.'}</div>
+        <div style={{ marginBottom: 12 }}><ABtn kind={view.notifications === 'none' ? 'primary' : 'secondary'} onClick={() => { Prefs.set('settingsSection', 'notifications'); onNavigate('Settings'); }}>{view.notifications === 'none' ? 'Set up Telegram' : 'Change messages'}</ABtn></div>
+        <AToggleRow label="Keep watching after I log out" sub="XploBox keeps your login in memory until it is closed. It is never saved on disk." on={view.settings.keepWatching} onChange={v => run('keep', () => API.saveMonitor(sessionId, { keepWatching: v }), () => (v ? 'XploBox keeps watching after you log out' : 'XploBox stops watching when you log out'))} />
+        <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 10, lineHeight: 1.5 }}>XploBox can only watch while it runs. If this computer is off, or if every line is down, a message comes later or not at all.</div>
+      </ACard>
+    </div>
+  );
+};
+
+// ========== DATA USE ==========
+const UsageScreen = ({ sessionId }) => {
+  const mobile = useIsMobile();
+  const [period, setPeriod] = React.useState(''); // '' = this month, YYYY-MM or YYYY-MM-DD
+  const [d, setD] = React.useState(null);
+  const [error, setError] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [edit, setEdit] = React.useState(null); // { mac, name, gb, action, has }
+
+  const load = React.useCallback(async () => { try { setD(await API.getUsage(sessionId, period)); setError(''); } catch (e) { setError(e.message); } }, [sessionId, period]);
+  React.useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, [load]);
+
+  if (!d) return <div style={{ flex: 1, padding: 20 }}>{error ? <AAlert tone="info">{error}</AAlert> : <><ASkeleton height={70} /><div style={{ height: 10 }} /><ASkeleton height={220} /></>}</div>;
+
+  const setCounting = async (on) => {
+    if (!on && !(await UI.confirm('XploBox stops counting. What it counted so far stays.', { title: 'Stop counting data use?', okLabel: 'Stop counting', danger: false }))) return;
+    setBusy(true); try { await API.saveMonitor(sessionId, { usage: on }); await load(); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(false);
+  };
+  const save = async (remove) => {
+    setBusy(true);
+    try { const r = await API.setDataLimit(sessionId, remove ? { mac: edit.mac, remove: true } : { mac: edit.mac, gb: Number(edit.gb), action: edit.action }); UI.toast(r.message, 'good'); setEdit(null); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
+    setBusy(false);
+  };
+  const total = d.up + d.down, nameOf = (x) => x.name || x.ip || x.mac, day = d.period.length === 10;
+  const at = (s) => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd || 1, 12).getTime(); };
+  const monthName = (m) => { const [y, n] = m.split('-').map(Number); return `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][n - 1]} ${y}`; };
+  const month = d.period.slice(0, 7), days = d.days.filter(x => x.day.startsWith(month)).map(x => ({ at: at(x.day), day: x.day, down: x.down, up: x.up }));
+  const months = [...new Set([d.month, ...d.months])], most = Math.max(1, ...d.devices.map(x => x.up + x.down));
+  const size = (n) => (n ? fmtBytes(n) : '0');
+
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Data use</div>
+          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>How much internet each device uses, by day and month</div>
+        </div>
+        {d.counting && <ABtn kind="ghost" disabled={busy} onClick={() => setCounting(false)}>Stop counting</ABtn>}
+      </div>
+      {error && <AAlert tone="warn">{error}</AAlert>}
+      {!d.counting && (
+        <ACard pad={22}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: A.text }}>Counting is off</div>
+          <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.55, margin: '6px 0 14px', maxWidth: 620 }}>XploBox reads the router's list of open connections every few seconds and adds up the data per device. It counts only while XploBox runs, so the total can be lower than your provider's.</div>
+          <ABtn kind="primary" disabled={busy} onClick={() => setCounting(true)}>Start counting</ABtn>
+        </ACard>
+      )}
+      {(d.counting || d.devices.length > 0) && <>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <ASelect value={month} onChange={e => setPeriod(e.target.value === d.month ? '' : e.target.value)} aria-label="Month" style={{ width: 180 }}>{months.map(m => <option key={m} value={m}>{monthName(m)}</option>)}</ASelect>
+          {day ? <ABtn kind="secondary" onClick={() => setPeriod(month === d.month ? '' : month)}>Show the whole month</ABtn> : <ABtn kind="secondary" onClick={() => setPeriod(d.today)}>Today</ABtn>}
+          {day && <APill tone="accent">{dayText(at(d.period))}</APill>}
+        </div>
+        <ACard pad={mobile ? 14 : 18}>
+          <div style={{ display: 'flex', gap: 26, flexWrap: 'wrap', marginBottom: days.length ? 14 : 0 }}>
+            {[['Total', total], ['Download', d.down], ['Upload', d.up]].map(([n, v]) => <div key={n}><div style={{ fontSize: 20, fontWeight: 600, color: A.text }}>{size(v)}</div><div style={{ fontSize: 11.5, color: A.textDim }}>{n}</div></div>)}
+          </div>
+          {days.length > 0 && <TimeChart label="Data use by day" type="bars" base={1024} points={days} picked={day ? at(d.period) : undefined} onPick={p => setPeriod(p.day === d.period ? (month === d.month ? '' : month) : p.day)}
+            series={[{ key: 'down', label: 'Download', color: 'var(--chart-1)' }, { key: 'up', label: 'Upload', color: 'var(--chart-2)' }]} fmt={size} fmtTime={t => dayText(t)} />}
+        </ACard>
+        <ACard pad={0}>
+          {d.devices.length === 0 ? <div style={{ padding: 28, textAlign: 'center', color: A.textFaint, fontSize: 13 }}>Nothing counted yet. The first numbers come after about a minute.</div>
+            : d.devices.map((x, i) => {
+              const sum = x.up + x.down, l = x.limit;
+              return (
+                <div key={x.mac} data-usage-row={x.mac} style={{ display: 'flex', flexDirection: mobile ? 'column' : 'row', alignItems: mobile ? 'stretch' : 'center', gap: mobile ? 8 : 16, padding: '12px 16px', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+                  <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{nameOf(x)}</span>
+                      {l && l.paused && <APill tone="warn">Paused: limit reached</APill>}
+                      {l && !l.paused && l.used >= l.gb * 1024 ** 3 && <APill tone="warn">Over the limit</APill>}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono, marginTop: 2 }}>{[x.ip, x.mac].filter(Boolean).join(' · ')}</div>
+                  </div>
+                  <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, gap: 8 }}>
+                      <b style={{ color: A.text }}>{size(sum)}</b>
+                      <span style={{ color: A.textDim }}><span dir="ltr">↓ {size(x.down)} · ↑ {size(x.up)}</span></span>
+                    </div>
+                    <div style={{ height: 6, borderRadius: 4, background: 'rgba(var(--ink),0.08)', marginTop: 5, overflow: 'hidden' }}><div style={{ width: `${Math.max(sum ? 1 : 0, sum / most * 100)}%`, height: '100%', borderRadius: 4, background: 'var(--chart-1)' }} /></div>
+                    {l && <div style={{ fontSize: 11.5, color: A.textDim, marginTop: 5 }}><span>Limit this month</span>: <span dir="ltr">{size(l.used)} / {l.gb} GB</span></div>}
+                  </div>
+                  <ABtn kind="ghost" onClick={() => setEdit({ mac: x.mac, name: nameOf(x), gb: l ? String(l.gb) : '20', action: l ? l.action : 'alert', has: !!l })}>{l ? 'Change limit' : 'Set limit'}</ABtn>
+                </div>
+              );
+            })}
+        </ACard>
+        <div style={{ fontSize: 11.5, color: A.textFaint, lineHeight: 1.5 }}>Counted only while XploBox runs and watches this router. Data between two devices at home is not counted.</div>
+      </>}
+      {edit && (
+        <AModal title="Data limit per month" sub={edit.name} onClose={() => setEdit(null)} onSubmit={() => save(false)} footer={<>
+          {edit.has && <ABtn kind="danger" disabled={busy} onClick={(e) => { e.preventDefault(); save(true); }}>Remove limit</ABtn>}
+          <ABtn kind="secondary" onClick={(e) => { e.preventDefault(); setEdit(null); }}>Cancel</ABtn><ASubmit disabled={busy || !(Number(edit.gb) >= 0.1)}>{busy ? 'Saving…' : 'Save'}</ASubmit></>}>
+          <ALabeledField label="GB per month" type="number" value={edit.gb} onChange={e => setEdit({ ...edit, gb: e.target.value })} />
+          <div style={{ fontSize: 12, fontWeight: 500, margin: '16px 0 8px' }}>When the limit is reached</div>
+          <ChoiceList value={edit.action} onChange={v => setEdit({ ...edit, action: v })} options={[{ id: 'alert', label: 'Only tell me', sub: 'A line in “What happened”, and a message if you set it up' }, { id: 'pause', label: 'Pause the internet', sub: 'Until the next month, or until you change the limit' }]} />
+        </AModal>
+      )}
+    </div>
+  );
+};
+
+// ========== BEDTIME ==========
+const WEEK = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+const daysText = (days) => (days.length === 7 ? 'every day' : ['mon', 'tue', 'wed', 'thu', 'fri'].every(x => days.includes(x)) && days.length === 5 ? 'Monday to Friday' : WEEK.filter(([k]) => days.includes(k)).map(([, t]) => t).join(', '));
+const BedtimeModal = ({ sessionId, device, current, clock, onClose, onSaved }) => {
+  const [from, setFrom] = React.useState(current ? current.from : '22:00');
+  const [to, setTo] = React.useState(current ? current.to : '07:00');
+  const [days, setDays] = React.useState(current ? current.days : WEEK.map(d => d[0]));
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const save = async (remove) => {
+    setBusy(true); setError('');
+    try { const r = await API.setBedtime(sessionId, remove ? { mac: device.mac, remove: true } : { mac: device.mac, from, to, days }); UI.toast(r.message || (remove ? 'Bedtime removed' : 'Bedtime saved'), 'good'); (r.warnings || []).forEach(w => UI.toast(w, 'warn')); onSaved(); } catch (e) { setError(e.message); setBusy(false); }
+  };
+  const time = (label, value, set) => <label style={{ flex: 1, fontSize: 12, fontWeight: 500 }}><span>{label}</span><input type="time" required value={value} onChange={e => set(e.target.value)} style={{ display: 'block', width: '100%', marginTop: 6, padding: '9px 11px', background: A.surface, border: `1px solid ${A.borderStrong}`, borderRadius: 9, fontSize: 14, color: A.text, boxSizing: 'border-box' }} /></label>;
+  return (
+    <AModal title="Bedtime" sub={device.hostname || device.deviceName || device.ip} onClose={onClose} onSubmit={() => save(false)} footer={<>
+      {current && <ABtn kind="danger" disabled={busy} onClick={(e) => { e.preventDefault(); save(true); }}>Remove bedtime</ABtn>}
+      <ABtn kind="secondary" onClick={(e) => { e.preventDefault(); onClose(); }}>Cancel</ABtn><ASubmit disabled={busy || !days.length || from === to}>{busy ? 'Saving…' : 'Save'}</ASubmit></>}>
+      <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, marginBottom: 14 }}>This device has no internet between these times. The router does it, so it also works when XploBox is closed.</div>
+      <div style={{ display: 'flex', gap: 12 }}>{time('Internet off at', from, setFrom)}{time('Internet on at', to, setTo)}</div>
+      <div style={{ fontSize: 12, fontWeight: 500, margin: '16px 0 8px' }}>On these evenings</div>
+      <div role="group" aria-label="Days" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {WEEK.map(([k, t]) => { const on = days.includes(k); return <button key={k} type="button" aria-pressed={on} onClick={() => setDays(WEEK.map(d => d[0]).filter(x => (x === k ? !on : days.includes(x))))} style={{ padding: '8px 11px', borderRadius: 8, fontSize: 12, fontWeight: on ? 600 : 500, cursor: 'pointer', border: `1px solid ${on ? A.accent : A.border}`, background: on ? A.accentSoft : 'transparent', color: on ? 'var(--accent-text)' : A.textDim }}>{t}</button>; })}
+      </div>
+      {clock && (clock.wrong || !clock.known) && <div style={{ marginTop: 14 }}><AAlert tone="warn">The router's clock looks wrong ({clock.date} {clock.time}). Bedtime uses this clock. Set the right time first (Quick Setup does this).</AAlert></div>}
+      {clock && clock.otherZone && <div style={{ marginTop: 14 }}><AAlert tone="warn">The router's time zone ({clock.zone || 'not set'}) is not the one of this computer. On the router it is now {clock.time}.</AAlert></div>}
+      {error && <div style={{ marginTop: 14 }}><AAlert tone="error">{error}</AAlert></div>}
+    </AModal>
+  );
+};
+
+// ========== SEVERAL ROUTERS ==========
+// Every open login in this browser. The active one is also in xplobox_session (as before).
+const Routers = {
+  KEY: 'xplobox_sessions', TTL: 6 * 3600 * 1000,
+  list() { try { const l = JSON.parse(localStorage.getItem(this.KEY) || '[]'); return Array.isArray(l) ? l.filter(s => s && s.sessionId && Date.now() - s.ts < this.TTL) : []; } catch (e) { return []; } },
+  save(l) { try { localStorage.setItem(this.KEY, JSON.stringify(l)); } catch (e) {} window.dispatchEvent(new CustomEvent('xplobox:routers')); },
+  // Logging in to the same router again replaces the older login; returns it so it can be ended.
+  add(s) { const l = this.list(), same = l.filter(x => x.host === s.host && x.port === s.port && x.username === s.username && x.sessionId !== s.sessionId); const old = same[0]; this.save([...l.filter(x => !same.includes(x) && x.sessionId !== s.sessionId), { ...s, name: s.name || (old && old.name) || '' }]); return same; },
+  remove(id) { this.save(this.list().filter(s => s.sessionId !== id)); },
+  update(id, more) { const l = this.list(), s = l.find(x => x.sessionId === id); if (s && Object.keys(more).some(k => s[k] !== more[k])) { Object.assign(s, more); this.save(l); } },
+};
+const useRouters = () => {
+  const [list, setList] = React.useState(() => Routers.list());
+  React.useEffect(() => {
+    const on = (e) => { if (!e.key || e.key === Routers.KEY) setList(Routers.list()); };
+    window.addEventListener('xplobox:routers', on); window.addEventListener('storage', on);
+    return () => { window.removeEventListener('xplobox:routers', on); window.removeEventListener('storage', on); };
+  }, []);
+  return list;
+};
+
+const RoutersScreen = ({ sessionId, onOpen, onAdd, onClose }) => {
+  const mobile = useIsMobile();
+  const list = useRouters();
+  const [info, setInfo] = React.useState({}); // sessionId → summary or { error }
+  const ids = list.map(s => s.sessionId).join(' ');
+  React.useEffect(() => {
+    let live = true, timer = null;
+    const loop = async () => {
+      await Promise.all(Routers.list().map(async (s) => {
+        try { const d = await API.getSummary(s.sessionId); if (live) { setInfo(x => ({ ...x, [s.sessionId]: d })); Routers.update(s.sessionId, { name: d.name, model: d.model }); } }
+        catch (e) { if (live) setInfo(x => ({ ...x, [s.sessionId]: { ...(x[s.sessionId] || {}), error: e.message } })); }
+      }));
+      if (live) timer = setTimeout(loop, 15000);
+    };
+    loop();
+    return () => { live = false; clearTimeout(timer); };
+  }, [ids]);
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>My routers</div>
+          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Every MikroTik you are logged in to, in one window</div>
+        </div>
+        <ABtn kind="primary" onClick={onAdd}>Add a router</ABtn>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: 12 }}>
+        {list.map(s => {
+          const d = info[s.sessionId], active = s.sessionId === sessionId, bad = d && d.lines && d.lines.filter(l => !l.up).length;
+          return (
+            <ACard key={s.sessionId} pad={16} style={active ? { borderColor: A.accent } : undefined}>
+              <div data-router={s.host} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(d && d.name) || s.name || s.host}</div>
+                  <div style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono, overflowWrap: 'anywhere' }}>{[s.host, d && d.model].filter(Boolean).join(' · ')}</div>
+                </div>
+                {!d ? <APill>Checking…</APill> : d.error ? <APill tone="bad">No answer</APill> : bad ? <APill tone="warn">Line down</APill> : <APill tone="good">All good</APill>}
+              </div>
+              {d && d.error && <div style={{ fontSize: 12, color: 'var(--bad-text)', marginTop: 10, lineHeight: 1.45 }}>{d.error}</div>}
+              {d && d.lines && <>
+                <div style={{ display: 'flex', gap: 18, margin: '14px 0 10px', opacity: d.error ? 0.5 : 1 }}>
+                  {[['Processor', `${d.cpu}%`], ['Memory', `${d.memory}%`], ['Devices', d.devices]].map(([n, v]) => <div key={n}><div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>{v}</div><div style={{ fontSize: 11, color: A.textDim }}>{n}</div></div>)}
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minHeight: 24 }}>{d.lines.map(l => <APill key={l.name} tone={l.up ? 'good' : 'bad'}>{l.label}{l.isDefault ? ' ✓' : ''}</APill>)}</div>
+                <div style={{ fontSize: 11, color: A.textFaint, marginTop: 8 }}>RouterOS {d.version} · {d.uptime}</div>
+              </>}
+              <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+                {active ? <ABtn kind="secondary" disabled>Open now</ABtn> : <ABtn kind="primary" onClick={() => onOpen(s)}>Open</ABtn>}
+                <ABtn kind="ghost" onClick={() => onClose(s)}>Log out</ABtn>
+              </div>
+            </ACard>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 11.5, color: A.textFaint, lineHeight: 1.5 }}>Your passwords are not saved. After XploBox is closed, you log in to each router again.</div>
     </div>
   );
 };
@@ -7305,6 +7905,8 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
   const [themePref, setThemePref]         = React.useState(Theme.get());
   const [appVersion, setAppVersion]       = React.useState('');
   const setStartPage = (v) => { setStartPageState(v); Prefs.set('startPage', v); };
+  const [safeUndo, setSafeUndoState]      = React.useState(() => Prefs.get('safeUndo', true));
+  const setSafeUndo = (v) => { setSafeUndoState(v); Prefs.set('safeUndo', v); };
   const setConfirmDel = (v) => { setConfirmDelState(v); Prefs.set('confirmDestructive', v); };
   const setTheme = (v) => { setThemePref(v); Theme.set(v); };
   React.useEffect(() => { API.call(sessionId, '/api/app-info').then(d => setAppVersion(d.version || '')).catch(() => {}); }, [sessionId]);
@@ -7323,6 +7925,7 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
       (result.warnings || []).forEach(w => UI.toast(w, 'warn'));
       if (result.sessionId) {
         try { localStorage.setItem('xplobox_session', JSON.stringify({ sessionId: result.sessionId, host, port: result.connectionType === 'mac' ? null : parseInt(port) || 22, username, connectionType: result.connectionType, ts: Date.now() })); } catch {}
+        Routers.remove(sessionId); API.logout(sessionId).catch(() => {}); // the new login replaces this one
         setConnMsg('✓ Connected — reloading…');
         setTimeout(() => window.location.reload(), 1200);
       } else { setConnMsg('✗ Connection failed'); }
@@ -7369,6 +7972,10 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
             <ACard pad={16}>
               <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Safety</div>
               <AToggleRow label="Ask before removing things" sub="Rules, users, addresses, queues, VLANs…" on={confirmDel} onChange={setConfirmDel} />
+              <div style={{ height: 8 }} />
+              <AToggleRow label="Safe undo for risky changes" sub="After a change to addresses, routes, ports or the firewall you have 5 minutes to press Keep. Otherwise the router takes it back by itself." on={safeUndo} onChange={setSafeUndo} />
+              <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, margin: '14px 0 8px' }}>Before your own commands in the Terminal, or work in WinBox, start it by hand. XploBox saves a backup on the router first.</div>
+              <SafeUndoStart sessionId={sessionId} />
             </ACard>
           </>}
 
@@ -7711,6 +8318,8 @@ const RoutesScreen = ({ sessionId }) => {
   );
 };
 
+// A blocked name: "does not exist", or 0.0.0.0 in entries from older versions
+const dnsBlocked = (s) => String(s.type || '').toUpperCase() === 'NXDOMAIN' || s.address === '0.0.0.0';
 const DnsScreen = ({ sessionId }) => {
   const [dns, setDns]           = React.useState(null);
   const [statics, setStatics]   = React.useState([]);
@@ -7829,7 +8438,7 @@ const DnsScreen = ({ sessionId }) => {
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
                 <span style={{ fontSize: 12, fontFamily: A.mono, color: s.disabled ? A.textFaint : A.text }}>{s.name}</span>
-                <span style={{ fontSize: 11, fontFamily: A.mono, color: s.address === '0.0.0.0' ? A.bad : A.good }}>{s.address || '—'}</span>
+                <span style={{ fontSize: 11, fontFamily: A.mono, color: dnsBlocked(s) ? 'var(--bad-text)' : 'var(--good-text)' }}>{dnsBlocked(s) ? 'blocked' : s.address || '—'}</span>
                 <APill tone={s.matchSubdomain ? 'accent' : 'dim'}>{s.matchSubdomain ? 'yes' : 'no'}</APill>
                 <button onClick={() => handleRemoveStatic(s)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
               </ARow>
@@ -8671,28 +9280,44 @@ const App = () => {
 
   // Re-init WebSocket when session is restored from localStorage on page load
   React.useEffect(() => {
-    if (sessionId) {
-      API.initWebSocket(sessionId);
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!sessionId) return;
+    API.initWebSocket(sessionId);
+    if (!Routers.list().some(s => s.sessionId === sessionId)) { try { Routers.add(JSON.parse(localStorage.getItem('xplobox_session'))); } catch (e) {} }
+  }, [sessionId]);
 
   // Handle session expiry (401 from any API call)
   React.useEffect(() => {
-    const onExpired = () => {
+    const onExpired = (e) => {
+      if (e.detail) Routers.remove(e.detail);
+      if (e.detail && e.detail !== sessionId) return; // another router's login ended, not this one
       try { localStorage.removeItem('xplobox_session'); } catch {}
       if (API.wsManager) { try { API.wsManager.close(); } catch {} API.wsManager = null; }
       setSessionId(null); setRouter(null); setPage('Login');
     };
     window.addEventListener('xplobox:session-expired', onExpired);
     return () => window.removeEventListener('xplobox:session-expired', onExpired);
-  }, []);
+  }, [sessionId]);
 
   // Redirect to login if session is gone
   React.useEffect(() => {
     if (!sessionId && page !== 'Login') setPage('Login');
   }, [sessionId, page]);
 
+  // Show another router that is already logged in.
+  const openRouter = (s) => {
+    try { localStorage.setItem('xplobox_session', JSON.stringify(s)); } catch {}
+    API.initWebSocket(s.sessionId);
+    setAlerts([]); setSessionId(s.sessionId); setRouter({ host: s.host, port: s.port, username: s.username, connectionType: s.connectionType });
+    navigate(s.connectionType === 'mac' ? 'FixAccess' : 'Dashboard');
+  };
+  const closeRouter = async (s) => {
+    if (s.sessionId === sessionId) return handleLogout();
+    Routers.remove(s.sessionId);
+    try { await API.logout(s.sessionId); } catch {}
+  };
+
   const handleLogout = async () => {
+    Routers.remove(sessionId);
     try { localStorage.removeItem('xplobox_session'); } catch {}
     if (API.wsManager) {
       try { API.wsManager.close(); } catch {}
@@ -8705,7 +9330,7 @@ const App = () => {
   const renderScreen = () => {
     if (!sessionId && page !== 'Login') return null;
     switch (page) {
-      case 'Login':       return <LoginScreen setPage={setPage} setSessionId={setSessionId} setRouter={setRouter} />;
+      case 'Login':       return <LoginScreen setPage={setPage} setSessionId={setSessionId} setRouter={setRouter} onOpen={openRouter} />;
       case 'FixAccess':   return <FixAccessScreen sessionId={sessionId} router={router} onNavigate={navigate} onLogout={handleLogout} />;
       case 'QuickSetup':  return <QuickSetupScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'Dashboard':   return <DashboardScreen sessionId={sessionId} router={router} onNavigate={navigate} />;
@@ -8716,6 +9341,9 @@ const App = () => {
       case 'NAT':         return <NatScreen sessionId={sessionId} />;
       case 'WAN':         return <WANScreen sessionId={sessionId} />;
       case 'Lines':       return <LinesScreen sessionId={sessionId} />;
+      case 'Quality':     return <QualityScreen sessionId={sessionId} onNavigate={navigate} />;
+      case 'Usage':       return <UsageScreen sessionId={sessionId} />;
+      case 'Routers':     return <RoutersScreen sessionId={sessionId} onOpen={openRouter} onAdd={() => setPage('Login')} onClose={closeRouter} />;
       case 'Firewall':    return <FirewallScreen sessionId={sessionId} />;
       case 'Bandwidth':   return <BandwidthScreen sessionId={sessionId} />;
       case 'Clients':     return <ClientsScreen sessionId={sessionId} />;
@@ -8790,6 +9418,9 @@ const App = () => {
                   active={page}
                   router={router}
                   onNavigate={navigate}
+                  sessionId={sessionId}
+                  onOpen={openRouter}
+                  onAdd={() => { setDrawerOpen(false); setPage('Login'); }}
                   onLogout={handleLogout}
                   alertCount={alerts.length}
                   simpleMode={simpleMode}
@@ -8805,7 +9436,8 @@ const App = () => {
                 <ABtn kind="secondary" onClick={() => navigate('FixAccess')}>Fix access</ABtn>
               </div>
             )}
-            {renderScreen()}
+            <UndoBanner key={`undo-${sessionId}`} sessionId={sessionId} />
+            <React.Fragment key={sessionId}>{renderScreen()}</React.Fragment>
           </main>
         </div>
 

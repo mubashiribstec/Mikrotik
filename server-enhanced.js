@@ -376,6 +376,8 @@ class RouterConnection {
       client.on('close', () => {
         this.isConnected = false;
         this._connectPromise = null;
+        // A router that is still starting closes the connection without an error.
+        settle(reject, this.hostKeyProblem ? new HostKeyError(this.hostKeyProblem) : new Error('SSH Connection failed: the router closed the connection. It may still be starting; try again in a minute.'));
       });
 
       client.connect({
@@ -3070,7 +3072,7 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
     if (!['dns', 'mangle', 'layer7', 'comprehensive'].includes(blockMethod)) return res.status(400).json({ error: 'Unknown block method' });
     // Blocks are router-wide (DNS can't be scoped per device or per hour). Never silently
     // apply a "group" or "schedule" request to everyone.
-    if (applyTo !== 'all') return res.status(400).json({ error: 'Blocks apply to every device. For one device or a schedule, use Devices → Pause.' });
+    if (applyTo !== 'all') return res.status(400).json({ error: 'Blocks apply to every device. For one device, use Devices: Pause internet or Bedtime.' });
 
     const domains = BLOCK_SERVICE_DOMAINS[serviceId];
     if (!domains || domains.length === 0) {

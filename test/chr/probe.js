@@ -7,7 +7,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function connect() {
   return new Promise((resolve, reject) => {
     const c = new Client(); c.setMaxListeners(0);
-    c.on('ready', () => resolve(c)).on('error', reject);
+    c.on('ready', () => resolve(c)).on('error', reject).on('close', () => reject(new Error('closed'))); // a router that is still starting closes without an error
     c.connect({ host: '127.0.0.1', port: 2222, username: 'admin', password: '', readyTimeout: 8000, algorithms: { kex: { append: ['diffie-hellman-group14-sha1'] } } });
   });
 }
