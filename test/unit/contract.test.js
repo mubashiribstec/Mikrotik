@@ -1,0 +1,48 @@
+'use strict';
+// The page and the server must agree: every request the page makes has a route, and every field
+// it sends is read by that route. (The port forward screen once sent names nobody read.)
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const Babel = require('@babel/standalone');
+const root = path.join(__dirname, '../..');
+
+test('every request from the page matches a route and the fields it reads', () => {
+  const server = fs.readFileSync(path.join(root, 'server-enhanced.js'), 'utf8') + fs.readdirSync(path.join(root, 'lib')).filter(f => f.endsWith('.js')).map(f => fs.readFileSync(path.join(root, 'lib', f), 'utf8')).join('\n');
+  const routes = [...server.matchAll(/^\s*app\.(get|post|put|delete|patch)\('(\/api\/[^']+)'([\s\S]*?)(?=^\s*app\.(?:get|post|put|delete|patch|use)\(|^\/\/ =====|(?![\s\S]))/gm)].map(m => ({ method: m[1].toUpperCase(), parts: m[2].split('/'), src: m[3] }));
+  const html = fs.readFileSync(path.join(root, 'xplobox-api-integrated.html'), 'utf8');
+  const { ast } = Babel.transform(/<script type="text\/babel"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1], { presets: ['react'], ast: true, code: false, compact: false });
+
+  const calls = [];
+  const visit = (n) => {
+    if (!n || typeof n.type !== 'string') return;
+    if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.property.name === 'call') {
+      const [, u, o] = n.arguments;
+      const url = !u ? '' : u.type === 'StringLiteral' ? u.value : u.type === 'TemplateLiteral' ? u.quasis.map(q => q.value.raw).join(':x') : '';
+      if (url.startsWith('/api/')) {
+        const call = { parts: url.split('?')[0].split('/'), method: 'GET', fields: [] };
+        for (const p of (o && o.properties) || []) {
+          if (p.key && p.key.name === 'method') call.method = p.value.value;
+          const sent = p.key && p.key.name === 'body' && p.value.type === 'CallExpression' && p.value.arguments[0];
+          if (sent && sent.type === 'ObjectExpression') call.fields = sent.properties.filter(x => x.key).map(x => x.key.name || x.key.value);
+        }
+        calls.push(call);
+      }
+    }
+    for (const v of Object.values(n)) if (Array.isArray(v)) v.forEach(visit); else if (v && typeof v.type === 'string') visit(v);
+  };
+  visit(ast.program);
+  assert.ok(calls.length > 100, `${calls.length} calls found`);
+
+  const problems = [];
+  for (const c of calls) {
+    const name = `${c.method} ${c.parts.join('/')}`;
+    const route = routes.find(r => r.method === c.method && r.parts.length === c.parts.length && r.parts.every((s, i) => s.startsWith(':') || s === c.parts[i] || c.parts[i].includes(':x')));
+    if (!route) { problems.push(`${name}: no such route`); continue; }
+    if (/\(req\.body[,)]/.test(route.src)) continue; // handed to a builder as a whole
+    const unread = c.fields.filter(f => !new RegExp(`\\b${f}\\b`).test(route.src));
+    if (unread.length) problems.push(`${name}: the server never reads ${unread.join(', ')}`);
+  }
+  assert.deepEqual(problems, []);
+});

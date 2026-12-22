@@ -490,6 +490,7 @@ function apiAnswer(router, words) {
   if (words[0].includes(':')) return { trap: 'no such command prefix' };
   const args = words.slice(1).filter(w => w.startsWith('=')).map(w => { const i = w.indexOf('=', 1); return [w.slice(1, i), w.slice(i + 1)]; });
   if (action === 'ping') return { rows: [{ seq: '0', host: '1.1.1.1', time: '11ms', sent: '3', received: /packet-loss=100/.test(router.run(`/tool ping address=${Object.fromEntries(args).address}`)) ? '0' : '3', 'packet-loss': '0' }] };
+  if (action === 'print' && words.includes('=count-only=')) return { rows: [], ret: String((router.config[menu] || []).length) };
   if (action === 'print') {
     if (!router.config[menu]) { const t = router.run(`${menu} print`); return { rows: t ? [Object.fromEntries(t.split('\n').filter(l => l.includes(':')).map(l => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]))] : [] }; }
     router.run(`${menu} print`);
@@ -533,7 +534,7 @@ function startMockApi({ port = 0, host = '127.0.0.1', tls = null, router = null 
         } else if (router) {
           const a = apiAnswer(router, words);
           if (a.trap) sock.write(Buffer.concat([apiSentence(['!trap', `=message=${a.trap}`, ...t]), apiSentence(['!done', ...t])]));
-          else sock.write(Buffer.concat([...a.rows.map(row => apiSentence(['!re', ...Object.entries(row).map(([k, v]) => `=${k}=${v}`), ...t])), apiSentence(['!done', ...t])]));
+          else sock.write(Buffer.concat([...a.rows.map(row => apiSentence(['!re', ...Object.entries(row).map(([k, v]) => `=${k}=${v}`), ...t])), apiSentence(['!done', ...(a.ret ? [`=ret=${a.ret}`] : []), ...t])]));
         } else {
           sock.write(apiSentence(['!done', ...t]));
         }
@@ -547,7 +548,31 @@ function startMockApi({ port = 0, host = '127.0.0.1', tls = null, router = null 
   });
 }
 
-module.exports = { startMockRouter, startMockApi, tokenize };
+// An office with four internet lines, four PCs, a VPN server and VPN tunnels.
+function officeRouter(c) {
+  // Four internet lines: two DHCP, one PPPoE, one static.
+  c['/interface bridge port'] = c['/interface bridge port'].filter(p => !['sfp-sfpplus1', 'ether8', 'ether7'].includes(p.interface));
+  for (const i of c['/interface']) if (['sfp-sfpplus1', 'ether8', 'ether7'].includes(i.name)) i._flags = 'R';
+  c['/interface'].push({ _flags: 'R', name: 'pppoe-out1', type: 'pppoe-out', comment: 'Fiber' });
+  c['/interface pppoe-client'].push({ _flags: 'R', name: 'pppoe-out1', interface: 'ether7', user: 'x' });
+  c['/ip dhcp-client'].push({ interface: 'sfp-sfpplus1', 'add-default-route': 'yes', status: 'bound', address: '203.0.113.10/24', gateway: '203.0.113.1' });
+  c['/ip address'].push({ _flags: 'D', address: '203.0.113.10/24', network: '203.0.113.0', interface: 'sfp-sfpplus1' }, { address: '198.51.100.2/24', network: '198.51.100.0', interface: 'ether8' }, { _flags: 'D', address: '81.2.3.4/32', network: '81.2.3.1', interface: 'pppoe-out1' });
+  c['/ip route'].push({ 'dst-address': '0.0.0.0/0', gateway: '198.51.100.1', 'immediate-gw': '198.51.100.1%ether8', distance: '5' });
+  for (const i of ['sfp-sfpplus1', 'ether8']) c['/interface list member'].push({ list: 'WAN', interface: i });
+  c['/ip dhcp-server lease'].push({ _flags: 'D', address: '192.168.88.23', 'mac-address': 'AA:BB:CC:00:00:04', 'host-name': 'pc4', server: 'defconf', status: 'bound' });
+  // VPN server and tunnels
+  c['/ip pool'].push({ name: 'l2tp-pool', ranges: '10.1.0.10-10.1.0.20' });
+  c['/ppp profile'].push({ name: 'l2tp-profile', 'local-address': '10.1.0.1', 'remote-address': 'l2tp-pool' });
+  c['/ppp secret'].push({ name: 'boss home', service: 'l2tp', profile: 'l2tp-profile', password: 'x' }, { name: 'plain', service: 'l2tp', profile: 'default', password: 'x' });
+  c['/ppp active'] = [];
+  c['/interface wireguard'].push({ name: 'wg1' });
+  c['/interface wireguard peers'].push({ interface: 'wg1', 'public-key': 'P'.repeat(42) + 'A=', 'allowed-address': '10.0.0.2/32', comment: 'Phone' });
+  c['/ip ipsec peer'] = [{ name: 'branch', address: '192.0.2.50/32' }, { name: 'anyone', address: '0.0.0.0/0', passive: 'yes' }];
+  c['/ip ipsec mode-config'] = [];
+  c['/interface l2tp-client'] = [{ name: 'l2tp-hq', 'connect-to': 'vpn.example.com' }];
+}
+
+module.exports = { startMockRouter, startMockApi, officeRouter, tokenize };
 
 if (require.main === module) {
   const port = parseInt(process.argv[2], 10) || 2222;

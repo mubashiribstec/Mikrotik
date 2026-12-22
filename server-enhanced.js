@@ -724,11 +724,12 @@ class RouterOSAPIClient {
     const req = this.pending.get(tagWord.slice(5)); if (!req) return;
     const data = words.slice(1).filter(w => !w.startsWith('.tag='));
     if (type === '!re') { req.rows.push(data); }
-    else if (type === '!done') { clearTimeout(req.timer); req.resolve(req.rows); this.pending.delete(tagWord.slice(5)); }
+    else if (type === '!done') { clearTimeout(req.timer); if (data.length) req.rows.push(data); /* =ret= of an old-style login or count */ req.resolve(req.rows); this.pending.delete(tagWord.slice(5)); }
     else if (type === '!trap' || type === '!fatal') {
       clearTimeout(req.timer);
       const msg = (data.find(w => w.startsWith('=message=')) || '=message=unknown error').slice(9);
-      req.reject(new Error(msg)); this.pending.delete(tagWord.slice(5));
+      const e = new Error(msg); e.fromRouter = type === '!trap'; // the router answered: it doesn't know or allow this
+      req.reject(e); this.pending.delete(tagWord.slice(5));
     }
   }
 
@@ -778,6 +779,11 @@ class RouterAPIConnection {
       if (put && !!put[1] === !!put[5]) return await this._put(put);
       const echo = /^:put "([^"\\]*)"$/.exec(cmd.trim()); // "are you still there?"
       if (echo) { await this.client.sendCommand(['/system/identity/print']); return echo[1]; }
+      const counted = /^(\/[a-z0-9 /-]+?) print count-only$/.exec(cmd.trim());
+      if (counted) {
+        const rows = await this.client.sendCommand(['/' + counted[1].slice(1).split(/[/ ]+/).join('/') + '/print', '=count-only=']);
+        return (rows.flat().find(w => w.startsWith('=ret=')) || '=ret=0').slice(5);
+      }
       const spec = _cliToApi(cmd.trim());
       if (!spec) return '';
 
@@ -960,13 +966,16 @@ function parseTerse(output) {
     const row = { numbers: m[1], _flags: (m[2] || '').replace(/\s+/g, '') };
     for (const f of Object.values(TERSE_FLAG_MAP)) row[f] = false;
     for (const ch of row._flags) if (TERSE_FLAG_MAP[ch]) row[TERSE_FLAG_MAP[ch]] = true;
-    let i = m[0].length;
+    const seen = new Set();
+    let i = m[0].length, group = ''; // `configuration.mode=ap .ssid=Home` means configuration.ssid
     const s = line;
     while (i < s.length) {
       while (s[i] === ' ') i++;
-      const km = /^([a-z0-9][a-z0-9.\-]*)=/.exec(s.slice(i));
+      const km = /^(\.?[a-z0-9][a-z0-9.\-]*)=/.exec(s.slice(i));
       if (!km) { const bare = /^\S+/.exec(s.slice(i)); if (!bare) break; i += bare[0].length; continue; } // a flag without a value (fib, blackhole)
-      const key = _normKey(km[1]);
+      const full = km[1].startsWith('.') ? group + km[1] : km[1];
+      if (full.includes('.')) group = full.slice(0, full.lastIndexOf('.'));
+      const key = _normKey(full);
       i += km[0].length;
       let val = '';
       if (s[i] === '"') {
@@ -977,11 +986,12 @@ function parseTerse(output) {
         i++;
       } else {
         const rest = s.slice(i);
-        const next = rest.search(/ [a-z0-9][a-z0-9.\-]*=/);
+        const next = rest.search(/ \.?[a-z0-9][a-z0-9.\-]*=/);
         val = next === -1 ? rest.trimEnd() : rest.slice(0, next);
         i += next === -1 ? rest.length : next;
       }
-      row[key] = val;
+      // The first one counts: a script printed as a value can contain ` name=…` itself.
+      if (!seen.has(key)) { seen.add(key); row[key] = val; }
     }
     rows.push(row);
   }
@@ -1033,7 +1043,7 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
   let cmd = `${pathStr} print${stats ? ' stats' : ''} terse`;
   cmd += rosWhere({ where, match, staticOnly }, ' where ');
   const out = await conn.execute(cmd);
-  if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
+  if (rosError(out)) { const e = new Error(out.trim().split('\n')[0]); e.fromRouter = true; throw e; }
   return parseTerse(out);
 }
 
@@ -1210,11 +1220,19 @@ function legacyRows(output) {
   return parseRouterOSOutput(output).map(r => ({ ...r, running: truthy(r.running), disabled: truthy(r.disabled) }));
 }
 
+// The rows of a menu. A menu this router doesn't have is an empty list; a lost connection is
+// an error, so a screen never shows "nothing here" when the router could not be asked.
 async function printRows(conn, menu, opts) {
-  const rows = await rosPrintSafe(conn, menu, opts);
-  if (rows.length) return rows;
-  try { return legacyRows(await conn.execute(`${menu} print${opts && opts.stats ? ' stats' : ''}`)); } catch { return []; }
+  try {
+    const rows = await rosPrint(conn, menu, opts);
+    if (rows.length || conn instanceof RouterAPIConnection || (opts && (opts.where || opts.match || opts.staticOnly))) return rows;
+  } catch (e) { if (!e.fromRouter) throw e; if (conn instanceof RouterAPIConnection) return []; }
+  const out = await conn.execute(`${menu} print${opts && opts.stats ? ' stats' : ''}`);
+  return rosError(out) ? [] : legacyRows(out);
 }
+
+// "16 543 045" (how RouterOS writes big numbers), "1.2MiB" or plain digits → number
+const toCount = (v) => parseSize(String(v ?? '').replace(/[\s,]/g, ''));
 
 async function fetchInterfaces(conn) {
   const ifaces = await printRows(conn, '/interface');
@@ -1329,78 +1347,44 @@ async function fetchWanStatus(conn) {
 }
 
 async function fetchFirewall(conn) {
-  const rulesOutput = await conn.execute('/ip firewall filter print');
-  const rules = parseRouterOSOutput(rulesOutput);
-
-  const blocked = rules
-    .filter(r => (r.action === 'drop' || r.action === 'reject') && r.comment)
-    .map(r => r.comment);
-
-  let activeConnections = 0;
-  try {
-    const connOut = await conn.execute('/ip firewall connection print count-only');
-    activeConnections = parseInt(connOut.trim()) || 0;
-  } catch (e) { /* optional */ }
-
-  let droppedPackets = 0;
-  try {
-    const statsOut = await conn.execute('/ip firewall filter print stats');
-    const statsRows = parseRouterOSOutput(statsOut);
-    for (const statsRow of statsRows) {
-      // Stats output may or may not include the action column; fall back to matching rule
-      let action = (statsRow.action || '').toLowerCase();
-      if (!action) {
-        const matchingRule = rules.find(r => r.numbers === statsRow.numbers);
-        action = (matchingRule?.action || '').toLowerCase();
-      }
-      if (action === 'drop' || action === 'reject') {
-        // RouterOS formats large numbers with spaces: "16 543 045" → strip spaces
-        const pkts = parseInt((statsRow.packets || '').replace(/[\s,]/g, '')) || 0;
-        droppedPackets += pkts;
-      }
-    }
-  } catch (e) { /* optional */ }
-
+  const isDrop = (r) => r && (r.action === 'drop' || r.action === 'reject');
+  const [rules, stats, connOut] = await Promise.all([
+    printRows(conn, '/ip firewall filter'), rosPrintSafe(conn, '/ip firewall filter', { stats: true }),
+    conn.execute('/ip firewall connection print count-only').catch(() => ''),
+  ]);
+  const blocked = rules.filter(r => isDrop(r) && r.comment).map(r => r.comment);
+  const droppedPackets = stats
+    .filter(s => isDrop(s.action ? s : rules.find(r => r.numbers === s.numbers)))
+    .reduce((sum, s) => sum + toCount(s.packets), 0);
   return {
     blocked: blocked.length > 0 ? blocked : ['(No drop rules configured)'],
-    activeConnections: Math.max(0, activeConnections),
-    droppedPackets: Math.max(0, droppedPackets),
+    activeConnections: parseInt(connOut, 10) || 0,
+    droppedPackets,
   };
 }
 
 async function fetchBandwidth(conn) {
-  const output = await conn.execute('/queue simple print');
-  const queues = parseRouterOSOutput(output);
-
-  let statsRows = [];
-  try {
-    const statsOut = await conn.execute('/queue simple print stats');
-    statsRows = parseRouterOSOutput(statsOut);
-  } catch {}
-
-  const data = queues.map(q => {
+  const [queues, statsRows] = await Promise.all([printRows(conn, '/queue simple'), rosPrintSafe(conn, '/queue simple', { stats: true })]);
+  return queues.map(q => {
     const prio = parseInt(q.priority) || 8;
-    const priorityLabel = prio <= 3 ? 'high' : prio <= 5 ? 'normal' : 'low';
     const stats = statsRows.find(s => s.name === q.name) || {};
-    const rxBytes = parseInt(stats.bytes ? stats.bytes.split('/')[0] : 0) || 0;
-    const txBytes = parseInt(stats.bytes ? stats.bytes.split('/')[1] : 0) || 0;
+    const [rxBytes, txBytes] = String(stats.bytes || '').split('/').map(toCount);
+    // RouterOS writes max-limit as upload/download (seen from the target device).
+    const [up, down] = String(q.max_limit || '').split('/');
     return {
       name:     q.name || 'queue',
       target:   q.target || 'all',
-      // RouterOS writes max-limit as upload/download (seen from the target device).
-      up:       q.max_limit ? q.max_limit.split('/')[0] : 'unlimited',
-      down:     q.max_limit ? q.max_limit.split('/')[1] : 'unlimited',
+      up:       up || 'unlimited',
+      down:     down || 'unlimited',
       pcq:      /pcq/.test(q.queue || ''),
-      priority: priorityLabel,
+      priority: prio <= 3 ? 'high' : prio <= 5 ? 'normal' : 'low',
       util:     0,
-      rxBytes,
-      txBytes,
-      packets: stats.packets || '0/0',
-      dropped: stats.dropped || '0/0',
+      rxBytes:  rxBytes || 0,
+      txBytes:  txBytes || 0,
+      packets:  stats.packets || '0/0',
+      dropped:  stats.dropped || '0/0',
     };
   });
-
-  return data.length > 0 ? data : [];
 }
 
 async function fetchDhcpClients(conn) {
@@ -1445,148 +1429,91 @@ async function fetchDhcpClients(conn) {
 }
 
 async function fetchWireless(conn) {
-  // Try RouterOS 7 wifi first, then legacy wireless
-  let rows = [];
-  try {
-    const out = await conn.execute('/interface wifi print');
-    rows = parseRouterOSOutput(out);
-    if (rows.length === 0) throw new Error('no wifi interfaces');
-  } catch {
-    try {
-      const out = await conn.execute('/interface wireless print');
-      rows = parseRouterOSOutput(out);
-    } catch { rows = []; }
+  // RouterOS 7 "wifi" first, then the older "wireless" package. Clients are in a separate table.
+  for (const menu of ['/interface wifi', '/interface wireless']) {
+    const rows = await printRows(conn, menu);
+    if (!rows.length) continue;
+    const registered = await rosPrintSafe(conn, `${menu} registration-table`);
+    return rows.map(w => ({
+      name: w.name || '',
+      ssid: w.ssid || w['configuration.ssid'] || '',
+      channel: w.channel || w['channel.frequency'] || w.frequency || '',
+      band: w.band || w['channel.band'] || '',
+      clients: registered.filter(c => c.interface === w.name).length,
+      running: truthy(w.running),
+      disabled: truthy(w.disabled),
+      macAddress: w.mac_address || w.radio_mac || '',
+      txPower: w.tx_power || w['configuration.tx_power'] || '',
+    }));
   }
-  return rows.map(w => ({
-    name: w.name || '',
-    ssid: w.ssid || w.configuration_ssid || '',
-    channel: w.channel || w.frequency || '',
-    band: w.band || w.configuration_band || '',
-    clients: parseInt(w.registered_clients || w.clients || '0') || 0,
-    running: w.running === 'true' || w.active === 'true',
-    disabled: w.disabled === 'true',
-    macAddress: w.mac_address || '',
-    txPower: w.tx_power || '',
-  }));
+  return [];
 }
 
 async function fetchVpn(conn) {
-  const result = {
-    wireguard: { enabled: false, interfaces: [], peers: [] },
-    l2tp: { enabled: false, peers: 0 },
-    pptp: { enabled: false, peers: 0 },
-    ovpn: { enabled: false, peers: 0 },
+  // The servers for L2TP, PPTP and OpenVPN: one settings page each, and a row per connected user.
+  // RouterOS 7.17+ can have several OpenVPN servers, so that one may be a list.
+  const server = async (menu) => {
+    const out = await conn.execute(`${menu} server print`);
+    if (rosError(out)) return { enabled: false, peers: 0 };
+    const enabled = [...parseRouterOSOutput(out), ...parseRouterOSKeyValue(out)].some(x => truthy(x.enabled) || (x.numbers !== undefined && x.name && !truthy(x.disabled)));
+    const peers = enabled ? (await rosPrintSafe(conn, menu)).filter(p => p.dynamic || p.running).length : 0;
+    return { enabled, peers };
   };
-
-  // WireGuard
-  try {
-    const wgIfaces = parseRouterOSOutput(await conn.execute('/interface wireguard print'));
-    if (wgIfaces.length > 0) {
-      result.wireguard.enabled = true;
-      result.wireguard.interfaces = wgIfaces.map(wg => ({
-        name: wg.name,
-        port: parseInt(wg.listen_port) || 51820,
-        disabled: wg.disabled === 'true',
-        publicKey: wg.public_key || '',
-        mtu: wg.mtu || '1420',
-      }));
-
-      // Fetch WireGuard peers
-      try {
-        const peerOut = await conn.execute('/interface wireguard peers print detail');
-        const peerRows = parseRouterOSOutput(peerOut);
-        result.wireguard.peers = peerRows.map(p => ({
+  const [ifaces, peers, l2tp, pptp, ovpn] = await Promise.all([
+    rosPrintSafe(conn, '/interface wireguard'), rosPrintSafe(conn, '/interface wireguard peers'),
+    server('/interface l2tp-server'), server('/interface pptp-server'), server('/interface ovpn-server'),
+  ]);
+  return {
+    wireguard: {
+      enabled: ifaces.length > 0,
+      interfaces: ifaces.map(wg => ({
+        name: wg.name, port: parseInt(wg.listen_port) || 51820, disabled: truthy(wg.disabled),
+        publicKey: wg.public_key || '', mtu: wg.mtu || '1420',
+      })),
+      peers: peers.map(p => {
+        const host = p.current_endpoint_address || p.endpoint_address;
+        return {
           interface: p.interface || '',
-          name: p.comment || p.public_key?.substring(0, 8) || '(unnamed)',
+          name: p.comment || p.name || p.public_key?.substring(0, 8) || '(unnamed)',
           publicKey: p.public_key || '',
           allowedAddress: p.allowed_address || '',
-          lastHandshake: p.last_handshake_time || 'never',
-          rx: parseInt(p.rx) || 0,
-          tx: parseInt(p.tx) || 0,
-          enabled: p.disabled !== 'true',
-          endpoint: p.endpoint_address ? `${p.endpoint_address}:${p.endpoint_port || '51820'}` : '',
-        }));
-      } catch {}
-    }
-  } catch {}
+          lastHandshake: p.last_handshake || 'never',
+          rx: toCount(p.rx),
+          tx: toCount(p.tx),
+          enabled: !truthy(p.disabled),
+          endpoint: host ? `${host}:${p.current_endpoint_port || p.endpoint_port || '51820'}` : '',
+        };
+      }),
+    },
+    l2tp, pptp, ovpn,
+  };
+}
 
-  // L2TP
-  try {
-    const l2tpOut = await conn.execute('/interface l2tp-server server print');
-    const l2tp = parseRouterOSKeyValue(l2tpOut)[0] || {};
-    result.l2tp.enabled = l2tp.enabled === 'yes';
-    if (result.l2tp.enabled) {
-      try {
-        const conns = parseRouterOSOutput(await conn.execute('/interface l2tp-server print'));
-        result.l2tp.peers = conns.length;
-      } catch {}
-    }
-  } catch {}
-
-  // PPTP
-  try {
-    const pptpOut = await conn.execute('/interface pptp-server server print');
-    const pptpRows = parseRouterOSKeyValue(pptpOut);
-    const pptpCfg = pptpRows[0] || {};
-    result.pptp = { enabled: pptpCfg.enabled === 'yes', peers: 0 };
-    const pptpActive = parseRouterOSOutput(await conn.execute('/interface pptp-server print'));
-    result.pptp.peers = pptpActive.length;
-  } catch { result.pptp = { enabled: false, peers: 0 }; }
-
-  // OpenVPN server (RouterOS 7+ only)
-  try {
-    const ovpnOut = await conn.execute('/interface ovpn-server server print');
-    const ovpn = parseRouterOSKeyValue(ovpnOut)[0] || {};
-    result.ovpn.enabled = ovpn.enabled === 'yes';
-    if (result.ovpn.enabled) {
-      try {
-        const conns = parseRouterOSOutput(await conn.execute('/interface ovpn-server print'));
-        result.ovpn.peers = conns.length;
-      } catch {}
-    }
-  } catch {}
-
-  return result;
+// The log as rows. Over SSH the plain text is read, because a message may contain "key=value"
+// text; depending on the version that is a table, or lines like
+//   "10:15:02 system,info,account user admin logged in", with or without a date in front.
+function parseLog(output) {
+  const table = /^\s*#\s+TIME/m.test(output) ? parseRouterOSOutput(output) : [];
+  if (table.length) return table.map(r => ({ time: r.time, topics: r.topics, message: r.message }));
+  const rows = [];
+  for (const line of String(output || '').split('\n')) {
+    const m = /^\s*((?:\S+ )?\d{1,2}:\d{2}:\d{2})\s+([a-z0-9,;_-]+)\s+(.*?)\s*$/i.exec(line);
+    if (m) rows.push({ time: m[1], topics: m[2], message: m[3] });
+    else if (rows.length && /^\s{4,}\S/.test(line)) rows[rows.length - 1].message += ' ' + line.trim(); // wrapped line
+  }
+  return rows;
 }
 
 async function fetchLogs(conn) {
-  const output = await conn.execute('/log print');
-  const data = [];
-
-  // Try structured parse first (RouterOS returns columns including topics)
-  const rows = parseRouterOSOutput(output);
-  if (rows.length > 0 && (rows[0].topics || rows[0].topic || rows[0].time)) {
-    for (const r of rows) {
-      const topic = (r.topics || r.topic || 'system').split(',')[0].trim() || 'system';
-      const source = r.topics?.includes('interface') ? 'interface' : (r.topics?.includes('dhcp') ? 'DHCP' : 'system');
-      data.push({ time: r.time || '', topic, source, msg: (r.message || r.msg || '').substring(0, 100) });
-    }
-    return data.slice(-50).reverse();
-  }
-
-  // Fallback: line-by-line parse
-  for (const line of output.split('\n')) {
-    if (!line.trim()) continue;
-    const parts = line.trim().split(/\s+/);
-    const timestamp = `${parts[0] || ''} ${parts[1] || ''}`.trim();
-    const rest = parts.slice(2).join(' ');
-
-    let topic = 'system';
-    if (line.includes('interface')) topic = 'interface';
-    else if (line.includes('firewall')) topic = 'firewall';
-    else if (line.includes('dhcp') || line.includes('lease')) topic = 'dhcp';
-    else if (line.includes('wireless') || line.includes('wlan')) topic = 'wireless';
-    else if (line.includes('vpn') || line.includes('ipsec')) topic = 'vpn';
-
-    let source = 'system';
-    if (line.includes('ether')) source = 'ether';
-    else if (line.includes('wlan')) source = 'wireless';
-    else if (line.includes('dhcp')) source = 'DHCP';
-
-    data.push({ time: timestamp, topic, source, msg: rest.substring(0, 100) });
-  }
-
-  return data.slice(-50).reverse();
+  const rows = conn instanceof RouterAPIConnection ? await rosPrint(conn, '/log') : parseLog(await conn.execute('/log print'));
+  return rows.slice(-50).reverse().map(r => {
+    const topics = String(r.topics || 'system').split(/[,;]/).map(t => t.trim());
+    return {
+      time: r.time || '', topic: topics[0] || 'system',
+      source: topics.includes('interface') ? 'interface' : topics.includes('dhcp') ? 'DHCP' : 'system',
+      msg: String(r.message || '').substring(0, 300),
+    };
+  });
 }
 
 // Rolling traffic history per session (180 data-points = 15 min at 5s intervals)
@@ -1597,18 +1524,22 @@ const statsHistory = new Map();
 const configSnapshots = new Map();
 
 async function fetchTraffic(sessionId, conn) {
-  const statsOut = await conn.execute('/interface print stats');
-  const ifaces = parseRouterOSOutput(statsOut);
-
-  let totalRx = 0, totalTx = 0;
+  const ifaces = await printRows(conn, '/interface', { stats: true });
   const ifaceBytes = {};
-  for (const iface of ifaces) {
-    const rx = parseInt(iface.rx_byte) || 0;
-    const tx = parseInt(iface.tx_byte) || 0;
-    totalRx += rx;
-    totalTx += tx;
-    ifaceBytes[iface.name] = { rx, tx };
+  for (const iface of ifaces) if (iface.name) ifaceBytes[iface.name] = { rx: toCount(iface.rx_byte), tx: toCount(iface.tx_byte) };
+
+  // The total is what goes through the internet line(s). Adding up every interface would count
+  // the same packet at its port, its bridge and the internet port.
+  const old = trafficHistory.get(sessionId);
+  let wans = old && old.wans;
+  if (!wans || Date.now() - old.wansAt > 60000) {
+    wans = (await fetchWanStatus(conn).catch(() => [])).filter(w => w.ip).map(w => w.name);
+    if (old) { old.wans = wans; old.wansAt = Date.now(); }
   }
+  const counted = wans.some(n => ifaceBytes[n]) ? wans : Object.keys(ifaceBytes).filter(n => /^(ether|sfp|qsfp|combo|lte|wlan|wifi)/.test(n));
+  const inTotal = [...counted].sort().join();
+  const totalRx = counted.reduce((sum, n) => sum + (ifaceBytes[n] ? ifaceBytes[n].rx : 0), 0);
+  const totalTx = counted.reduce((sum, n) => sum + (ifaceBytes[n] ? ifaceBytes[n].tx : 0), 0);
 
   const now = Date.now();
 
@@ -1623,13 +1554,15 @@ async function fetchTraffic(sessionId, conn) {
       perIface,
       lastRx: totalRx,
       lastTx: totalTx,
-      lastTime: now,
+      lastTime: now, wans, wansAt: now, inTotal,
     });
     return { rx: new Array(180).fill(0), tx: new Array(180).fill(0), perIface: {} };
   }
 
   const hist = trafficHistory.get(sessionId);
   const elapsed = Math.max(1, (now - hist.lastTime) / 1000);
+  // A line was added or went away: start counting from here instead of showing a jump.
+  if (hist.inTotal !== inTotal) { hist.lastRx = totalRx; hist.lastTx = totalTx; hist.inTotal = inTotal; }
 
   const rxKbps = Math.max(0, Math.round(((totalRx - hist.lastRx) * 8) / elapsed / 1024));
   const txKbps = Math.max(0, Math.round(((totalTx - hist.lastTx) * 8) / elapsed / 1024));
@@ -1912,7 +1845,7 @@ app.get('/api/wan-status', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const data = await fetchWanStatus(getConnection(sessionId));
-    res.json(data.length > 0 ? data : [{ name: 'ether2', status: 'unknown', util: 0, ip: 'not-configured' }]);
+    res.json(data);
   } catch (err) { sendError(res, err); }
 });
 
@@ -1972,9 +1905,14 @@ app.get('/api/scripts', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
 
     const conn = getConnection(sessionId);
-    // 'print detail' includes the source field; plain 'print' does not
-    const output = await conn.execute('/system script print detail');
-    const scripts = parseRouterOSOutput(output);
+    const scripts = await rosPrintWithIds(conn, '/system script');
+    // The text of a script has line breaks, so over SSH it is read on its own.
+    if (!(conn instanceof RouterAPIConnection)) {
+      for (const s of scripts.filter(x => x.id)) {
+        const source = await conn.execute(`:put [/system script get ${s.id} source]`);
+        if (!rosError(source)) s.source = source.replace(/\r/g, '').replace(/\n+$/, '');
+      }
+    }
 
     const data = scripts.map(s => ({
       name: s.name || 'unknown',
@@ -2159,15 +2097,14 @@ app.get('/api/masquerade', async (req, res) => {
     if (!sessionId) return res.status(401).json({ error: 'No session' });
 
     const conn = getConnection(sessionId);
-    const output = await conn.execute('/ip firewall nat print');
-    const rules = parseRouterOSOutput(output);
+    const rules = await printRows(conn, '/ip firewall nat');
 
     const masq = rules.find(r => r.action === 'masquerade');
     if (masq) {
       res.json({
-        enabled: masq.disabled !== 'true',
+        enabled: !truthy(masq.disabled),
         srcAddress: masq.src_address || '',
-        outInterface: masq.out_interface || '',
+        outInterface: masq.out_interface || masq.out_interface_list || '',
         protocols: masq.protocol ? [masq.protocol] : [],
         comment: masq.comment || '',
       });
@@ -2194,25 +2131,13 @@ app.get('/api/hotspot', async (req, res) => {
 
     const conn = getConnection(sessionId);
 
-    const output = await conn.execute('/ip hotspot print');
-    const hotspots = parseRouterOSOutput(output);
-
-    let activeUsers = 0;
-    try {
-      const activeOut = await conn.execute('/ip hotspot active print count-only');
-      activeUsers = parseInt(activeOut.trim()) || 0;
-    } catch (e) { /* optional */ }
-
-    let profiles = [];
-    try {
-      const profOut = await conn.execute('/ip hotspot user profile print');
-      profiles = parseRouterOSOutput(profOut).map(p => p.name || 'default');
-    } catch (e) { /* optional */ }
-
+    const [hotspots, active, profiles] = await Promise.all([
+      printRows(conn, '/ip hotspot'), rosPrintSafe(conn, '/ip hotspot active'), rosPrintSafe(conn, '/ip hotspot user profile'),
+    ]);
     res.json({
-      enabled: hotspots.length > 0 && hotspots[0].disabled !== 'true',
-      activeUsers,
-      profiles,
+      enabled: hotspots.some(h => !truthy(h.disabled)),
+      activeUsers: active.length,
+      profiles: profiles.map(p => p.name || 'default'),
     });
   } catch (err) { sendError(res, err); }
 });
@@ -2226,10 +2151,7 @@ app.get('/api/hotspot/users', async (req, res) => {
     const users = await rosPrintWithIds(conn, '/ip hotspot user');
 
     // Fetch active sessions to enrich with live IP and uptime
-    let activeSessions = [];
-    try {
-      activeSessions = parseRouterOSOutput(await conn.execute('/ip hotspot active print'));
-    } catch (e) { /* optional */ }
+    const activeSessions = await rosPrintSafe(conn, '/ip hotspot active');
 
     const hsData = users.map(u => {
       const active = activeSessions.find(a => a.user === u.name);
@@ -2242,34 +2164,20 @@ app.get('/api/hotspot/users', async (req, res) => {
         comment:  u.comment || '',
         address:  active?.address || '',
         uptime:   active?.uptime  || '',
-        bytesIn:  parseInt((active?.bytes_in || '').replace(/[\s,]/g, '')) || 0,
+        bytesIn:  toCount(active?.bytes_in),
       };
     });
 
     // Also merge PPPoE secrets so the PPPoE tab has data
-    let pppoeData = [];
-    try {
-      const pppoeRows = parseRouterOSOutput(await conn.execute('/ppp secret print'));
-      let pppoeActive = [];
-      try {
-        pppoeActive = parseRouterOSOutput(await conn.execute('/ppp active print'));
-      } catch (e) { /* optional */ }
-
-      pppoeData = pppoeRows.map(p => {
-        const active = pppoeActive.find(a => a.name === p.name);
-        return {
-          id:       p.name || '',
-          name:     p.name || '',
-          type:     'pppoe',
-          profile:  p.profile || 'default',
-          disabled: p.disabled === 'true',
-          comment:  p.comment || '',
-          address:  active?.address || '',
-          uptime:   active?.uptime  || '',
-          bytesIn:  0,
-        };
-      });
-    } catch (e) { /* PPPoE not configured */ }
+    const [secrets, pppActive] = await Promise.all([rosPrintSafe(conn, '/ppp secret'), rosPrintSafe(conn, '/ppp active')]);
+    const pppoeData = secrets.map(p => {
+      const active = pppActive.find(a => a.name === p.name);
+      return {
+        id: p.name || '', name: p.name || '', type: 'pppoe', profile: p.profile || 'default',
+        disabled: truthy(p.disabled), comment: p.comment || '',
+        address: active?.address || '', uptime: active?.uptime || '', bytesIn: 0,
+      };
+    });
 
     res.json([...hsData, ...pppoeData]);
   } catch (err) { sendError(res, err); }
@@ -2314,7 +2222,7 @@ app.post('/api/scripts/execute', async (req, res) => {
     }
     // Verify the script actually exists on the router before running
     const conn = getConnection(sessionId);
-    const existing = parseRouterOSOutput(await conn.execute('/system script print'));
+    const existing = await printRows(conn, '/system script');
     if (!existing.some(s => s.name === scriptName)) {
       return res.status(404).json({ error: `Script "${scriptName}" not found on router` });
     }
@@ -2944,20 +2852,11 @@ app.get('/api/firewall/service-status', async (req, res) => {
     // Collect what's blocked via each method
     const methods = {}; // svcId → 'dns'|'mangle'|'layer7'
 
-    // --- DNS check: domain-name matching (tabular print omits comment column) ---
-    const dnsOut = await conn.execute('/ip dns static print');
-    const dnsEntries = parseRouterOSOutput(dnsOut);
-    const blockedDomains = new Set();
-    for (const e of dnsEntries) {
-      const addr = (e.address || e.data || '').trim();
-      if (addr === '0.0.0.0') blockedDomains.add((e.name || '').toLowerCase());
-    }
-
-    // --- Mangle/address-list check ---
-    const alOut = await conn.execute('/ip firewall address-list print');
-
-    // --- Layer-7 check ---
-    const l7Out = await conn.execute('/ip firewall layer7-protocol print');
+    const byTag = { match: { comment: `^${ROS_TAG}svc-` } };
+    const [dnsEntries, listed, layer7] = await Promise.all([
+      printRows(conn, '/ip dns static'), rosPrintSafe(conn, '/ip firewall address-list', byTag), rosPrintSafe(conn, '/ip firewall layer7-protocol', byTag),
+    ]);
+    const blockedDomains = new Set(dnsEntries.filter(e => (e.address || '').trim() === '0.0.0.0' && !truthy(e.disabled)).map(e => (e.name || '').toLowerCase()));
 
     const blocked = [];
     for (const [svcId, domains] of Object.entries(BLOCK_SERVICE_DOMAINS)) {
@@ -2968,11 +2867,11 @@ app.get('/api/firewall/service-status', async (req, res) => {
         blocked.push(svcId); methods[svcId] = 'dns'; continue;
       }
       // Check address-list (mangle method)
-      if (alOut.includes(comment)) {
+      if (listed.some(x => x.comment === comment)) {
         blocked.push(svcId); methods[svcId] = 'mangle'; continue;
       }
       // Check Layer-7
-      if (l7Out.includes(comment)) {
+      if (layer7.some(x => x.comment === comment)) {
         blocked.push(svcId); methods[svcId] = 'layer7'; continue;
       }
     }
@@ -3461,7 +3360,7 @@ app.get('/api/vpn/ppp-secrets', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const conn = getConnection(sessionId);
-    const rows = parseRouterOSOutput(await conn.execute('/ppp secret print'));
+    const rows = await printRows(conn, '/ppp secret');
     res.json(rows.map(r => ({ name: r.name, service: r.service, profile: r.profile, comment: r.comment })));
   } catch (err) { sendError(res, err); }
 });
@@ -3724,10 +3623,11 @@ function buildMultiWanPlan(input, det) {
     for (const w of wans) if (v7) add(`/routing table add name=${LB_TAG}-${w.name} fib comment="${LB_TAG}"`, `Routing table for ${w.name}`);
     for (const w of wans) {
       add(`/ip route add dst-address=0.0.0.0/0 gateway=${w.gateway} ${tableArg(`${LB_TAG}-${w.name}`)} distance=1 check-gateway=ping comment="${LB_TAG}-${w.name}-default"`, `${w.name}: route for its share of traffic`);
+      // Tagged by the line it uses, so the health check of a dead line switches these off as well.
       let d = 2;
       for (const o of wans) {
         if (o.name === w.name) continue;
-        add(`/ip route add dst-address=0.0.0.0/0 gateway=${o.gateway} ${tableArg(`${LB_TAG}-${w.name}`)} distance=${d++} check-gateway=ping comment="${LB_TAG}-${w.name}-fallback"`, `${w.name}'s share falls back to ${o.name} if it is down`);
+        add(`/ip route add dst-address=0.0.0.0/0 gateway=${o.gateway} ${tableArg(`${LB_TAG}-${w.name}`)} distance=${d++} check-gateway=ping comment="${LB_TAG}-${o.name}-default"`, `${w.name}'s share falls back to ${o.name} if it is down`);
       }
     }
     // 4. Local / LAN destinations are never load-balanced.
@@ -3795,7 +3695,8 @@ app.post('/api/wan/preview-lb', setupGuard(async (req, res, conn) => {
 app.post('/api/wan/apply-lb', setupGuard(async (req, res, conn, session, sessionId) => {
   const det = await detectMultiWan(conn);
   const plan = buildMultiWanPlan(req.body, det);
-  await takeConfigSnapshot(conn, sessionId, 'Before multi-WAN');
+  if (conn instanceof RouterAPIConnection) plan.notes.push('No copy of the settings was saved first: that needs an SSH login.');
+  else await takeConfigSnapshot(conn, sessionId, 'Before multi-WAN');
   const { done, failed } = await runMultiWanCommands(conn, plan.commands);
   if (!failed) {
     return res.json({ success: true, message: `${plan.method.toUpperCase()} on ${plan.wans.map(w => w.name).join(' + ')}: ${done.length} changes applied`, applied: done.length, notes: plan.notes });
@@ -3854,8 +3755,7 @@ app.get('/api/scheduler', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute('/system scheduler print');
-    const entries = parseRouterOSOutput(out);
+    const entries = await printRows(conn, '/system scheduler');
     res.json(entries.map(e => ({
       id: e.numbers || '',
       name: e.name || '',
@@ -3865,7 +3765,7 @@ app.get('/api/scheduler', async (req, res) => {
       onEvent: e.on_event || '',
       policy: e.policy || '',
       runCount: parseInt(e.run_count) || 0,
-      disabled: e.disabled === 'true',
+      disabled: truthy(e.disabled),
       comment: e.comment || '',
       nextRun: e.next_run || '',
     })));
@@ -4165,17 +4065,25 @@ app.post('/api/nat/port-forward', setupGuard(async (req, res, conn) => {
   const ext = V.port(externalPort, 'External port');
   const int = V.port(internalPort || externalPort, 'Internal port');
   const ip = V.ipv4(internalIp, 'Device address');
-  const proto = V.oneOf(protocol, ['tcp', 'udp'], 'Protocol');
+  const proto = V.oneOf(protocol, ['tcp', 'udp', 'tcp+udp'], 'Protocol');
   if (String(comment).length > 100) throw badInput('Comment: up to 100 characters');
   const label = rosEscape(comment || `port-forward-${ext}`);
   // Without an in-interface the rule also catches LAN traffic to that port on any address.
-  let cmd = `/ip firewall nat add chain=dstnat protocol=${proto} dst-port=${ext} action=dst-nat to-addresses=${ip} to-ports=${int} comment="xplobox-${label}"`;
-  if (wanInterface) cmd += ` in-interface=${V.name(wanInterface, 'WAN interface')}`;
+  const rule = (p) => `chain=dstnat protocol=${p} dst-port=${ext} action=dst-nat to-addresses=${ip} to-ports=${int} comment="xplobox-${label}"`;
+  let from = '';
+  if (wanInterface) from = ` in-interface=${V.name(wanInterface, 'WAN interface')}`;
   else {
     const lists = await rosPrintSafe(conn, '/interface list');
-    if (lists.some(l => l.name === 'WAN')) cmd += ' in-interface-list=WAN';
+    if (lists.some(l => l.name === 'WAN')) from = ' in-interface-list=WAN';
   }
-  await rosRun(conn, cmd, 'Add port forward');
+  const added = [];
+  for (const p of proto.split('+')) {
+    try { await rosRun(conn, `/ip firewall nat add ${rule(p)}${from}`, 'Add port forward'); added.push(p); }
+    catch (e) { // all or nothing
+      for (const a of added) await conn.execute(`/ip firewall nat remove [find ${rule(a)}]`).catch(() => {});
+      throw e;
+    }
+  }
   res.json({ success: true, message: `Port forward ${ext}→${ip}:${int} (${proto}) created` });
 }));
 
@@ -4615,9 +4523,11 @@ app.get('/api/firewall/connections', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute('/ip firewall connection print');
-    if (/connection tracking is disabled/i.test(out)) return res.json({ disabled: true, rows: [] });
-    const rows = parseRouterOSOutput(out);
+    const rows = await printRows(conn, '/ip firewall connection');
+    if (!rows.length) {
+      const tracking = parseRouterOSKeyValue(await conn.execute('/ip firewall connection tracking print'))[0] || {};
+      if (/^(no|false)$/.test(tracking.enabled || '')) return res.json({ disabled: true, rows: [] });
+    }
     res.json({
       disabled: false,
       rows: rows.slice(0, 200).map(r => ({
@@ -4661,8 +4571,7 @@ app.get('/api/firewall/geo-blocks', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute('/ip firewall address-list print');
-    const rows = parseRouterOSOutput(out);
+    const rows = await rosPrint(conn, '/ip firewall address-list', { match: { list: `^${ROS_TAG}geo-` } });
     const blocked = {};
     for (const cc of Object.keys(GEO_BLOCKS)) blocked[cc] = rows.some(r => r.list === `xplobox-geo-${cc}`);
     res.json({ countries: Object.entries(GEO_BLOCKS).map(([cc, info]) => ({ cc, label: info.label, cidrCount: info.ranges.length, blocked: blocked[cc] || false })) });
@@ -4730,15 +4639,21 @@ app.get('/api/config/export', async (req, res) => {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
     const conn = getConnection(sessionId);
-    const out = await conn.execute('/export');
-    res.json({ config: out });
+    res.json({ config: await exportConfig(conn) });
   } catch (err) { sendError(res, err); }
 });
 
+// The router's settings as text. RouterOS only gives that over SSH.
+async function exportConfig(conn) {
+  if (conn instanceof RouterAPIConnection) throw conflict('Exporting the settings needs an SSH login. You are logged in over the API.');
+  const out = await conn.execute('/export');
+  if (rosError(out)) throw new RouterError(rosErrorLine(out));
+  return out;
+}
+
 // Save a text export of the router config (used for Config Diff and as a safety net).
 async function takeConfigSnapshot(conn, sessionId, label) {
-  const out = await conn.execute('/export');
-  if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
+  const out = await exportConfig(conn);
   const snaps = configSnapshots.get(sessionId) || [];
   const snap = { id: Date.now().toString(), ts: new Date().toISOString(), size: out.length, text: out };
   if (label) snap.label = label;
@@ -5916,7 +5831,7 @@ function start(port = PORT, host = HOST, { quiet = false } = {}) {
 
 module.exports = { app, server, start, announce, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, _internals: {
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
-  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
   TERMINAL_LIMITS, auditLog,

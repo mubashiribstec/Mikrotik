@@ -7,7 +7,7 @@ const { before, after } = test;
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const { chromium, devices } = require('playwright');
-const { startMockRouter } = require('../mock-router.js');
+const { startMockRouter, officeRouter } = require('../mock-router.js');
 const { startMockAi, block } = require('../mock-ai.js');
 // Router key pins go to a throwaway folder, never the repo.
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'xplobox-e2e-'));
@@ -291,4 +291,67 @@ test('works with the CDN and font hosts blocked (all scripts are local)', async 
   assert.ok(external.every(u => /fonts\.(googleapis|gstatic)\.com/.test(u)), `unexpected external requests: ${external.join(', ')}`);
   await ctx.close();
   assert.deepEqual(errors, []);
+});
+
+for (const [label, viewport] of [['desktop', { viewport: { width: 1366, height: 900 } }], ['phone', { ...devices['Pixel 7'] }]]) {
+  test(`internet per PC (${label}): one click picks a line, a second click swaps with the backup`, async () => {
+    const before = structuredClone(router.config);
+    officeRouter(router.config);
+    const { ctx, page, errors } = await newPage(viewport);
+    const shot = async (name) => { if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/lines-${label}-${name}.png` }); };
+    try {
+      await uiLogin(page);
+      if (label === 'phone') await page.getByLabel('Open menu').click();
+      await page.locator('aside nav [role="button"]').filter({ hasText: 'Internet per PC' }).click();
+      const row = page.locator('[data-line-row="AA:BB:CC:00:00:01"]');
+      const entry = () => router.config['/ip firewall address-list'].filter(e => e.comment === 'xplobox-line:dev:AA:BB:CC:00:00:01').map(e => e.list);
+      await row.getByRole('button', { name: 'Fiber' }).click();
+      await row.getByText('On Fiber').waitFor();
+      await row.getByRole('combobox').selectOption('ether8');
+      await row.getByText('On Fiber').waitFor(); await page.waitForFunction(() => !document.querySelector('[data-line-row="AA:BB:CC:00:00:01"] select').disabled);
+      assert.deepEqual(entry(), ['xplobox-via-pppoe-out1_to_ether8']);
+      await shot('chosen');
+      await row.getByRole('button', { name: 'ether8' }).click();
+      await row.getByText('On ether8').waitFor();
+      assert.deepEqual(entry(), ['xplobox-via-ether8_to_pppoe-out1'], 'main and backup swapped');
+      // the line's internet dies: the screen says so
+      router.config._dead = [router.config['/ip route'].find(r => r.comment === 'xplobox-line:probe:ether8')['dst-address'].replace('/32', '')];
+      await row.getByText('On backup: Fiber').waitFor({ timeout: 15000 });
+      await page.getByText('No internet', { exact: true }).waitFor();
+      await shot('backup');
+      router.config._dead = [];
+      if (label === 'desktop') {
+        await page.getByRole('button', { name: 'Name line ether8' }).click();
+        await page.getByRole('alertdialog').getByRole('textbox').fill('Office 4G'); await page.keyboard.press('Enter');
+        await row.getByRole('button', { name: 'Office 4G' }).waitFor();
+        await page.locator('[data-line-row="ipsec:branch"]').scrollIntoViewIfNeeded(); await shot('vpn');
+        await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'light'); document.querySelector('[data-line-row]').scrollIntoView({ block: 'center' }); }); await shot('light');
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'nothing sticks out sideways');
+      await row.getByRole('button', { name: 'Automatic' }).click();
+      await page.waitForFunction(() => document.querySelector('[data-line-row="AA:BB:CC:00:00:01"] button').getAttribute('aria-pressed') === 'true');
+      assert.deepEqual(entry(), []);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); for (const k of Object.keys(router.config)) delete router.config[k]; Object.assign(router.config, before); }
+  });
+}
+
+test('port forward: a UDP preset opens a UDP port, and removing it asks once', async () => {
+  const { ctx, page, errors } = await newPage({ viewport: { width: 1366, height: 900 } });
+  const nat = () => router.config['/ip firewall nat'], before = [...nat()];
+  let popups = 0; page.on('dialog', d => { popups++; d.accept(); });
+  try {
+    await uiLogin(page);
+    await page.locator('aside nav [role="button"]').filter({ hasText: /Open a port|Port Forwards/ }).click();
+    await page.getByRole('button', { name: 'Game Server' }).click();
+    await page.getByLabel(/^Internal IP/).fill('192.168.88.20');
+    await page.getByRole('button', { name: 'Create port forward' }).click();
+    await page.getByText(/✓ Port forward 27015/).waitFor();
+    const rule = nat().at(-1);
+    assert.deepEqual([rule.protocol, rule['dst-port'], rule['to-addresses'], rule['in-interface-list']], ['udp', '27015', '192.168.88.20', 'WAN']);
+    await page.getByText('27015 → 192.168.88.20:27015').locator('xpath=../..').getByRole('button').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+    await page.getByText('27015 → 192.168.88.20:27015').waitFor({ state: 'detached' });
+    assert.equal(nat().length, before.length); assert.equal(popups, 0); assert.deepEqual(errors, []);
+  } finally { await ctx.close(); router.config['/ip firewall nat'] = before; }
 });

@@ -213,7 +213,6 @@ test('items 3+7: service block uses full-domain L7, LAN-only DNS redirect, no op
   const l7 = sent(/layer7-protocol add/)[0];
   assert.match(l7, /youtube\\\\\.com/);
   assert.ok(!/\(youtube\|/.test(l7));
-  const fwRules = router.config['/ip firewall filter'];
   assert.equal(filterRules()[0].comment, 'xplobox-dns-wan-drop', 'WAN DNS drop is first in the chain');
   // second block reuses the foundation, doesn't duplicate it
   r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'tiktok', block: true, blockMethod: 'dns' } });
@@ -1256,4 +1255,28 @@ test('traceroute: hops are read from the real table format, last refresh wins', 
   delete router.answers['/tool traceroute address=1.1.1.1 max-hops=20 count=1'];
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.hops, [{ hop: 1, address: '192.168.88.1', rtt: 0.4 }, { hop: 3, address: '1.1.1.1', rtt: 11.2 }]);
+});
+
+test('port forward: the chosen protocol, both protocols, and nothing half done', async () => {
+  const nat = () => router.config['/ip firewall nat'], before = [...nat()], body = { externalPort: '51820', internalIp: '192.168.88.5', internalPort: '51820', protocol: 'udp', comment: 'VPN' };
+  assert.equal((await j('/api/nat/port-forward', { method: 'POST', body })).status, 200);
+  assert.deepEqual([nat().at(-1).protocol, nat().at(-1)['in-interface-list']], ['udp', 'WAN']);
+  assert.equal((await j('/api/nat/port-forward', { method: 'POST', body: { ...body, externalPort: 9000, protocol: 'tcp+udp' } })).status, 200);
+  assert.deepEqual(nat().slice(-2).map(r => r.protocol), ['tcp', 'udp']);
+  router.failOn.push(/nat add .*protocol=udp dst-port=9001/);
+  const r = await j('/api/nat/port-forward', { method: 'POST', body: { ...body, externalPort: 9001, protocol: 'tcp+udp' } });
+  router.failOn.pop();
+  assert.equal(r.status, 500); assert.ok(!nat().some(x => x['dst-port'] === '9001'), 'the first rule is taken back');
+  router.config['/ip firewall nat'] = before;
+});
+
+test('traffic total counts a packet once: only the internet line', async () => {
+  const ifs = router.config['/interface'], old = ifs.map(i => [i['rx-byte'], i['tx-byte']]);
+  for (const i of ifs) { i['rx-byte'] = '1 000 000'; i['tx-byte'] = '0'; }
+  await j('/api/traffic?range=1m');
+  await new Promise(r => setTimeout(r, 1100));
+  for (const i of ifs) i['rx-byte'] = '2 024 000';
+  const t = (await j('/api/traffic?range=1m')).body;
+  assert.ok(t.perIface.ether1.rx.at(-1) > 1000); assert.equal(t.rx.at(-1), t.perIface.ether1.rx.at(-1));
+  ifs.forEach((i, k) => { [i['rx-byte'], i['tx-byte']] = old[k]; if (old[k][0] === undefined) { delete i['rx-byte']; delete i['tx-byte']; } });
 });

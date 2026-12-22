@@ -8,7 +8,7 @@ const path = require('path');
 
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-lines-'));
 process.env.XPLOBOX_API_RATE_LIMIT = '100000';
-const { startMockRouter, startMockApi } = require('../mock-router.js');
+const { startMockRouter, startMockApi, officeRouter } = require('../mock-router.js');
 const { connectionRegex } = require('../../lib/internet-lines.js');
 
 let I, srv, base, ssh, api, sshSid, apiSid, sid, pristine;
@@ -48,27 +48,7 @@ before(async () => {
   const mod = require('../../server-enhanced.js'); I = mod._internals;
   ssh = await startMockRouter({ port: 0 });
   api = await startMockApi({ router: ssh });
-  // Four internet lines: two DHCP, one PPPoE, one static.
-  const c = cfg();
-  c['/interface bridge port'] = c['/interface bridge port'].filter(p => !['sfp-sfpplus1', 'ether8', 'ether7'].includes(p.interface));
-  for (const i of c['/interface']) if (['sfp-sfpplus1', 'ether8', 'ether7'].includes(i.name)) i._flags = 'R';
-  c['/interface'].push({ _flags: 'R', name: 'pppoe-out1', type: 'pppoe-out', comment: 'Fiber' });
-  c['/interface pppoe-client'].push({ _flags: 'R', name: 'pppoe-out1', interface: 'ether7', user: 'x' });
-  c['/ip dhcp-client'].push({ interface: 'sfp-sfpplus1', 'add-default-route': 'yes', status: 'bound', address: '203.0.113.10/24', gateway: '203.0.113.1' });
-  c['/ip address'].push({ _flags: 'D', address: '203.0.113.10/24', network: '203.0.113.0', interface: 'sfp-sfpplus1' }, { address: '198.51.100.2/24', network: '198.51.100.0', interface: 'ether8' }, { _flags: 'D', address: '81.2.3.4/32', network: '81.2.3.1', interface: 'pppoe-out1' });
-  c['/ip route'].push({ 'dst-address': '0.0.0.0/0', gateway: '198.51.100.1', 'immediate-gw': '198.51.100.1%ether8', distance: '5' });
-  for (const i of ['sfp-sfpplus1', 'ether8']) c['/interface list member'].push({ list: 'WAN', interface: i });
-  c['/ip dhcp-server lease'].push({ _flags: 'D', address: '192.168.88.23', 'mac-address': 'AA:BB:CC:00:00:04', 'host-name': 'pc4', server: 'defconf', status: 'bound' });
-  // VPN server and tunnels
-  c['/ip pool'].push({ name: 'l2tp-pool', ranges: '10.1.0.10-10.1.0.20' });
-  c['/ppp profile'].push({ name: 'l2tp-profile', 'local-address': '10.1.0.1', 'remote-address': 'l2tp-pool' });
-  c['/ppp secret'].push({ name: 'boss home', service: 'l2tp', profile: 'l2tp-profile', password: 'x' }, { name: 'plain', service: 'l2tp', profile: 'default', password: 'x' });
-  c['/ppp active'] = [];
-  c['/interface wireguard'].push({ name: 'wg1' });
-  c['/interface wireguard peers'].push({ interface: 'wg1', 'public-key': 'P'.repeat(42) + 'A=', 'allowed-address': '10.0.0.2/32', comment: 'Phone' });
-  c['/ip ipsec peer'] = [{ name: 'branch', address: '192.0.2.50/32' }, { name: 'anyone', address: '0.0.0.0/0', passive: 'yes' }];
-  c['/ip ipsec mode-config'] = [];
-  c['/interface l2tp-client'] = [{ name: 'l2tp-hq', 'connect-to': 'vpn.example.com' }];
+  const c = cfg(); officeRouter(c);
   pristine = structuredClone(c);
 
   srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;

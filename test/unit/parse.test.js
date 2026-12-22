@@ -163,7 +163,7 @@ test('item 5: multi-WAN plan for RouterOS 7 (PCC)', () => {
   const c = p.commands.map(x => x.cmd);
   assert.ok(c.includes('/routing table add name=xplobox-lb-ether1 fib comment="xplobox-lb"'));
   assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=100.64.10.1 routing-table=xplobox-lb-ether1 distance=1 check-gateway=ping comment="xplobox-lb-ether1-default"'));
-  assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=203.0.113.1 routing-table=xplobox-lb-ether1 distance=2 check-gateway=ping comment="xplobox-lb-ether1-fallback"'), 'fallback inside the marked table');
+  assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=203.0.113.1 routing-table=xplobox-lb-ether1 distance=2 check-gateway=ping comment="xplobox-lb-ether3-default"'), 'fallback inside the marked table');
   assert.ok(!c.some(x => / routing-mark=/.test(x)), 'no ROS6 routing-mark on ROS7');
   // local destinations excluded before classification
   const iLocal = c.indexOf('/ip firewall mangle add chain=prerouting dst-address-list=xplobox-lb-local action=accept comment="xplobox-lb"');
@@ -217,4 +217,19 @@ test('item 5: multi-WAN input is validated; gateway never comes from the browser
   assert.ok(!p.commands.some(x => /mangle add/.test(x.cmd)));
   const noGw = { ...d, wans: [...d.wans, { name: 'lte1', gateway: '', kind: 'unknown' }] };
   assert.throws(() => X.buildMultiWanPlan({ method: 'pcc', wans: [{ name: 'ether1' }, { name: 'lte1' }] }, noGw), /No gateway detected/);
+});
+
+test('print terse: ".ssid=" shorthand, and text inside a value never replaces a property', () => {
+  const [w] = X.parseTerse(' 0 R  name=wifi1 configuration.mode=ap .ssid=Home Net channel.band=5ghz-ax .width=20/40/80mhz\n');
+  assert.equal(w['configuration.ssid'], 'Home Net'); assert.equal(w['channel.width'], '20/40/80mhz'); assert.equal(w['configuration.mode'], 'ap');
+  const [s] = X.parseTerse(' 0   name=job owner=admin on-event=:local name="x"; /ip address add address=1.2.3.4/24 owner=evil\n');
+  assert.equal(s.name, 'job'); assert.equal(s.owner, 'admin');
+});
+
+test('log: table, plain lines, dates, wrapped lines', () => {
+  assert.deepEqual(X.parseLog('10:15:02 system,info,account user admin logged in from 192.168.88.5 via ssh\n2026-12-22 10:16:00 dhcp,info defconf assigned 192.168.88.20\n                 for AA:BB:CC:00:00:01\n'), [
+    { time: '10:15:02', topics: 'system,info,account', message: 'user admin logged in from 192.168.88.5 via ssh' },
+    { time: '2026-12-22 10:16:00', topics: 'dhcp,info', message: 'defconf assigned 192.168.88.20 for AA:BB:CC:00:00:01' },
+  ]);
+  assert.deepEqual(X.parseLog(' #  TIME      TOPICS       MESSAGE\n 0  10:00:01  system,info  router rebooted\n'), [{ time: '10:00:01', topics: 'system,info', message: 'router rebooted' }]);
 });

@@ -9,7 +9,7 @@ const path = require('path');
 
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-fuzz-'));
 process.env.XPLOBOX_API_RATE_LIMIT = '1000000';
-const { startMockRouter, startMockApi } = require('../mock-router.js');
+const { startMockRouter, startMockApi, officeRouter } = require('../mock-router.js');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
 
 const SKIP = new Set(['/api/login', '/api/logout', '/api/terminal/exec']); // no command, ends the session, or a terminal by design
@@ -21,7 +21,7 @@ const GOOD = {
   domain: 'example.org', service: 'tiktok', servers: ['1.1.1.1'], target: '192.168.88.50', download: '5M', upload: '5M', vlanId: 20, ranges: '192.168.88.10-192.168.88.20', network: '192.168.88.0/24', publicKey: 'A'.repeat(43) + '=', user: 'u1', username: 'u1', disabled: false,
 };
 
-let I, base, srv, router, sid;
+let I, base, srv, router, sid, pristine;
 const routes = [];
 for (const m of SOURCE.matchAll(/^app\.(post|put|delete|patch)\('(\/api\/[^']+)'([\s\S]*?)(?=^app\.|^\/\/ =====|(?![\s\S]))/gm)) {
   const fields = new Set();
@@ -32,7 +32,7 @@ for (const m of SOURCE.matchAll(/^app\.(post|put|delete|patch)\('(\/api\/[^']+)'
 
 before(async () => {
   const mod = require('../../server-enhanced.js'); I = mod._internals;
-  router = await startMockRouter({ port: 0 });
+  router = await startMockRouter({ port: 0 }); pristine = structuredClone(router.config);
   srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
   const login = (extra) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', port: router.port, username: 'admin', password: 'test', ...extra }) }).then(r => r.json());
   sid = (await login({ acceptFingerprint: (await login()).hostKey.fingerprint })).sessionId; assert.ok(sid);
@@ -172,7 +172,7 @@ test('12: no field of any changing route can break out of its place in a command
 // The same change must have the same effect whether XploBox is logged in over SSH or over the API.
 test('SSH and API logins change the router in the same way', async () => {
   const SSH_ONLY = new Set(['/api/backup/restore', '/api/scripts/execute', '/api/config/snapshot', '/api/network/ping', '/api/network/traceroute']);
-  const RANDOM = /"(?:public-key|password|ipsec-secret|_password|private-key|_content)":"[^"]*"|\d{4}-?\d\d-?\d\d[-T]?\d{0,6}/g;
+  const RANDOM = /,?"_flags":"A?s"|"(?:public-key|password|ipsec-secret|_password|private-key|_content)":"[^"]*"|\d{4}-?\d\d-?\d\d[-T]?\d{0,6}/g;
   const api = await startMockApi({ router });
   const r0 = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', apiPort: api.port, connectionType: 'api', username: 'admin', password: 'test' }) }).then(r => r.json());
   const clean = structuredClone(router.config);
@@ -197,4 +197,36 @@ test('SSH and API logins change the router in the same way', async () => {
   }
   reset(); I.endSession(r0.sessionId); api.close();
   assert.equal(different.length, 0, '\n' + different.join('\n'));
+});
+
+test('every screen shows the same over an SSH and an API login', async () => {
+  const c = router.config; // without the hostile text the first test left behind
+  for (const k of Object.keys(c)) delete c[k]; Object.assign(c, structuredClone(pristine)); officeRouter(c);
+  c['/system script'] = [{ name: 'hello', owner: 'admin', policy: 'read,write', 'run-count': '2', source: ':local name="x"; :log info hi' }, { name: 'b', owner: 'admin', policy: 'read', 'run-count': '0', source: '/ip route print' }];
+  c['/system scheduler'].push({ name: 'night', 'on-event': '/system reboot', interval: '1d', 'start-time': '03:00:00', 'run-count': '1', comment: 'Restart at night' });
+  c['/queue simple'].push({ name: 'tv', target: '192.168.88.21/32', 'max-limit': '5M/20M', priority: '8/8', comment: 'TV' });
+  c['/ip firewall address-list'].push({ list: 'xplobox-geo-CN', address: '1.0.1.0/24', comment: 'xplobox-geo-CN' });
+  Object.assign(c['/interface wireguard peers'][0], { 'last-handshake': '1m2s', rx: '1.5MiB', tx: '2048', 'current-endpoint-address': '198.18.0.9', 'current-endpoint-port': '5555' });
+  c['/interface wifi'] = [{ _flags: 'R', name: 'wifi1', 'configuration.ssid': 'Home Net', 'channel.band': '5ghz-ax', 'mac-address': '48:A9:8A:00:00:99' }];
+  c['/interface wifi registration-table'] = [{ interface: 'wifi1', 'mac-address': 'AA:BB:CC:00:00:01' }];
+  const api = await startMockApi({ router });
+  const { sessionId } = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', apiPort: api.port, connectionType: 'api', username: 'admin', password: 'test' }) }).then(r => r.json());
+  const get = async (session, p) => { const r = await fetch(base + p, { headers: { 'x-session-id': session }, signal: AbortSignal.timeout(8000) }); return { status: r.status, body: await r.json() }; };
+  // The API can't export; its login has another name, and other login ports it can do without.
+  const OTHER = /discover|system-stats|\/ai\/|\/app\/|terminal\/info|config\/|setup\/detect|health-check|\/api\/health$|audit/;
+  const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !OTHER.test(p));
+  assert.ok(paths.length > 35);
+  const ids = (x) => JSON.stringify(x, (k, v) => (k === 'id' && /^(\d+|\*[0-9A-F]+)$/.test(v) ? '' : v));
+  for (const p of paths) { const a = await get(sid, p), b = await get(sessionId, p); assert.equal(b.status, a.status, p); assert.equal(ids(b.body), ids(a.body), p); }
+
+  for (const s of [sid, sessionId]) {
+    const { wireguard, l2tp } = (await get(s, '/api/vpn')).body;
+    assert.deepEqual([wireguard.peers[0].lastHandshake, wireguard.peers[0].rx, wireguard.peers[0].tx, wireguard.peers[0].endpoint], ['1m2s', 1572864, 2048, '198.18.0.9:5555']);
+    assert.equal(l2tp.enabled, c['/interface l2tp-server server']?.[0]?.enabled === 'yes');
+    const [wifi] = (await get(s, '/api/wireless')).body; assert.equal(wifi.ssid, 'Home Net'); assert.equal(wifi.clients, 1); assert.equal(wifi.running, true);
+    assert.equal((await get(s, '/api/scripts')).body[0].source, ':local name="x"; :log info hi');
+    assert.equal((await get(s, '/api/firewall/geo-blocks')).body.countries.find(x => x.cc === 'CN').blocked, true);
+  }
+  assert.equal((await get(sessionId, '/api/config/export')).status, 409, 'an export over the API says why it cannot');
+  I.endSession(sessionId); api.close();
 });

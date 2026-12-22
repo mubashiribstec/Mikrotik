@@ -84,13 +84,17 @@
     @media (max-width: 860px) {
       .xb-main { overflow-y: auto !important; -webkit-overflow-scrolling: touch; }
       .xb-main > * { flex: 0 0 auto !important; min-height: 100%; overflow: visible !important; }
-      .xb-main [style*="grid-template-columns"] { grid-template-columns: minmax(0, 1fr) !important; }
+      .xb-main [style*="grid-template-columns"]:not([style*="auto-fi"]) { grid-template-columns: minmax(0, 1fr) !important; }
       .xb-main [style*="min-width"] { min-width: 0 !important; }
       .xb-main [style*="grid-column"] { grid-column: auto !important; }
       .xb-main [style*="overflow: hidden"] { overflow: visible !important; }
       .xb-main [style*="height: 100%"] { height: auto !important; }
       .xb-main [style*="display: flex"][style*="gap"]:not([style*="column"]) { flex-wrap: wrap; }
-      .xb-main [style*="width: 196px"], .xb-main [style*="width: 196"], .xb-main [style*="width: 320px"], .xb-main [style*="width: 340px"], .xb-main [style*="width: 360px"] { width: 100% !important; }
+      .xb-main [style*="width: 196px"], .xb-main [style*="width: 196"], .xb-main [style*="width: 240px"], .xb-main [style*="width: 272px"], .xb-main [style*="width: 280px"], .xb-main [style*="width: 320px"], .xb-main [style*="width: 340px"], .xb-main [style*="width: 360px"] { width: 100% !important; }
+      .xb-main .xb-head { display: none !important; }
+      .xb-main .xb-row { display: flex !important; flex-wrap: wrap; align-items: center !important; gap: 5px 14px; }
+      .xb-main .xb-row [data-label] { white-space: normal !important; overflow-wrap: anywhere; }
+      .xb-main .xb-row [data-label]::before { content: attr(data-label) ' '; font-family: 'Inter', sans-serif; font-size: 10.5px; color: var(--text-faint); }
       .xb-main table { display: block; overflow-x: auto; max-width: 100%; }
       .xb-main pre, .xb-main code { white-space: pre-wrap; word-break: break-word; }
       .xb-login-grid { grid-template-columns: minmax(0, 1fr) !important; overflow-y: auto !important; }
@@ -202,12 +206,19 @@ const UI = {
       window.dispatchEvent(new CustomEvent('xplobox:confirm', { detail: { message, title: opts.title, okLabel: opts.okLabel, danger: opts.danger !== false, resolve } }));
     });
   },
+  // One line of text; resolves to the text, or null when cancelled.
+  prompt(message, opts = {}) {
+    return new Promise(resolve => {
+      window.dispatchEvent(new CustomEvent('xplobox:confirm', { detail: { message, title: opts.title, okLabel: opts.okLabel, danger: false, input: opts.value || '', resolve: ok => resolve(ok ? ok.text : null) } }));
+    });
+  },
 };
 
 const DialogHost = () => {
   const [toasts, setToasts] = React.useState([]);
   const [dialog, setDialog] = React.useState(null);
   const okRef = React.useRef(null);
+  const inputRef = React.useRef(null);
   React.useEffect(() => {
     let seq = 0;
     const onToast = (e) => {
@@ -222,12 +233,12 @@ const DialogHost = () => {
   }, []);
   React.useEffect(() => {
     if (!dialog) return;
-    setTimeout(() => okRef.current && okRef.current.focus(), 0);
+    setTimeout(() => { const el = inputRef.current || okRef.current; if (el) el.focus(); }, 0);
     const onKey = (e) => { if (e.key === 'Escape') close(false); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dialog]);
-  const close = (answer) => { if (dialog) dialog.resolve(answer); setDialog(null); };
+  const close = (answer) => { if (dialog) dialog.resolve(answer && dialog.input !== undefined ? { text: inputRef.current.value.trim() } : answer); setDialog(null); };
   const toneColor = { good: A.good, bad: A.bad, warn: A.warn, info: A.accent };
   return (
     <>
@@ -244,6 +255,7 @@ const DialogHost = () => {
           <div role="alertdialog" aria-modal="true" aria-labelledby="xb-dlg-title" onClick={e => e.stopPropagation()} style={{ width: 'min(420px, 100%)', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 20, boxShadow: '0 24px 60px rgba(0,0,0,0.45)' }}>
             <div id="xb-dlg-title" style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>{dialog.title || 'Are you sure?'}</div>
             <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.5, marginBottom: 18, whiteSpace: 'pre-wrap' }}>{dialog.message}</div>
+            {dialog.input !== undefined && <input ref={inputRef} defaultValue={dialog.input} maxLength={40} aria-labelledby="xb-dlg-title" onKeyDown={e => { if (e.key === 'Enter') close(true); }} style={{ width: '100%', padding: '9px 12px', marginBottom: 18, background: A.input, border: `1px solid ${A.borderStrong}`, borderRadius: 9, fontSize: 14, color: A.text, outline: 'none', boxSizing: 'border-box' }} />}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <ABtn kind="secondary" onClick={() => close(false)}>Cancel</ABtn>
               <button ref={okRef} onClick={() => close(true)} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: '#fff', background: dialog.danger ? A.bad : A.accent }}>{dialog.okLabel || (dialog.danger ? 'Remove' : 'OK')}</button>
@@ -263,7 +275,6 @@ const CONFIRM_RULES = [
 ];
 
 // ========== CONTEXT ==========
-const NavCtx = React.createContext({ page: 'Login', setPage: () => {} });
 const AuthCtx = React.createContext({
   sessionId: null,
   setSessionId: () => {},
@@ -672,6 +683,11 @@ const API = {
     return this.call(sessionId, '/api/health-check/fix', { method: 'POST', body: JSON.stringify({ id }) });
   },
 
+  getInternetLines(sessionId) { return this.call(sessionId, '/api/internet-lines'); },
+  assignInternetLine(sessionId, target, primary, backup) { return this.call(sessionId, '/api/internet-lines/assign', { method: 'POST', body: JSON.stringify({ target, primary, backup }) }); },
+  removeInternetLines(sessionId) { return this.call(sessionId, '/api/internet-lines/remove-all', { method: 'POST', body: '{}' }); },
+  labelInternetLine(sessionId, name, label) { return this.call(sessionId, '/api/internet-lines/label', { method: 'POST', body: JSON.stringify({ name, label }) }); },
+
   async reserveDhcpIp(sessionId, mac, ip) {
     return this.call(sessionId, '/api/dhcp/reserve', {
       method: 'POST',
@@ -965,12 +981,6 @@ const API = {
 
 // ========== ATOMS ==========
 
-const ABase = ({ children }) => (
-  <div style={{ width: '100%', height: '100%', background: A.bgLayered, color: A.text, fontFamily: A.ui, fontSize: 13, lineHeight: 1.45, letterSpacing: '-0.005em', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-    {children}
-  </div>
-);
-
 const APill = ({ children, tone = 'dim', mono = false }) => {
   const tones = {
     dim:    { bg: 'rgba(var(--ink),0.05)',  fg: A.textDim,  dot: A.textFaint },
@@ -986,6 +996,13 @@ const APill = ({ children, tone = 'dim', mono = false }) => {
     </span>
   );
 };
+
+// One line of a table. On phones the header is hidden and every value shows its own label.
+const ARow = ({ labels, children, ...rest }) => (
+  <div className="xb-row" {...rest}>
+    {React.Children.map(children, (c, i) => (React.isValidElement(c) && typeof c.type === 'string' && c.type !== 'button' && i > 0 && labels[i] && !/^Actions?$/.test(labels[i]) ? React.cloneElement(c, { 'data-label': labels[i] }) : c))}
+  </div>
+);
 
 const ACard = ({ children, pad = 12, style, onClick }) => (
   <div onClick={onClick} style={{ background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, padding: pad, backdropFilter: 'blur(8px)', ...style }}>
@@ -1058,6 +1075,18 @@ const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = fals
 );
 
 // Human-readable byte count: 1536 → "1.5 KB"
+// Kbps → human-readable
+const fmtKbps = (kbps) => {
+  if (kbps >= 1024 * 1024) return `${(kbps / 1024 / 1024).toFixed(1)} Gbps`;
+  if (kbps >= 1024)        return `${(kbps / 1024).toFixed(1)} Mbps`;
+  return `${kbps} Kbps`;
+};
+// What one interface carries now, from an /api/traffic answer: { rx, tx, sum } in Kbps
+const rateOf = (traffic, name) => {
+  const p = ((traffic && traffic.perIface) || {})[name] || { rx: [], tx: [] };
+  const rx = p.rx[p.rx.length - 1] || 0, tx = p.tx[p.tx.length - 1] || 0;
+  return { rx, tx, sum: rx + tx };
+};
 const fmtBytes = (b) => {
   const n = Number(b);
   if (!n || !isFinite(n) || n < 0) return '—';
@@ -1165,17 +1194,6 @@ const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) =>
 
 // ========== LAYOUT COMPONENTS ==========
 
-const ATitleBar = ({ title }) => (
-  <div style={{ height: 32, display: 'flex', alignItems: 'center', flex: '0 0 auto', borderBottom: `1px solid ${A.border}`, background: 'var(--bar)' }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', color: A.textDim, fontSize: 12 }}>
-      <XploBoxLogo size={16} />
-      <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
-      <span style={{ color: A.textFaint }}>·</span>
-      <span>{title}</span>
-    </div>
-    <div style={{ flex: 1 }} />
-  </div>
-);
 
 const ATopBar = ({ title, sub, right }) => (
   <div style={{ height: 56, padding: '0 22px', display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${A.border}`, flex: '0 0 auto' }}>
@@ -1199,6 +1217,7 @@ const NAV_ITEMS = [
   { label: 'NAT',               page: 'NAT',          sub: 'srcnat · dstnat',       icon: 'M2 5h12M2 11h12M5 2l-3 3 3 3M11 14l3-3-3-3' },
   { label: 'VLANs',            page: 'VLANs',        sub: 'virtual · 802.1q',      icon: 'M2 4h12M2 8h12M2 12h12M5 2v12M9 2v12M13 2v12' },
   { label: 'WAN & Load Balance',page: 'WAN',          sub: 'pcc · nth · failover',  icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c-2 3-2 7 0 12' },
+  { label: 'Internet Lines',    page: 'Lines',        sub: 'wan per device · vpn',  icon: 'M2 4h4c3 0 3 8 6 8h2M2 12h4c1.200 0 1.900-1.200 2.500-2.700M9.500 6.500C10 5 10.800 4 12 4h2M12 2l2 2-2 2M12 10l2 2-2 2', simple: ['Internet per PC', 'pick line and backup'] },
   { label: 'Firewall',          page: 'Firewall',     sub: 'rules · L7 · NAT',      icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z', simple: ['Block websites', 'parental controls'] },
   { label: 'Bandwidth',         page: 'Bandwidth',    sub: 'simple queue · pcq',    icon: 'M1 12l3-6 3 3 3-6 3 3 2-4', simple: ['Speed limits', 'per device'] },
   { label: 'DHCP & Clients',    page: 'Clients',      sub: 'leases · arp',          icon: 'M11 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14s-1-5 4-5M14 14s1-5-4-5', simple: ['Connected devices', 'who is online'] },
@@ -2025,7 +2044,7 @@ const HealthCard = ({ sessionId, onNavigate }) => {
         <div aria-label={score === null ? 'Checking' : `Health score ${score} out of 100`} style={{ width: 52, height: 52, borderRadius: 999, border: `3px solid ${tone}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 17, fontWeight: 700, color: tone, flexShrink: 0 }}>
           {score === null ? '…' : score}
         </div>
-        <div style={{ flex: 1, minWidth: 180 }}>
+        <div style={{ flex: '1 1 180px' }}>
           <div style={{ fontSize: 14, fontWeight: 600 }}>
             {error ? 'Health check unavailable' : !data ? 'Checking your router…' : problems.length === 0 ? 'Everything looks good' : `${problems.length} thing${problems.length > 1 ? 's' : ''} to look at`}
           </div>
@@ -2110,12 +2129,6 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
     return () => clearInterval(iv);
   }, [sessionId, fetchAll, timeRange]);
 
-  // Kbps → human-readable
-  const fmtKbps = (kbps) => {
-    if (kbps >= 1024 * 1024) return `${(kbps / 1024 / 1024).toFixed(1)} Gbps`;
-    if (kbps >= 1024)        return `${(kbps / 1024).toFixed(1)} Mbps`;
-    return `${kbps} Kbps`;
-  };
 
   const rxNow = traffic.rx[traffic.rx.length - 1] || 0;
   const txNow = traffic.tx[traffic.tx.length - 1] || 0;
@@ -2202,7 +2215,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
           <ACard pad={0} style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px 8px' }}>
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>Traffic · all interfaces</div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Internet traffic</div>
                 <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>
                   last {timeRange === '1m' ? '1 min' : timeRange === '5m' ? '5 min' : '15 min'} · realtime
                 </div>
@@ -2263,9 +2276,9 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                     <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{w.ip || '—'}</div>
                   </div>
                   <div style={{ flex: 1, height: 6, borderRadius: 4, background: 'rgba(var(--ink),0.06)', overflow: 'hidden' }}>
-                    <div style={{ width: `${Math.min(100, w.util || 0)}%`, height: '100%', background: w.status === 'down' ? A.bad : A.accent, transition: 'width 0.5s' }} />
+                    <div style={{ width: `${100 * rateOf(traffic, w.name).sum / Math.max(1, ...wans.map(x => rateOf(traffic, x.name).sum))}%`, height: '100%', background: w.status === 'down' ? A.bad : A.accent, transition: 'width 0.5s' }} />
                   </div>
-                  <div style={{ fontFamily: A.mono, fontSize: 11.5, minWidth: 60, textAlign: 'right', color: A.text }}>{w.util || 0}%</div>
+                  <div style={{ fontFamily: A.mono, fontSize: 11.5, minWidth: 74, textAlign: 'right', color: A.text }}>{fmtKbps(rateOf(traffic, w.name).sum)}</div>
                   <APill tone={w.status === 'up' ? 'good' : 'bad'}>{w.status || 'unknown'}</APill>
                 </div>
               ))}
@@ -2368,7 +2381,7 @@ const InterfacesScreen = ({ sessionId }) => {
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
         {/* table */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span></span><span>Name</span><span>Status</span><span>Role / Comment</span><span>MTU</span><span>MAC</span><span>RX</span><span>TX</span>
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
@@ -2378,7 +2391,7 @@ const InterfacesScreen = ({ sessionId }) => {
               const up = iface.status === 'up' || iface.running;
               const isActive = selected === i;
               return (
-                <div key={i} onClick={() => setSelected(isActive ? null : i)} style={{
+                <ARow labels={['', 'Name', 'Status', 'Role / Comment', 'MTU', 'MAC', 'RX', 'TX']} key={i} onClick={() => setSelected(isActive ? null : i)} style={{
                   display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px',
                   padding: '10px 16px', borderBottom: i < interfaces.length - 1 ? `1px solid ${A.border}` : 'none',
                   background: isActive ? 'rgba(59,130,246,0.08)' : i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent',
@@ -2392,7 +2405,7 @@ const InterfacesScreen = ({ sessionId }) => {
                   <span style={{ fontSize: 10, color: A.textFaint, fontFamily: A.mono }}>{iface.macAddress || iface.mac || '—'}</span>
                   <span style={{ fontSize: 11, color: A.good, fontFamily: A.mono }}>{fmtBytes(iface.rxBytes || iface['rx-byte'])}</span>
                   <span style={{ fontSize: 11, color: A.accent, fontFamily: A.mono }}>{fmtBytes(iface.txBytes || iface['tx-byte'])}</span>
-                </div>
+                </ARow>
               );
             })}
           </div>
@@ -2480,6 +2493,7 @@ const LB_METHODS = [
 ];
 
 const WANScreen = ({ sessionId }) => {
+  const mobile = useIsMobile();
   const [wans, setWans]           = React.useState([]);
   const [wanConfig, setWanConfig] = React.useState({});
   const [loading, setLoading]     = React.useState(true);
@@ -2491,6 +2505,7 @@ const WANScreen = ({ sessionId }) => {
   const [preview, setPreview]     = React.useState(null); // { commands, notes, routerOs } | { error }
   const alertCtx = React.useContext(AlertCtx);
   const wanAlertState = React.useRef(new Map());
+  const [traffic, setTraffic]     = React.useState(null);
 
   const checkWanStatus = (data) => {
     if (!data) return;
@@ -2525,6 +2540,7 @@ const WANScreen = ({ sessionId }) => {
     // Always do an immediate HTTP fetch on mount for fast first paint
     const poll = async () => {
       try { const d = await API.getWanStatus(sessionId); handleData(d); } catch { setLoading(false); }
+      API.getTraffic(sessionId, '1m').then(setTraffic, () => {});
     };
     poll();
     // Also subscribe to WebSocket pushes for live updates
@@ -2591,15 +2607,11 @@ const WANScreen = ({ sessionId }) => {
   if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
 
   // stacked bar segments for selected wans
-  const barColors = [A.accent, A.good, A.warn];
+  const barColors = [A.accent, A.good, A.warn, '#A855F7', '#EC4899', '#14B8A6'];
   const totalWeight = selectedWans.reduce((s, w) => s + (wanConfig[w.name]?.weight || 1), 0);
-  const barSegments = selectedWans.map((wan, i) => {
-    const weight = wanConfig[wan.name]?.weight || 1;
-    const util   = wan.util || 0;
-    const score  = weight * util;
-    return { wan, score, color: barColors[i % barColors.length] };
-  });
-  const totalScore = barSegments.reduce((s, seg) => s + seg.score, 0) || 1;
+  const topRate = Math.max(1, ...wans.map(w => rateOf(traffic, w.name).sum));
+  const totalRate = selectedWans.reduce((s, w) => s + rateOf(traffic, w.name).sum, 0);
+  const share = (w) => 100 * (totalRate ? rateOf(traffic, w.name).sum / totalRate : (wanConfig[w.name]?.weight || 1) / (totalWeight || 1));
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -2623,7 +2635,7 @@ const WANScreen = ({ sessionId }) => {
         </div>
       )}
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', gap: 16 }}>
+      <div style={{ flex: 1, overflow: 'auto', padding: mobile ? '0 16px 20px' : '0 20px 20px', display: 'flex', flexDirection: mobile ? 'column' : 'row', gap: 16 }}>
         {/* left column: WAN list + method + advanced */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14 }}>
 
@@ -2632,7 +2644,7 @@ const WANScreen = ({ sessionId }) => {
             <div style={{ padding: '11px 16px 9px', borderBottom: `1px solid ${A.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
                 <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>1 · WAN Interfaces</span>
-                <span style={{ fontSize: 10, color: A.textFaint, marginLeft: 10 }}>pick 2 or more · drag to set order</span>
+                <span style={{ fontSize: 10, color: A.textFaint, marginLeft: 10 }}>pick 2 or more · click to select</span>
               </div>
               <APill tone="dim" mono>{activeWans.length} active</APill>
             </div>
@@ -2645,8 +2657,6 @@ const WANScreen = ({ sessionId }) => {
               return (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: i < wans.length - 1 ? `1px solid ${A.border}` : 'none', background: selected ? 'rgba(59,130,246,0.04)' : up ? 'transparent' : 'rgba(239,68,68,0.03)', cursor: 'pointer' }}
                   onClick={() => toggleWanSelected(wan.name)}>
-                  {/* drag handle */}
-                  <span style={{ fontSize: 14, color: A.textFaint, flexShrink: 0, cursor: 'grab', userSelect: 'none' }}>≡</span>
                   {/* checkbox */}
                   <div style={{ width: 16, height: 16, borderRadius: 3, border: `2px solid ${selected ? A.accent : 'rgba(var(--ink),0.25)'}`, background: selected ? A.accent : 'transparent', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s' }}>
                     {selected && <div style={{ width: 8, height: 8, borderRadius: 1, background: '#fff' }} />}
@@ -2660,7 +2670,7 @@ const WANScreen = ({ sessionId }) => {
                       <APill tone={up ? 'good' : 'bad'}>{wan.status || 'down'}</APill>
                     </div>
                     <div style={{ fontSize: 10, color: A.textFaint, marginTop: 3, fontFamily: A.mono }}>
-                      ip {wan.ip || '—'} · gw {wan.gateway || <span style={{ color: A.warn }}>none</span>}{wan.util ? ` · ${wan.util}% used` : ''}{wan.latency ? ` · ${wan.latency}ms` : ''}
+                      ip {wan.ip || '—'} · gw {wan.gateway || <span style={{ color: A.warn }}>none</span>}{wan.latency ? ` · ${wan.latency}ms` : ''}
                     </div>
                   </div>
                   {/* weight chips — only shown when not failover */}
@@ -2672,11 +2682,11 @@ const WANScreen = ({ sessionId }) => {
                     </div>
                   )}
                   {/* usage mini bar */}
-                  <div style={{ width: 60 }}>
+                  <div style={{ width: 70 }}>
                     <div style={{ height: 4, background: 'rgba(var(--ink),0.08)', borderRadius: 2, overflow: 'hidden' }}>
-                      <div style={{ width: `${wan.util || 0}%`, height: '100%', background: up ? A.accent : 'rgba(var(--ink),0.1)' }} />
+                      <div style={{ width: `${100 * rateOf(traffic, wan.name).sum / topRate}%`, height: '100%', background: up ? A.accent : 'rgba(var(--ink),0.1)' }} />
                     </div>
-                    <div style={{ fontSize: 9, color: A.textFaint, marginTop: 3, textAlign: 'right', fontFamily: A.mono }}>{wan.util || 0}%</div>
+                    <div style={{ fontSize: 9, color: A.textFaint, marginTop: 3, textAlign: 'right', fontFamily: A.mono }}>{fmtKbps(rateOf(traffic, wan.name).sum)}</div>
                   </div>
                 </div>
               );
@@ -2713,23 +2723,21 @@ const WANScreen = ({ sessionId }) => {
         </div>
 
         {/* right column: live distribution + command preview */}
-        <div style={{ width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ width: mobile ? '100%' : 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* live distribution */}
           <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Live distribution</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>{totalRate ? 'Traffic right now' : 'Planned share'}</div>
             {selectedWans.length === 0 ? (
               <div style={{ fontSize: 11, color: A.textFaint }}>No WANs selected</div>
             ) : (
               <>
                 {/* stacked bar */}
                 <div style={{ height: 10, borderRadius: 5, overflow: 'hidden', display: 'flex', marginBottom: 12 }}>
-                  {barSegments.map((seg, i) => (
-                    <div key={seg.wan.name} style={{ flex: seg.score / totalScore, background: seg.color, transition: 'flex 0.5s' }} title={`${seg.wan.name}: w${wanConfig[seg.wan.name]?.weight || 1} × ${seg.wan.util || 0}%`} />
-                  ))}
+                  {selectedWans.map((w, i) => <div key={w.name} title={w.name} style={{ width: `${share(w)}%`, background: barColors[i % barColors.length], transition: 'width 0.5s' }} />)}
                 </div>
                 {/* legend */}
                 {selectedWans.map((wan, i) => {
-                  const pct = totalWeight > 0 ? Math.round(((wanConfig[wan.name]?.weight || 1) / totalWeight) * 100) : Math.round(100 / selectedWans.length);
+                  const pct = Math.round(share(wan));
                   const col = barColors[i % barColors.length];
                   return (
                     <div key={wan.name} style={{ marginBottom: 8 }}>
@@ -2768,6 +2776,156 @@ const WANScreen = ({ sessionId }) => {
   );
 };
 
+// Internet line per device and VPN. One click on a line switches; the server does the rest.
+const LinesScreen = ({ sessionId }) => {
+  const mobile = useIsMobile();
+  const [data, setData]     = React.useState(null);
+  const [error, setError]   = React.useState('');
+  const [busy, setBusy]     = React.useState('');  // "type|id" being changed
+  const [search, setSearch] = React.useState('');
+  const [notes, setNotes]   = React.useState(null); // { name, list } from the last change
+
+  const load = React.useCallback(async () => {
+    try { setData(await API.getInternetLines(sessionId)); setError(''); }
+    catch (e) { setError(e.message); }
+  }, [sessionId]);
+  React.useEffect(() => { load(); const iv = setInterval(load, 10000); return () => clearInterval(iv); }, [load]);
+
+  if (!data) return <div style={{ flex: 1, padding: 20 }}>{error ? <AAlert tone="error">{error}</AAlert> : <><ASkeleton height={70} /><div style={{ height: 10 }} /><ASkeleton height={220} /></>}</div>;
+
+  const lines = data.lines;
+  const usable = lines.filter(l => l.usable);
+  const title = (name) => { const l = lines.find(x => x.name === name); return l && l.label ? l.label : name; };
+  const all = [...data.devices, ...data.vpn, ...data.tunnels];
+  const countOn = (name) => all.filter(x => x.choice && x.choice.primary === name).length;
+  const keyOf = (x) => `${x.type}|${x.id}`;
+  const nameOf = (x) => x.name || (x.addresses || [])[0] || x.id;
+
+  const change = async (x, primary, backup) => {
+    setBusy(keyOf(x));
+    try {
+      const r = await API.assignInternetLine(sessionId, { type: x.type, id: x.id }, primary, backup);
+      UI.toast(primary ? `${nameOf(x)} → ${title(primary)}${backup ? `, backup ${title(backup)}` : ''}` : `${nameOf(x)} is on automatic`, 'good');
+      setNotes(r.warnings && r.warnings.length ? { name: nameOf(x), list: r.warnings } : null);
+      await load();
+    } catch (e) { UI.toast(e.message, 'bad'); }
+    setBusy('');
+  };
+  // Clicking the line that is now the backup swaps the two. A first choice gets the next
+  // working line as its backup, which can be changed right beside it.
+  const choose = (x, name) => {
+    const cur = x.choice;
+    if (cur && cur.primary === name) return;
+    let backup = cur ? cur.backup : (usable.find(l => l.name !== name && l.status === 'up') || {}).name || null;
+    if (cur && cur.backup === name) backup = cur.primary;
+    change(x, name, backup);
+  };
+
+  const removeAll = async () => {
+    if (!(await UI.confirm('Every device and VPN goes back to the automatic line, and XploBox removes its rules for this from the router.', { title: 'Set everything to automatic?', okLabel: 'Set to automatic' }))) return;
+    try { const r = await API.removeInternetLines(sessionId); setNotes(null); UI.toast(r.message, 'good'); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
+  };
+  const rename = async (l) => {
+    const label = await UI.prompt(`A name for ${l.name}, for example the provider. WinBox shows it as the interface comment.`, { title: 'Name this line', value: l.label, okLabel: 'Save' });
+    if (label === null) return;
+    try { await API.labelInternetLine(sessionId, l.name, label); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
+  };
+
+  const Row = (x, i) => {
+    const waiting = busy === keyOf(x), ch = x.choice;
+    const onBackup = ch && x.using && x.using !== 'none' && x.using !== ch.primary;
+    const pill = (value, text, active) => (
+      <button key={value || 'auto'} type="button" aria-pressed={active} disabled={!!busy || !!x.problem} onClick={() => value ? choose(x, value) : (ch && change(x, null, null))}
+        style={{ padding: mobile ? '9px 12px' : '6px 11px', borderRadius: 8, fontSize: 12, fontWeight: active ? 600 : 500, fontFamily: A.ui, cursor: busy || x.problem ? 'default' : 'pointer', opacity: x.problem ? 0.45 : 1, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          border: `1px solid ${active ? A.accent : A.border}`, background: active ? A.accentSoft : 'transparent', color: active ? 'var(--accent-text)' : A.textDim }}>{text}</button>
+    );
+    return (
+      <div key={keyOf(x)} data-line-row={x.id} style={{ display: 'flex', flexDirection: mobile ? 'column' : 'row', alignItems: mobile ? 'stretch' : 'center', gap: mobile ? 10 : 14, padding: '12px 16px', borderTop: i ? `1px solid ${A.border}` : 'none', opacity: waiting ? 0.6 : 1 }}>
+        <div style={{ flex: '1 1 0', minWidth: 0 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13.5, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{nameOf(x)}</span>
+            {x.kind && <APill>{x.kind}</APill>}
+            {waiting ? <APill tone="accent">Changing…</APill>
+              : ch && x.using === 'none' ? <APill tone="bad">No chosen line works</APill>
+              : onBackup ? <APill tone="warn">On backup: {title(x.using)}</APill>
+              : ch && x.using ? <APill tone="good">On {title(x.using)}</APill> : null}
+          </div>
+          <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 3, fontFamily: x.type === 'vpn-user' && !(x.addresses || []).length ? A.ui : A.mono, overflowWrap: 'anywhere' }}>{[(x.addresses || []).join(', ') || x.remote || (x.type === 'vpn-user' ? 'gets a fixed address when you choose a line' : ''), x.type === 'device' ? x.id : ''].filter(Boolean).join(' · ')}</div>
+          {(x.problem || x.note || x.moved) && <div style={{ fontSize: 11.5, color: x.problem ? A.textFaint : 'var(--warn-text)', marginTop: 4, lineHeight: 1.45 }}>{x.problem || (x.moved ? 'Its address changed, so the choice no longer applies. Click the line again.' : x.note)}</div>}
+        </div>
+        <div role="group" aria-label={`Internet line for ${nameOf(x)}`} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {pill(null, 'Automatic', !ch)}
+          {usable.map(l => pill(l.name, title(l.name), !!ch && ch.primary === l.name))}
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: A.textDim, width: mobile ? '100%' : 210, flexShrink: 0, visibility: ch ? 'visible' : 'hidden', ...(mobile && !ch ? { display: 'none' } : {}) }}>
+          Backup
+          <ASelect value={(ch && ch.backup) || ''} disabled={!!busy || !ch} onChange={e => change(x, ch.primary, e.target.value || null)} aria-label={`Backup line for ${nameOf(x)}`}>
+            <option value="">No backup</option>
+            {usable.filter(l => !ch || l.name !== ch.primary).map(l => <option key={l.name} value={l.name}>{title(l.name)}</option>)}
+          </ASelect>
+        </label>
+      </div>
+    );
+  };
+
+  const q = search.trim().toLowerCase();
+  const match = (x) => !q || [x.name, x.id, x.remote, ...(x.addresses || [])].some(v => String(v || '').toLowerCase().includes(q));
+  const section = (heading, hint, rows, empty) => (
+    <div>
+      <div style={{ fontSize: 14, fontWeight: 600, color: A.text }}>{heading}</div>
+      <div style={{ fontSize: 12, color: A.textFaint, margin: '2px 0 8px', lineHeight: 1.45 }}>{hint}</div>
+      <ACard pad={0}>{rows.length ? rows.map(Row) : <div style={{ padding: 22, textAlign: 'center', fontSize: 12.5, color: A.textFaint }}>{q ? 'Nothing matches your search' : empty}</div>}</ACard>
+    </div>
+  );
+
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Internet per PC</div>
+          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Click the internet line a PC or VPN should use. If it stops working, the backup takes over.</div>
+        </div>
+        {data.installed && <ABtn kind="secondary" disabled={!!busy} onClick={removeAll}>Set all to automatic</ABtn>}
+      </div>
+
+      {error && <AAlert tone="error">{error}</AAlert>}
+      {usable.length < 2 && <AAlert tone="info">XploBox sees {usable.length === 1 ? 'one working internet line' : 'no working internet line'}. Connect a second one to have something to choose from.</AAlert>}
+      {data.outdated.length > 0 && <AAlert tone="warn">The provider changed the gateway of {data.outdated.map(title).join(', ')}. Choose the line again for any PC to update it.</AAlert>}
+      {notes && <AAlert tone="warn"><b>{notes.name}:</b> {notes.list.join(' ')}</AAlert>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${mobile ? 150 : 190}px, 1fr))`, gap: 10 }}>
+        {lines.map(l => {
+          const bad = l.status !== 'up' || l.answers === false;
+          return (
+            <ACard key={l.name} pad={14}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontSize: 14, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title(l.name)}</span>
+                <APill tone={bad ? 'bad' : 'good'}>{l.status !== 'up' ? 'Down' : l.answers === false ? 'No internet' : 'Up'}</APill>
+              </div>
+              <div style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono, marginTop: 5, overflowWrap: 'anywhere' }}>{l.label ? `${l.name} · ` : ''}{l.ip}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, fontSize: 12, color: A.textDim }}>
+                <span>{!l.usable ? 'No gateway yet' : `${countOn(l.name)} chosen${l.isDefault && !data.loadBalancing ? ' · automatic' : ''}`}</span>
+                <button type="button" onClick={() => rename(l)} aria-label={`Name line ${l.name}`} style={{ background: 'none', border: 'none', color: 'var(--accent-text)', fontSize: 12, cursor: 'pointer', padding: '4px 0', fontFamily: A.ui }}>Name</button>
+              </div>
+            </ACard>
+          );
+        })}
+      </div>
+
+      {all.length > 8 && <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or address…" aria-label="Search devices and VPNs" style={{ width: '100%', padding: '9px 12px', background: A.input, border: `1px solid ${A.borderStrong}`, borderRadius: 9, fontSize: 13, color: A.text, outline: 'none', boxSizing: 'border-box' }} />}
+
+      {section('PCs and phones', `Automatic means the router decides${data.loadBalancing ? ' (load balancing is on)' : ''}. A PC keeps the same address once you choose a line for it.`, data.devices.filter(match), 'No devices yet. They appear here after they connect to your network.')}
+      {(data.vpn.length > 0 || data.tunnels.length === 0) && section('VPN users', 'People who connect to this router by VPN and use its internet.', data.vpn.filter(match), 'No VPN users on this router. Add them on the VPN screen.')}
+      {data.tunnels.length > 0 && section('VPN tunnels', 'Tunnels this router builds to another place, such as an IPsec link to a branch. The tunnel itself goes through the line you choose.', data.tunnels.filter(match), '')}
+
+      <div style={{ fontSize: 11.5, color: A.textFaint, lineHeight: 1.5 }}>
+        A PC never uses a line you did not choose: if its line and its backup are both down, it has no internet. Changing a line ends its open connections, so a video or call restarts.
+        {data.ipv6 && ' This network also has IPv6, which is not controlled here: IPv6 traffic keeps using the automatic line.'}
+      </div>
+    </div>
+  );
+};
+
 const BLOCK_SERVICES = [
   { id: 'youtube',  label: 'YouTube',       category: 'Streaming', method: 'comprehensive', domains: ['youtube.com','googlevideo.com','ytimg.com','youtu.be','ggpht.com','youtube-nocookie.com'] },
   { id: 'facebook', label: 'Facebook',      category: 'Social',    method: 'comprehensive', domains: ['facebook.com','fbcdn.net','instagram.com','fb.com','messenger.com','whatsapp.net'] },
@@ -2800,7 +2958,6 @@ const FirewallScreen = ({ sessionId }) => {
   const [ruleType, setRuleType]   = React.useState('DNS');
   const [testResult, setTestResult] = React.useState(null);
   const [addMsg, setAddMsg]       = React.useState('');
-  const [loading, setLoading]     = React.useState(true);
 
   // Load firewall stats AND current blocked service status from the router
   const loadStatus = React.useCallback(async () => {
@@ -2823,8 +2980,7 @@ const FirewallScreen = ({ sessionId }) => {
 
   React.useEffect(() => {
     if (!sessionId) return;
-    const init = async () => { setLoading(true); await loadStatus(); setLoading(false); };
-    init();
+    loadStatus();
     const iv = setInterval(loadStatus, 10000);
     return () => clearInterval(iv);
   }, [sessionId, loadStatus]);
@@ -3095,7 +3251,6 @@ const BandwidthScreen = ({ sessionId }) => {
     setTimeout(() => setAddMsg(''), 3000);
   };
 
-  const utilColor = (u) => u >= 90 ? A.bad : u >= 70 ? A.warn : A.accent;
 
   if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
 
@@ -3115,7 +3270,7 @@ const BandwidthScreen = ({ sessionId }) => {
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
         {/* table */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '150px 140px 80px 80px 80px 1fr 70px 60px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '150px 140px 80px 80px 80px 1fr 70px 60px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span>Name</span><span>Target</span><span>Down</span><span>Up</span><span>Priority</span><span>RX total</span><span>TX total</span><span>Action</span>
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
@@ -3124,7 +3279,7 @@ const BandwidthScreen = ({ sessionId }) => {
             ) : queues.map((q, i) => {
               const fmtB = (b) => { if (!b) return '—'; if (b>=1e9) return (b/1e9).toFixed(1)+'G'; if (b>=1e6) return (b/1e6).toFixed(0)+'M'; return (b/1e3).toFixed(0)+'K'; };
               return (
-                <div key={i} style={{
+                <ARow labels={['Name', 'Target', 'Down', 'Up', 'Priority', 'RX total', 'TX total', 'Action']} key={i} style={{
                   display: 'grid', gridTemplateColumns: '150px 140px 80px 80px 80px 1fr 70px 60px',
                   padding: '11px 16px', borderBottom: i < queues.length - 1 ? `1px solid ${A.border}` : 'none',
                   background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
@@ -3137,10 +3292,9 @@ const BandwidthScreen = ({ sessionId }) => {
                   <span style={{ fontSize: 11, fontFamily: A.mono, color: A.good }}>{fmtB(q.rxBytes)}</span>
                   <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accent }}>{fmtB(q.txBytes)}</span>
                   <button onClick={async () => {
-                    if (!window.confirm(`Remove queue "${q.name}"?`)) return;
                     try { await API.removeBandwidthQueue(sessionId, q.name); const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.toast(e.message, 'bad'); }
                   }} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
-                </div>
+                </ARow>
               );
             })}
           </div>
@@ -3441,12 +3595,6 @@ const GuestScreen = ({ sessionId }) => {
   );
 };
 
-const HS_PLANS = [
-  { id: 'basic',   label: 'Basic',   down: '5 Mbps',  up: '2 Mbps',  time: '2 hrs' },
-  { id: 'default', label: 'Standard',down: '20 Mbps', up: '10 Mbps', time: 'Unlimited' },
-  { id: 'premium', label: 'Premium', down: '100 Mbps',up: '50 Mbps', time: 'Unlimited' },
-];
-
 const genPassword = () => randomPassword(10);
 
 const HotspotScreen = ({ sessionId }) => {
@@ -3487,7 +3635,6 @@ const HotspotScreen = ({ sessionId }) => {
   }, [sessionId, loadUsers]);
 
   const handleRemove = async (user) => {
-    if (!window.confirm(`Remove "${user.name || user.username}"?`)) return;
     try {
       await API.call(sessionId, '/api/hotspot/user/remove', {
         method: 'POST',
@@ -3508,6 +3655,7 @@ const HotspotScreen = ({ sessionId }) => {
     } catch (e) { setFormMsg('✗ ' + e.message); }
   };
 
+  const isOnline = (u) => !!(u.address || u.uptime); // only a connected user has these
   const TABS = [
     { id: 'all',     label: 'All' },
     { id: 'pppoe',   label: 'PPPoE' },
@@ -3520,7 +3668,7 @@ const HotspotScreen = ({ sessionId }) => {
     if (activeTab === 'all') return true;
     if (activeTab === 'pppoe')    return u.type === 'pppoe';
     if (activeTab === 'hotspot')  return u.type !== 'pppoe';
-    if (activeTab === 'online')   return !u.disabled;
+    if (activeTab === 'online')   return isOnline(u);
     if (activeTab === 'disabled') return u.disabled;
     return true;
   });
@@ -3535,7 +3683,7 @@ const HotspotScreen = ({ sessionId }) => {
       <div style={{ padding: '14px 20px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <div>
           <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Hotspot · PPPoE Users</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{users.length} users · {users.filter(u => !u.disabled).length} active</div>
+          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{users.length} users · {users.filter(isOnline).length} online</div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <APill tone={hotspot?.enabled ? 'good' : 'dim'}>{hotspot?.enabled ? 'Hotspot on' : 'Hotspot off'}</APill>
@@ -3560,7 +3708,7 @@ const HotspotScreen = ({ sessionId }) => {
         {/* table */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
           {/* header */}
-          <div style={{ display: 'grid', gridTemplateColumns: '180px 80px 100px 120px 80px 90px 80px 50px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '180px 80px 100px 120px 80px 90px 80px 50px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span>Username</span><span>Type</span><span>Plan</span><span>IP Address</span><span>Uptime</span><span>Data used</span><span>Status</span><span></span>
           </div>
           {/* rows */}
@@ -3568,7 +3716,7 @@ const HotspotScreen = ({ sessionId }) => {
             {filtered.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No users in this filter</div>
             ) : filtered.map((u, i) => (
-              <div key={u.id || i} style={{
+              <ARow labels={['Username', 'Type', 'Plan', 'IP Address', 'Uptime', 'Data used', 'Status', '']} key={u.id || i} style={{
                 display: 'grid', gridTemplateColumns: '180px 80px 100px 120px 80px 90px 80px 50px',
                 padding: '10px 16px', borderBottom: i < filtered.length - 1 ? `1px solid ${A.border}` : 'none',
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
@@ -3579,9 +3727,9 @@ const HotspotScreen = ({ sessionId }) => {
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{u.address || '—'}</span>
                 <span style={COL.time}>{u.uptime || '—'}</span>
                 <span style={COL.time}>{u.bytesIn ? `${(u.bytesIn/1e6).toFixed(1)} MB` : '—'}</span>
-                <APill tone={u.disabled ? 'dim' : 'good'}>{u.disabled ? 'Offline' : 'Online'}</APill>
+                <APill tone={isOnline(u) ? 'good' : u.disabled ? 'warn' : 'dim'}>{isOnline(u) ? 'Online' : u.disabled ? 'Disabled' : 'Offline'}</APill>
                 <button onClick={() => handleRemove(u)} style={{ background: 'rgba(239,68,68,0.15)', border: 'none', borderRadius: 5, color: 'var(--bad-text)', fontSize: 10, padding: '3px 7px', cursor: 'pointer' }}>Del</button>
-              </div>
+              </ARow>
             ))}
           </div>
         </div>
@@ -4188,14 +4336,14 @@ const VpnScreen = ({ sessionId }) => {
                   <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>WireGuard peers</span>
                   <APill tone="dim" mono>udp · 51820</APill>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px 150px 70px 70px 60px 110px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '1fr 130px 150px 70px 70px 60px 110px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   <span>Peer name</span><span>Allowed IPs</span><span>Last handshake</span><span>RX</span><span>TX</span><span>Status</span><span>Actions</span>
                 </div>
                 <div style={{ flex: 1, overflow: 'auto' }}>
                   {activePeers.length === 0 ? (
                     <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No WireGuard peers configured</div>
                   ) : activePeers.map((p, i) => (
-                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 150px 70px 70px 60px 110px', padding: '10px 16px', borderBottom: i < activePeers.length - 1 ? `1px solid ${A.border}` : 'none', background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center' }}>
+                    <ARow labels={['Peer name', 'Allowed IPs', 'Last handshake', 'RX', 'TX', 'Status', 'Actions']} key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 150px 70px 70px 60px 110px', padding: '10px 16px', borderBottom: i < activePeers.length - 1 ? `1px solid ${A.border}` : 'none', background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center' }}>
                       <span style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{p.name || '—'}</span>
                       <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textDim, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.allowedAddress || '—'}</span>
                       <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{p.lastHandshake || 'never'}</span>
@@ -4203,7 +4351,7 @@ const VpnScreen = ({ sessionId }) => {
                       <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accent }}>{fmtBytes(p.tx)}</span>
                       <APill tone={p.enabled !== false ? 'good' : 'dim'}>{p.enabled !== false ? 'active' : 'off'}</APill>
                       <span title="The router doesn't keep the peer's private key, so its config can only be shown right after it is created." style={{ fontSize: 10, color: A.textFaint }}>—</span>
-                    </div>
+                    </ARow>
                   ))}
                 </div>
               </div>
@@ -4256,19 +4404,19 @@ const VpnScreen = ({ sessionId }) => {
                 <div style={{ padding: '10px 16px', borderBottom: `1px solid ${A.border}` }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>PPTP users (PPP secrets)</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   <span>Username</span><span>Service</span><span>Profile</span><span></span>
                 </div>
                 <div style={{ maxHeight: 200, overflow: 'auto' }}>
                   {pppSecrets.filter(s => !s.service || s.service === 'pptp' || s.service === 'any').length === 0 ? (
                     <div style={{ padding: '20px', textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No PPTP users</div>
                   ) : pppSecrets.filter(s => !s.service || s.service === 'pptp' || s.service === 'any').map((s, i) => (
-                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, alignItems: 'center', fontSize: 12 }}>
+                    <ARow labels={['Username', 'Service', 'Profile', '']} key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, alignItems: 'center', fontSize: 12 }}>
                       <span style={{ fontFamily: A.mono }}>{s.name}</span>
                       <APill tone="dim">{s.service || 'any'}</APill>
                       <span style={{ fontSize: 11, color: A.textDim }}>{s.profile || '—'}</span>
                       <button onClick={() => handleRemovePppSecret(s.name)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 10 }}>Del</button>
-                    </div>
+                    </ARow>
                   ))}
                 </div>
               </ACard>
@@ -4322,19 +4470,19 @@ const VpnScreen = ({ sessionId }) => {
                 <div style={{ padding: '10px 16px', borderBottom: `1px solid ${A.border}` }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>L2TP users (PPP secrets)</span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   <span>Username</span><span>Service</span><span>Profile</span><span></span>
                 </div>
                 <div style={{ maxHeight: 200, overflow: 'auto' }}>
                   {pppSecrets.filter(s => !s.service || s.service === 'l2tp' || s.service === 'any').length === 0 ? (
                     <div style={{ padding: '20px', textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No L2TP users</div>
                   ) : pppSecrets.filter(s => !s.service || s.service === 'l2tp' || s.service === 'any').map((s, i) => (
-                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, alignItems: 'center', fontSize: 12 }}>
+                    <ARow labels={['Username', 'Service', 'Profile', '']} key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 100px 1fr 60px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, alignItems: 'center', fontSize: 12 }}>
                       <span style={{ fontFamily: A.mono }}>{s.name}</span>
                       <APill tone="dim">{s.service || 'any'}</APill>
                       <span style={{ fontSize: 11, color: A.textDim }}>{s.profile || '—'}</span>
                       <button onClick={() => handleRemovePppSecret(s.name)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 10 }}>Del</button>
-                    </div>
+                    </ARow>
                   ))}
                 </div>
               </ACard>
@@ -4478,7 +4626,7 @@ const LogsScreen = ({ sessionId }) => {
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search logs…" style={{ width: '100%', padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
           </div>
           {/* header */}
-          <div style={{ display: 'grid', gridTemplateColumns: '140px 100px 110px 1fr', padding: '8px 14px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '140px 100px 110px 1fr', padding: '8px 14px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span>Time</span><span>Topic</span><span>Source</span><span>Message</span>
           </div>
           {/* rows */}
@@ -4488,7 +4636,7 @@ const LogsScreen = ({ sessionId }) => {
             ) : filtered.map((log, i) => {
               const sev = inferSev(log);
               return (
-                <div key={i} style={{
+                <ARow labels={['Time', 'Topic', 'Source', 'Message']} key={i} style={{
                   display: 'grid', gridTemplateColumns: '140px 100px 110px 1fr',
                   padding: '8px 14px', borderBottom: i < filtered.length - 1 ? `1px solid rgba(var(--ink),0.04)` : 'none',
                   background: i % 2 === 1 ? 'rgba(var(--ink),0.01)' : 'transparent', alignItems: 'baseline',
@@ -4497,7 +4645,7 @@ const LogsScreen = ({ sessionId }) => {
                   <APill tone={LOG_SEV_TONE[sev]}>{log.topic || 'system'}</APill>
                   <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{log.source || '—'}</span>
                   <span style={{ fontSize: 12, color: sev === 'error' ? 'var(--bad-text)' : sev === 'warning' ? 'var(--warn-text)' : A.text }}>{log.msg || ''}</span>
-                </div>
+                </ARow>
               );
             })}
           </div>
@@ -4601,7 +4749,6 @@ const ScriptsScreen = ({ sessionId }) => {
   };
 
   const handleDeleteScript = async (name) => {
-    if (!window.confirm(`Delete script "${name}"?`)) return;
     try {
       await API.removeScript(sessionId, name);
       const d = await API.getScripts(sessionId); setScripts(d);
@@ -5089,7 +5236,6 @@ const AutomationScreen = ({ sessionId }) => {
   };
 
   const handleRemoveTask = async (name) => {
-    if (!window.confirm(`Remove scheduled task "${name}"?`)) return;
     try { await API.removeScheduler(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
@@ -5192,13 +5338,13 @@ const AutomationScreen = ({ sessionId }) => {
 
         {activeTab === 'tasks' && (
           <div style={{ display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '160px 90px 90px 1fr 80px 80px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '160px 90px 90px 1fr 80px 80px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               <span>Name</span><span>Interval</span><span>Start time</span><span>Script</span><span>Runs</span><span>Actions</span>
             </div>
             {loading ? <div style={{ padding: 32, textAlign: 'center' }}><ASkeleton /></div>
             : tasks.length === 0 ? <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No scheduled tasks. Deploy a recipe to get started.</div>
             : tasks.map((t, i) => (
-              <div key={t.name} style={{
+              <ARow labels={['Name', 'Interval', 'Start time', 'Script', 'Runs', 'Actions']} key={t.name} style={{
                 display: 'grid', gridTemplateColumns: '160px 90px 90px 1fr 80px 80px',
                 padding: '10px 16px', borderBottom: i < tasks.length - 1 ? `1px solid ${A.border}` : 'none',
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
@@ -5213,7 +5359,7 @@ const AutomationScreen = ({ sessionId }) => {
                   <button onClick={() => handleToggleTask(t)} style={{ padding: '3px 8px', borderRadius: 5, border: `1px solid ${A.border}`, background: 'transparent', color: t.disabled ? A.good : A.warn, fontSize: 10, cursor: 'pointer' }}>{t.disabled ? 'Enable' : 'Pause'}</button>
                   <button onClick={() => handleRemoveTask(t.name)} style={{ padding: '3px 6px', borderRadius: 5, border: 'none', background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', fontSize: 10, cursor: 'pointer' }}>✕</button>
                 </div>
-              </div>
+              </ARow>
             ))}
           </div>
         )}
@@ -5395,13 +5541,13 @@ const NetworkHealthScreen = ({ sessionId }) => {
           </div>
 
           <div style={{ background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '160px 60px 80px 1fr 80px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '160px 60px 80px 1fr 80px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               <span>Host</span><span>Status</span><span>Interval</span><span>Comment</span><span>Action</span>
             </div>
             {netwatch.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No monitors. Add a host above to start monitoring WAN health.</div>
             ) : netwatch.map((w, i) => (
-              <div key={w.id} style={{
+              <ARow labels={['Host', 'Status', 'Interval', 'Comment', 'Action']} key={w.id} style={{
                 display: 'grid', gridTemplateColumns: '160px 60px 80px 1fr 80px',
                 padding: '10px 16px', borderBottom: i < netwatch.length - 1 ? `1px solid ${A.border}` : 'none',
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
@@ -5411,7 +5557,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
                 <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textDim }}>{w.interval}</span>
                 <span style={{ fontSize: 10, color: A.textFaint }}>{w.comment || '—'}</span>
                 <button onClick={() => API.removeNetwatch(sessionId, w).then(loadNetwatch, e => UI.toast(e.message, 'bad'))} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
-              </div>
+              </ARow>
             ))}
           </div>
         </>)}
@@ -5446,11 +5592,7 @@ const PortForwardScreen = ({ sessionId }) => {
   const [comment, setComment]     = React.useState('');
   const [wanIface, setWanIface]   = React.useState('');
   const [addMsg, setAddMsg]       = React.useState('');
-  const [pfProto, setPfProto]     = React.useState('tcp');
-  const [pfDstPort, setPfDstPort] = React.useState('');
-  const [pfToAddr, setPfToAddr]   = React.useState('');
-  const [pfToPort, setPfToPort]   = React.useState('');
-  const [pfInIface, setPfInIface] = React.useState('');
+  const mobile = useIsMobile();
 
   const loadRules = React.useCallback(async () => {
     setLoadingRules(true);
@@ -5477,25 +5619,15 @@ const PortForwardScreen = ({ sessionId }) => {
   };
 
   const handleAdd = async () => {
-    const dstPort = pfDstPort || extPort;
-    const toAddr  = pfToAddr  || intIp;
-    if (!dstPort || !toAddr) { setAddMsg('External port and internal IP required'); return; }
+    if (!extPort || !intIp.trim()) { setAddMsg('External port and internal IP required'); return; }
     setAddMsg('Creating…');
     try {
       const r = await API.call(sessionId, '/api/nat/port-forward', {
         method: 'POST',
-        body: JSON.stringify({
-          dstPort: parseInt(dstPort),
-          toAddresses: toAddr.trim(),
-          toPort: (pfToPort || intPort) ? parseInt(pfToPort || intPort) : parseInt(dstPort),
-          inInterface: pfInIface || wanIface || '',
-          protocol: pfProto || proto,
-          comment,
-        }),
+        body: JSON.stringify({ externalPort: extPort, internalIp: intIp.trim(), internalPort: intPort || extPort, protocol: proto, comment, wanInterface: wanIface.trim() }),
       });
       setAddMsg('✓ ' + r.message);
       setExtPort(''); setIntIp(''); setIntPort(''); setComment(''); setPreset(null);
-      setPfDstPort(''); setPfToAddr(''); setPfToPort(''); setPfInIface('');
       await loadRules();
     } catch (e) { setAddMsg('✗ ' + e.message); }
     setTimeout(() => setAddMsg(''), 4000);
@@ -5508,13 +5640,13 @@ const PortForwardScreen = ({ sessionId }) => {
         <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Open ports for remote access · /ip firewall nat dstnat</div>
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+      <div style={{ flex: 1, overflow: 'auto', padding: mobile ? '0 16px 20px' : '0 20px 20px', display: 'flex', flexDirection: mobile ? 'column' : 'row', gap: 16, alignItems: mobile ? 'stretch' : 'flex-start' }}>
         {/* left: wizard */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* preset chips */}
           <ACard pad={14}>
             <div style={{ fontSize: 11, fontWeight: 600, color: A.textDim, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>Common services</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 6 }}>
               {PORT_FORWARD_PRESETS.map(p => (
                 <button key={p.label} onClick={() => selectPreset(p)} style={{
                   padding: '8px 6px', borderRadius: 8, border: `1px solid ${preset === p.label ? A.accent : A.border}`,
@@ -5531,7 +5663,7 @@ const PortForwardScreen = ({ sessionId }) => {
           {/* form */}
           <ACard pad={16}>
             <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Port forward configuration</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: mobile ? '1fr' : '1fr 1fr', gap: 12, marginBottom: 12 }}>
               <ALabeledField label="External port" sub="internet-facing port" value={extPort} onChange={e => setExtPort(e.target.value)} mono type="number" />
               <ALabeledField label="Internal IP" sub="LAN server address" value={intIp} onChange={e => setIntIp(e.target.value)} mono />
               <ALabeledField label="Internal port" sub="leave blank = same as external" value={intPort} onChange={e => setIntPort(e.target.value)} mono type="number" />
@@ -5546,7 +5678,7 @@ const PortForwardScreen = ({ sessionId }) => {
                   ))}
                 </div>
               </div>
-              <ALabeledField label="WAN interface filter" sub="blank = any interface" value={wanIface} onChange={e => setWanIface(e.target.value)} mono />
+              <ALabeledField label="WAN interface filter" sub="blank = every internet port" value={wanIface} onChange={e => setWanIface(e.target.value)} mono />
             </div>
             {addMsg && <div style={{ fontSize: 11, color: addMsg.includes('✓') ? A.good : A.bad, marginBottom: 8 }}>{addMsg}</div>}
             <ABtn kind="primary" onClick={handleAdd} full>Create port forward</ABtn>
@@ -5554,7 +5686,7 @@ const PortForwardScreen = ({ sessionId }) => {
         </div>
 
         {/* right: existing rules */}
-        <div style={{ width: 360, flexShrink: 0 }}>
+        <div style={{ width: mobile ? '100%' : 360, flexShrink: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: A.textDim, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>Active port forwards ({rules.length})</div>
           <div style={{ background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
             {loadingRules ? <div style={{ padding: 20 }}><ASkeleton /></div>
@@ -5600,7 +5732,6 @@ const AccessControlScreen = ({ sessionId }) => {
   const [newIp, setNewIp]           = React.useState('');
   const [newComment, setNewComment] = React.useState('');
   const [addMsg, setAddMsg]         = React.useState(null);
-  const [tab, setTab]               = React.useState('allowed'); // 'allowed' | 'blocked'
 
   const load = async () => {
     setLoading(true);
@@ -6288,7 +6419,6 @@ const UsersScreen = ({ sessionId }) => {
   };
 
   const handleRemove = async (name) => {
-    if (!window.confirm(`Remove user "${name}"? This cannot be undone.`)) return;
     try { await API.removeUser(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
 
@@ -6306,14 +6436,14 @@ const UsersScreen = ({ sessionId }) => {
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '150px 100px 130px 1fr 80px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '150px 100px 130px 1fr 80px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span>Username</span><span>Group</span><span>Last login</span><span>Comment</span><span>Action</span>
           </div>
           <div style={{ flex: 1, overflow: 'auto' }}>
             {users.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No users found</div>
             ) : users.map((u, i) => (
-              <div key={u.name} style={{
+              <ARow labels={['Username', 'Group', 'Last login', 'Comment', 'Action']} key={u.name} style={{
                 display: 'grid', gridTemplateColumns: '150px 100px 130px 1fr 80px',
                 padding: '11px 16px', borderBottom: i < users.length - 1 ? `1px solid ${A.border}` : 'none',
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
@@ -6323,7 +6453,7 @@ const UsersScreen = ({ sessionId }) => {
                 <span style={{ fontSize: 10, fontFamily: A.mono, color: A.textFaint }}>{u.lastLogin || 'never'}</span>
                 <span style={{ fontSize: 11, color: A.textDim }}>{u.comment || '—'}</span>
                 <button onClick={() => handleRemove(u.name)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
-              </div>
+              </ARow>
             ))}
           </div>
         </div>
@@ -7348,7 +7478,6 @@ const RoutesScreen = ({ sessionId }) => {
   };
 
   const handleDelete = async (row) => {
-    if (!window.confirm('Delete this route?')) return;
     try {
       await API.removeRoute(sessionId, row);
       const data = await API.getRoutes(sessionId);
@@ -7550,14 +7679,14 @@ const DnsScreen = ({ sessionId }) => {
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px 80px 90px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '1fr 130px 80px 90px', padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             <span>Name</span><span>Address</span><span>Subdomain</span><span>Action</span>
           </div>
           <div style={{ maxHeight: 420, overflow: 'auto' }}>
             {statics.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No static entries</div>
             ) : statics.map((s, i) => (
-              <div key={s.id || i} style={{
+              <ARow labels={['Name', 'Address', 'Subdomain', 'Action']} key={s.id || i} style={{
                 display: 'grid', gridTemplateColumns: '1fr 130px 80px 90px',
                 padding: '10px 16px', borderBottom: i < statics.length - 1 ? `1px solid ${A.border}` : 'none',
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
@@ -7566,7 +7695,7 @@ const DnsScreen = ({ sessionId }) => {
                 <span style={{ fontSize: 11, fontFamily: A.mono, color: s.address === '0.0.0.0' ? A.bad : A.good }}>{s.address || '—'}</span>
                 <APill tone={s.matchSubdomain ? 'accent' : 'dim'}>{s.matchSubdomain ? 'yes' : 'no'}</APill>
                 <button onClick={() => handleRemoveStatic(s)} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
-              </div>
+              </ARow>
             ))}
           </div>
         </div>
@@ -7651,7 +7780,6 @@ const NatScreen = ({ sessionId }) => {
   };
 
   const handleDelete = async (row) => {
-    if (!window.confirm('Delete this NAT rule?')) return;
     try {
       await API.removeNat(sessionId, row);
       const data = await API.getNat(sessionId);
@@ -8447,6 +8575,7 @@ const App = () => {
       case 'DNS':         return <DnsScreen sessionId={sessionId} />;
       case 'NAT':         return <NatScreen sessionId={sessionId} />;
       case 'WAN':         return <WANScreen sessionId={sessionId} />;
+      case 'Lines':       return <LinesScreen sessionId={sessionId} />;
       case 'Firewall':    return <FirewallScreen sessionId={sessionId} />;
       case 'Bandwidth':   return <BandwidthScreen sessionId={sessionId} />;
       case 'Clients':     return <ClientsScreen sessionId={sessionId} />;
