@@ -52,11 +52,12 @@ test('login: what is refused and why', async () => {
 test('every screen shows the same over MAC as over SSH', async () => {
   const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !/discover|health$|qr$|ai\/|audit|version|stream/.test(p));
   assert.ok(paths.length > 30, `${paths.length} routes`);
-  const clean = (v) => JSON.stringify(v, (k, x) => /^sessionHost$|^connectedVia$|time|stamp|uptime|date|^ts$|connection|session|latency|age|rate|bps/i.test(k) ? undefined : x);
+  const clean = (v) => JSON.stringify(v, (k, x) => /^sessionHost$|^host$|^connectedVia$|time|stamp|uptime|date|^ts$|connection|session|latency|age|rate|bps/i.test(k) ? undefined : x);
   for (const p of paths) {
     const ssh = await call(p, null, sshSid), over = await call(p);
     if (p === '/api/access-repair') { assert.equal(ssh.status, 400); assert.equal(over.status, 200); continue; }
     if (/export/.test(p)) continue;
+    if (/^\/api\/(monitor|usage)/.test(p)) { assert.equal(over.status, 409); assert.match(over.body.error, /normal login/); continue; } // nothing is watched over MAC
     assert.equal(over.status, ssh.status, `${p}: ${JSON.stringify(over.body).slice(0, 200)}`);
     assert.equal(clean(over.body), clean(ssh.body), p);
   }

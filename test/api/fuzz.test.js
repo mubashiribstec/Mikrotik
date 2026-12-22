@@ -71,6 +71,12 @@ const VALID = {
   '/api/internet-lines/assign': [{ target: { type: 'device', id: 'AA:BB:CC:00:00:01' }, primary: 'ether1', backup: 'sfp-sfpplus1' }, { target: { type: 'device', id: 'AA:BB:CC:00:00:02' }, primary: 'sfp-sfpplus1' }],
   '/api/internet-lines/remove-all': {},
   '/api/internet-lines/label': { name: 'ether1', label: 'Fiber' },
+  '/api/undo/keep': { row: ['/system scheduler', { name: 'xplobox-undo', 'on-event': ':log info x' }], as: () => ({}) },
+  '/api/undo/now': { row: ['/system scheduler', { name: 'xplobox-undo', 'on-event': ':log info x' }], as: () => ({}) },
+  '/api/undo/start': { minutes: 5 },
+  '/api/monitor/speed-test': { line: 'ether1' },
+  '/api/devices/schedule': { mac: 'AA:BB:CC:00:00:01', from: '21:00', to: '07:00', days: ['mon', 'tue'] },
+  '/api/usage/limit': { mac: 'AA:BB:CC:00:00:01', gb: 5, action: 'pause' },
   '/api/scheduler/add': { name: 's1', onEvent: ':log info x', startTime: '09:00:00', interval: '1d' },
   '/api/scheduler/remove': { row: ['/system scheduler', { name: 's2' }], as: r => ({ name: r.name }) },
   '/api/scheduler/toggle': { row: ['/system scheduler', { name: 's3' }], as: r => ({ name: r.name, disabled: true }) },
@@ -92,7 +98,7 @@ const VALID = {
   '/api/guest/disable': { row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest', comment: 'xplobox-guest' }], as: () => ({}) },
 };
 // Nothing on the router can refuse these: they only read, or only change XploBox itself.
-const NO_WRITE = new Set(['/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
+const NO_WRITE = new Set(['/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
 
 // The router refuses every change. A route that tried one and still answers "OK" is lying.
 test('13: no changing route reports success when the router refuses its change', async () => {
@@ -214,7 +220,7 @@ test('every screen shows the same over an SSH and an API login', async () => {
   const { sessionId } = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', apiPort: api.port, connectionType: 'api', username: 'admin', password: 'test' }) }).then(r => r.json());
   const get = async (session, p) => { const r = await fetch(base + p, { headers: { 'x-session-id': session }, signal: AbortSignal.timeout(8000) }); return { status: r.status, body: await r.json() }; };
   // The API can't export; its login has another name, and other login ports it can do without.
-  const OTHER = /discover|system-stats|\/ai\/|\/app\/|terminal\/info|config\/|setup\/detect|health-check|\/api\/health$|audit/;
+  const OTHER = /discover|system-stats|\/ai\/|\/app\/|terminal\/info|config\/|setup\/detect|health-check|\/api\/health$|audit|\/api\/undo/;
   const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !OTHER.test(p));
   assert.ok(paths.length > 35);
   const ids = (x) => JSON.stringify(x, (k, v) => (k === 'id' && /^(\d+|\*[0-9A-F]+)$/.test(v) ? '' : v));

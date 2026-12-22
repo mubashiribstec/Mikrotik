@@ -144,7 +144,6 @@ const SPECIAL = {
   '/system routerboard print': `       routerboard: yes\n             model: RB5009UG+S+\n     serial-number: HG1234567\n  current-firmware: 7.16.1\n  upgrade-firmware: 7.16.1\n`,
   '/system identity print': `  name: MikroTik\n`,
   '/ip dns print': `                      servers: \n              dynamic-servers: 100.64.10.1\n        allow-remote-requests: yes\n`,
-  '/system clock print': `                  time: 10:30:00\n                  date: 2026-12-20\n        time-zone-name: manual\n`,
   '/export': '# RouterOS 7.16.1\n# model = RB5009UG+S+\n/interface bridge\nadd admin-mac=48:A9:8A:00:00:01 auto-mac=no comment=defconf name=bridge\n',
   '/export compact': '# RouterOS 7.16.1\n/interface bridge\nadd admin-mac=48:A9:8A:00:00:01 auto-mac=no comment=defconf name=bridge\n',
   '/system package update print': `            channel: stable\n  installed-version: 7.16.1\n     latest-version: 7.16.2\n             status: New version is available\n`,
@@ -299,6 +298,25 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     for (const r of list) r._flags = best.get(key(r)) === r ? 'As' : 's';
   }
 
+  // What a scheduler does when its time comes. A backup it loads puts every setting back and restarts the router.
+  let reboot = () => {};
+  function fire(name) {
+    const row = config['/system scheduler'].find(r => r.name === name); if (!row) return false;
+    const src = row['on-event'];
+    const steps = /:do \{/.test(src) ? [...src.matchAll(/:do \{([\s\S]*?)\} on-error=\{[^}]*\}/g)].map(m => m[1]) : src.split('; ').slice(1);
+    run(src.split('; ')[0]); // removes itself first
+    for (const c of steps) {
+      const load = /^\/system backup load name="([^"]+)"/.exec(c);
+      if (!load) { log.push(`(scheduler) ${c}`); run(c); continue; }
+      const f = config['/file'].find(x => x.name === load[1]); if (!f || !f._snapshot) return false;
+      const files = config['/file'], keep = Object.fromEntries(Object.entries(config).filter(([k]) => /^_(dead|version)$/.test(k)));
+      for (const k of Object.keys(config)) delete config[k];
+      Object.assign(config, structuredClone(f._snapshot), keep, { '/file': files });
+      reboot();
+    }
+    return true;
+  }
+
   function run(cmd) {
     const c = cmd.trim();
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
@@ -311,12 +329,14 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       return SPECIAL[c].replace('servers: \n', `servers: ${config._dns.servers || ''}\n`).replace('allow-remote-requests: yes', `allow-remote-requests: ${config._dns['allow-remote-requests'] || 'yes'}`);
     }
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
+    if (c === '/system clock print') { const t = new Date(Date.now() + (config._clockOff || 0)).toISOString(); return `                  time: ${t.slice(11, 19)}\n                  date: ${t.slice(0, 10)}\n        time-zone-name: UTC\n            gmt-offset: +00:00\n`; }
+    if (/^\/tool fetch /.test(c)) return config._fetchFails ? '  status: failed\n\nfailure: closing connection: <404 Not Found>\n' : '      status: finished\n  downloaded: 976KiB\n';
     // /system backup save name="x" [password="y"]  → a file whose content records the password
-    const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)")?$/);
+    const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)"| dont-encrypt=yes)?$/);
     if (bk) {
       const name = `${bk[1]}.backup`;
       config['/file'] = config['/file'].filter(f => f.name !== name);
-      config['/file'].push({ name, type: 'backup', size: '345.1KiB', _password: bk[2] || '', _content: Buffer.from(`MOCK-BACKUP ${name} ${bk[2] ? 'encrypted' : 'plain'}\n` + 'x'.repeat(70000)) });
+      config['/file'].push({ name, type: 'backup', size: '345.1KiB', _password: bk[2] || '', _snapshot: structuredClone(Object.fromEntries(Object.entries(config).filter(([k]) => k !== '/file' && k !== '/system scheduler').concat([['/system scheduler', config['/system scheduler']]]))), _content: Buffer.from(`MOCK-BACKUP ${name} ${bk[2] ? 'encrypted' : 'plain'}\n` + 'x'.repeat(70000)) });
       return 'Configuration backup saved\n';
     }
     if (/^\/system backup save/.test(c)) return 'failure: mock does not know these backup options\n';
@@ -375,6 +395,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       case 'print': if (menu === '/ip route') markActive(); return printRows(menu, rows, rest);
       case 'add': {
         const props = kv(rest);
+        if (menu === '/ip dns static' && props.address === '0.0.0.0') return 'failure: bad A data: IPv4 address expected\n';
         if (menu === '/ip dns static' && rows.some(r => r.name && r.name === props.name)) return 'failure: entry already exists\n';
         if (menu === '/interface list' && rows.some(r => r.name === props.name)) return 'failure: entry already exists\n';
         if (menu === '/interface bridge' && rows.some(r => r.name === props.name)) return 'failure: already have interface with such name\n';
@@ -415,6 +436,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
             }
           }
         }
+        if (menu === '/system scheduler' && props.interval === '3s') setTimeout(() => targets.forEach(r => fire(r.name)), 300);
         return '';
       }
       case 'make-static': {
@@ -431,6 +453,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   }
 
   const clients = new Set();
+  reboot = () => { for (const c of clients) { try { c.end(); } catch { /* gone */ } } };
   const restored = [];
   const streams = []; // streamed commands that have ended: { command, lines }
   const server = new Server({ hostKeys: [privateKey] }, (client) => {
@@ -473,7 +496,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         }
         let out = '';
         try { out = run(info.command); } catch (e) { out = `failure: mock error ${e.message}\n`; }
-        stream.write(out);
+        stream.write(out.replace(/\r?\n/g, '\r\n')); // like the real one
         stream.exit(0);
         stream.end();
       });
@@ -487,7 +510,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, idOf, run, failOn, answers, restored, streams, user: USER, password, hostKey: privateKey,
+        port: actual, host, log, config, idOf, run, fire, failOn, answers, restored, streams, user: USER, password, hostKey: privateKey,
         close: () => new Promise(r => { server.close(() => r()); for (const c of clients) { try { c.end(); } catch {} } }),
       });
     });
@@ -549,7 +572,7 @@ function startMockApi({ port = 0, host = '127.0.0.1', tls = null, router = null 
           sock.write(ok ? apiSentence(['!done', ...t]) : apiSentence(['!trap', '=message=invalid user name or password (6)', ...t]));
           if (!ok) sock.write(apiSentence(['!done', ...t]));
         } else if (words[0] === '/system/identity/print') {
-          sock.write(Buffer.concat([apiSentence(['!re', '=name=MockAPI', ...t]), apiSentence(['!done', ...t])]));
+          sock.write(Buffer.concat([apiSentence(['!re', '=name=MikroTik', ...t]), apiSentence(['!done', ...t])]));
         } else if (router) {
           const a = apiAnswer(router, words);
           if (a.trap) sock.write(Buffer.concat([apiSentence(['!trap', `=message=${a.trap}`, ...t]), apiSentence(['!done', ...t])]));

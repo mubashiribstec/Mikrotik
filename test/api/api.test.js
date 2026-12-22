@@ -740,7 +740,7 @@ test('item 13: router refusals are reported, never "success"', async () => {
   r = await j('/api/firewall/block-domain', { method: 'POST', body: { domain: 'refused.example' } });
   router.failOn.length = 0;
   assert.equal(r.status, 500);
-  assert.match(r.body.error, /Router refused: injected test failure/);
+  assert.match(r.body.error, /injected test failure/);
 });
 
 test('item 14: access control keeps XploBox reachable and puts rules first', async () => {

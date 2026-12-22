@@ -1,0 +1,200 @@
+'use strict';
+// Safe undo, bedtime, watching the internet lines, data use, new devices, speed test.
+const os = require('os'), fs = require('fs'), path = require('path');
+process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-feat-'));
+process.env.XPLOBOX_API_RATE_LIMIT = '1000000'; process.env.XPLOBOX_MONITOR_MS = '60';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('http');
+const { startMockRouter, startMockApi } = require('../mock-router.js');
+
+let I, router, srv, base, sid, hook, got = [], hookDown = false;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const until = async (what, fn, ms = 6000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; assert.ok(Date.now() < end, `waited for: ${what}`); await sleep(30); } };
+const call = async (p, body, { id = sid, undo } = {}) => {
+  const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-session-id': id, ...(undo ? { 'x-safe-undo': '1' } : {}) }, body: body && JSON.stringify(body) });
+  return { status: r.status, body: await r.json() };
+};
+const login = async (extra = {}) => {
+  const go = (b) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', port: router.port, username: 'admin', password: 'test', ...extra, ...b }) }).then(r => r.json());
+  const a = await go(); return a.sessionId || (await go({ acceptFingerprint: a.hostKey.fingerprint })).sessionId;
+};
+const rows = (m) => router.config[m];
+const timer = () => rows('/system scheduler').find(r => r.name === 'xplobox-undo');
+const clean = (c) => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([k]) => !/^_|^\/(file|log|ip route)$/.test(k)).sort((a, b) => (a[0] < b[0] ? -1 : 1))), (k, v) => (k === '_flags' ? undefined : v));
+
+before(async () => {
+  const mod = require('../../server-enhanced.js'); I = mod._internals;
+  router = await startMockRouter({ port: 0 });
+  srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
+  hook = http.createServer((req, res) => { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => { if (hookDown) { res.statusCode = 500; return res.end(); } got.push(JSON.parse(b).text); res.end('ok'); }); });
+  await new Promise(r => hook.listen(0, '127.0.0.1', r));
+  sid = await login(); assert.ok(sid);
+});
+after(async () => { for (const id of [...I.sessions.keys()]) I.endSession(id); srv.closeAllConnections(); srv.close(); router.close(); hook.close(); fs.rmSync(process.env.XPLOBOX_DATA_DIR, { recursive: true, force: true }); });
+
+test('safe undo: a small change is taken back by the router itself, or kept', async () => {
+  const start = clean(router.config);
+  assert.equal((await call('/api/ip-addresses/add', { address: '10.50.0.1/24', interface: 'ether3' })).body.undo, undefined, 'only when asked for');
+  rows('/ip address').pop();
+  let r = await call('/api/ip-addresses/add', { address: '10.50.0.1/24', interface: 'ether3' }, { undo: true });
+  assert.equal(r.status, 200); assert.equal(r.body.undo.restarts, false); assert.ok(r.body.undo.secondsLeft > 290);
+  assert.ok(timer()); assert.equal(timer().interval, '5m');
+  // a second small change joins the first
+  r = await call('/api/interfaces/toggle', { name: 'ether3', disable: true }, { undo: true });
+  assert.equal(r.status, 200); assert.match(r.body.undo.label, /Add address.*Switch port ether3/);
+  router.fire('xplobox-undo'); // nobody pressed "Keep"
+  assert.equal(clean(router.config), start);
+  // removing something and undoing it brings it back
+  rows('/ip route').push({ 'dst-address': '10.6.0.0/24', gateway: '192.168.88.9', distance: '3', comment: 'to "shop"' });
+  const id = router.idOf(rows('/ip route').at(-1));
+  assert.equal((await call('/api/routes/remove', { id, destination: '10.6.0.0/24' }, { undo: true })).status, 200);
+  assert.ok(!rows('/ip route').some(x => x['dst-address'] === '10.6.0.0/24'));
+  r = await call('/api/undo/now', {}); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const back = rows('/ip route').find(x => x['dst-address'] === '10.6.0.0/24');
+  assert.deepEqual([back.gateway, back.distance, back.comment], ['192.168.88.9', '3', 'to "shop"']); rows('/ip route').pop();
+  // keep
+  await call('/api/dns/update', { servers: ['9.9.9.9'], allowRemoteRequests: true }, { undo: true });
+  assert.equal((await call('/api/undo')).body.pending.label, 'Change the DNS servers');
+  assert.equal((await call('/api/undo/keep', {})).status, 200); assert.ok(!timer());
+  assert.equal((await call('/api/undo')).body.last.result, 'kept');
+  assert.equal((await call('/api/undo/keep', {})).status, 409);
+});
+
+test('safe undo: a big change goes back with a backup; a refused one leaves nothing behind', async () => {
+  const start = clean(router.config);
+  let r = await call('/api/guest/apply', { port: 'ether4' }, { undo: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.undo.restarts, true);
+  assert.ok(rows('/file').some(f => f.name === 'flash/xplobox-undo.backup'));
+  assert.notEqual(clean(router.config), start);
+  router.fire('xplobox-undo'); await sleep(100); // the router restarts: the connection is made again by itself
+  assert.equal(clean(router.config), start);
+  // small change waiting, then a big one: must be decided first
+  r = await call('/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether3' }, { undo: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  r = await call('/api/guest/apply', { port: 'ether4' }, { undo: true }); assert.equal(r.status, 409); assert.match(r.body.error, /First keep or undo/);
+  assert.equal((await call('/api/undo/now', {})).status, 200);
+  // a change that is refused takes its timer with it
+  for (const bad of [['/api/ip-addresses/add', { address: 'nonsense', interface: 'ether3' }], ['/api/guest/apply', { port: 'nope' }], ['/api/routes/remove', { id: '*FFFF', destination: '1.1.1.1/32' }]]) {
+    r = await call(bad[0], bad[1], { undo: true }); assert.ok(r.status >= 400, bad[0]); assert.ok(!timer(), bad[0]); assert.ok(!rows('/file').some(f => /xplobox-undo/.test(f.name)), bad[0]);
+  }
+  // no timer, no change
+  router.failOn.push(/scheduler add name="xplobox-undo"/);
+  r = await call('/api/ip-addresses/add', { address: '10.52.0.1/24', interface: 'ether3' }, { undo: true }); router.failOn.length = 0;
+  assert.equal(r.status, 500); assert.match(r.body.error, /Nothing was changed/); assert.ok(!rows('/ip address').some(a => a.address === '10.52.0.1/24'));
+  assert.equal(clean(router.config), start);
+});
+
+test('safe undo: test mode for everything else, and found again after a new login', async () => {
+  assert.equal((await call('/api/undo/start', { minutes: 7 })).status, 400);
+  assert.equal((await call('/api/undo/start', { minutes: 10 })).status, 200);
+  assert.equal((await call('/api/undo/start', { minutes: 10 })).status, 409);
+  assert.equal(timer().interval, '10m');
+  router.run('/ip dns static add name="test.lan" address=10.0.0.1');
+  const { sessionId } = { sessionId: await login() };
+  assert.match((await call('/api/undo', null, { id: sessionId })).body.pending.label, /Everything since/);
+  I.endSession(sessionId);
+  router.fire('xplobox-undo'); await sleep(50);
+  assert.ok(!rows('/ip dns static').some(x => x.name === 'test.lan'));
+});
+
+test('bedtime: rules on the router, split at midnight, removed again', async () => {
+  const mac = 'AA:BB:CC:00:00:01', start = clean(router.config), mine = () => rows('/ip firewall filter').filter(r => /^xplobox-bed:/.test(r.comment || ''));
+  let r = await call('/api/devices/schedule', { mac, from: '21:00', to: '07:00', days: ['sat', 'sun'] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(mine().map(x => x.time).sort(), ['0s-7h,sun,mon', '21h-23h59m59s,sun,sat']);
+  assert.ok(mine().every(x => x['src-mac-address'] === mac && x.action === 'drop' && x.chain === 'forward'));
+  assert.ok(rows('/ip firewall filter').findIndex(x => /^xplobox-bed/.test(x.comment)) < rows('/ip firewall filter').findIndex(x => x.action === 'fasttrack-connection'));
+  assert.equal(rows('/system scheduler').find(x => x.name === 'xplobox-bed-AABBCC000001')['start-time'], '21:00:05');
+  r = await call('/api/devices/schedules'); assert.deepEqual(r.body.schedules.map(x => [x.mac, x.from, x.to, x.days.join()]), [[mac, '21:00', '07:00', 'sun,sat']]); assert.equal(r.body.clock.wrong, false);
+  await call('/api/devices/schedule', { mac, from: '13:00', to: '14:30', days: ['mon'] }); assert.deepEqual(mine().map(x => x.time), ['13h-14h30m,mon']);
+  await call('/api/devices/schedule', { mac, from: '22:00', to: '00:00', days: ['mon'] }); assert.deepEqual(mine().map(x => x.time), ['22h-23h59m59s,mon']);
+  for (const bad of [{ from: '25:00', to: '07:00', days: ['mon'] }, { from: '21:00', to: '21:00', days: ['mon'] }, { from: '21:00', to: '07:00', days: [] }, { from: '21:00', to: '07:00', days: ['x"; /user add'] }]) assert.equal((await call('/api/devices/schedule', { mac, ...bad })).status, 400);
+  router.failOn.push(/scheduler add name="xplobox-bed/);
+  r = await call('/api/devices/schedule', { mac, from: '21:00', to: '07:00', days: ['mon'] }); router.failOn.length = 0; assert.equal(r.status, 500); assert.equal(mine().length, 0);
+  assert.equal((await call('/api/devices/schedule', { mac, remove: true })).status, 200);
+  assert.equal(clean(router.config), start);
+  router.config._clockOff = -86400e3 * 400; assert.equal((await call('/api/devices/schedules')).body.clock.wrong, true); router.config._clockOff = 0;
+});
+
+test('alerts: a line fails and works again, a new device joins, one message each', async () => {
+  const cfg = { type: 'webhook', telegram: { token: '', chatId: '' }, webhook: { url: 'https://example.com/hook' }, thresholds: { cpu: 90, memory: 95 }, events: { wanDown: true, newDevice: true, dataLimit: true } };
+  assert.equal((await call('/api/notifications/settings', cfg)).status, 200);
+  const view = await until('first look', async () => { const v = (await call('/api/monitor')).body; return v.lines && v.lines.length && v; });
+  assert.equal(view.name, 'MikroTik'); assert.ok(view.lines.find(l => l.name === 'ether1').ok);
+  assert.deepEqual(view.events, [], 'devices that were already there are not new');
+  router.config._dead = ['1.1.1.1', '8.8.8.8', '9.9.9.9', '100.64.10.1'];
+  const down = await until('line down', async () => (await call('/api/monitor')).body.events.find(e => e.tone === 'bad')); assert.match(down.text, /Internet line .* stopped working/);
+  router.config._dead = [];
+  await until('line up', async () => (await call('/api/monitor')).body.events.find(e => /works again after/.test(e.text)));
+  rows('/ip dhcp-server lease').push({ _flags: 'D', address: '192.168.88.99', 'mac-address': 'DE:AD:BE:EF:00:01', 'host-name': 'Unknown-Phone', server: 'defconf', status: 'bound', 'active-address': '192.168.88.99', 'active-mac-address': 'DE:AD:BE:EF:00:01' });
+  const joined = await until('new device', async () => (await call('/api/monitor')).body.events.find(e => e.kind === 'newDevice')); assert.match(joined.text, /Unknown-Phone \(192\.168\.88\.99, DE:AD:BE:EF:00:01\)/);
+  await sleep(250);
+  assert.equal((await call('/api/monitor')).body.events.length, 3, 'nothing is told twice');
+  const q = (await call('/api/monitor/quality?hours=24')).body; assert.ok(q.lines.ether1[0].checks > 3); assert.ok(q.lines.ether1[0].good < q.lines.ether1[0].checks); assert.equal(q.lines.ether1[0].avg, 11);
+});
+
+test('data use: counted per device, limit pauses the device until it is lifted', async () => {
+  const c = rows('/ip firewall connection'), keep = c.splice(0), mac = 'AA:BB:CC:00:00:01';
+  const conn = { protocol: 'tcp', 'src-address': '192.168.88.20:5000', 'dst-address': '142.250.1.1:443', 'reply-src-address': '142.250.1.1:443', 'orig-bytes': '1000', 'repl-bytes': '5000' };
+  c.push(conn, { protocol: 'tcp', 'src-address': '192.168.88.20:5001', 'dst-address': '192.168.88.21:445', 'reply-src-address': '192.168.88.21:445', 'orig-bytes': '1', 'repl-bytes': '1' },
+    { protocol: 'tcp', 'src-address': '198.51.100.7:9000', 'dst-address': '100.64.10.23:8080', 'reply-src-address': '192.168.88.21:80', 'orig-bytes': '10', 'repl-bytes': '10' });
+  assert.equal((await call('/api/monitor/settings', { usage: true })).status, 200);
+  await sleep(300); conn['orig-bytes'] = '3000'; conn['repl-bytes'] = '1005000'; c[1]['orig-bytes'] = '999999'; c[2]['orig-bytes'] = '510'; c[2]['repl-bytes'] = '7010';
+  const u = await until('counted', async () => { const x = (await call('/api/usage')).body; return x.devices.length > 1 && x; });
+  const one = u.devices.find(d => d.mac === mac), two = u.devices.find(d => d.mac !== mac);
+  assert.deepEqual([one.up, one.down], [2000, 1000000]); assert.deepEqual([two.up, two.down], [7000, 500], 'a port forward counts for the device inside'); assert.equal(u.down, 1000500);
+  assert.equal((await call(`/api/usage?period=${u.today}`)).body.down, 1000500); assert.equal((await call('/api/usage?period=x')).status, 400);
+  assert.equal((await call('/api/usage/limit', { mac, gb: 0.1, action: 'pause' })).status, 200);
+  conn['repl-bytes'] = String(200 * 1024 ** 2);
+  const paused = () => rows('/ip firewall filter').filter(r => r.comment === `xplobox-limit-${mac}`);
+  await until('paused', async () => paused().length === 2);
+  await until('told', async () => (await call('/api/monitor')).body.events.find(e => e.kind === 'dataLimit' && /used its 0\.1 GB/.test(e.text)));
+  assert.equal((await call('/api/dhcp-clients')).body.find(d => d.mac === mac).limited, true);
+  assert.equal((await call('/api/devices/pause', { mac, ip: '192.168.88.20', paused: false })).status, 200); await sleep(300);
+  assert.equal(paused().length, 0, '"Resume" wins for the rest of the month');
+  await call('/api/usage/limit', { mac, gb: 0.1, action: 'pause' }); await until('paused again', async () => paused().length === 2);
+  assert.equal((await call('/api/usage/limit', { mac, remove: true })).status, 200); assert.equal(paused().length, 0);
+  for (const bad of [{ mac: 'x', gb: 1, action: 'pause' }, { mac, gb: 0, action: 'pause' }, { mac, gb: 1, action: 'delete' }]) assert.equal((await call('/api/usage/limit', bad)).status, 400);
+  await call('/api/monitor/settings', { usage: false }); c.splice(0, c.length, ...keep);
+  const file = fs.readdirSync(path.join(process.env.XPLOBOX_DATA_DIR, 'routers'))[0];
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(process.env.XPLOBOX_DATA_DIR, 'routers', file)).mode & 0o777, 0o600);
+  assert.ok(!/"test"|password/.test(fs.readFileSync(path.join(process.env.XPLOBOX_DATA_DIR, 'routers', file), 'utf8')));
+});
+
+test('speed test: one line, tidied up afterwards even when it fails', async () => {
+  const start = clean(router.config), routes = rows('/ip route').length;
+  let r = await call('/api/monitor/speed-test', { line: 'ether1' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.mbps > 0);
+  assert.ok(router.log.some(c => /route add dst-address=93\.184\.216\.34\/32 gateway=100\.64\.10\.1/.test(c)));
+  router.config._fetchFails = true; r = await call('/api/monitor/speed-test', { line: 'ether1' }); delete router.config._fetchFails; assert.equal(r.status, 500); assert.match(r.body.error, /test download failed/);
+  assert.equal((await call('/api/monitor/speed-test', { line: 'bridge' })).status, 400);
+  assert.equal(clean(router.config), start); assert.equal(rows('/ip route').length, routes);
+  assert.equal((await call('/api/monitor/quality')).body.speeds.length, 1);
+});
+
+test('a login that ends at once leaves no watcher; a refused login is not repeated', async () => {
+  const from = router.log.length; for (let i = 0; i < 4; i++) I.endSession(await login());
+  await sleep(300); assert.equal((await call('/api/monitor')).status, 200); assert.ok(router.log.length > from);
+  const a = await login(); await until('attached', async () => (await call('/api/monitor', null, { id: a })).status === 200);
+  I.endSession(sid); I.connections.get(a).config.password = 'changed'; await I.connections.get(a).close();
+  await until('told', async () => { const f = fs.readdirSync(path.join(process.env.XPLOBOX_DATA_DIR, 'routers')).filter(x => /json$/.test(x)).map(x => fs.readFileSync(path.join(process.env.XPLOBOX_DATA_DIR, 'routers', x), 'utf8')).join(''); return /no longer accepts this login/.test(f); });
+  I.endSession(a); sid = await login(); await until('attached', async () => (await call('/api/monitor')).status === 200);
+});
+
+test('keep watching: a login of its own after logging out, only when asked, gone when switched off', async () => {
+  const I2 = I; // the watcher is reached through a second login
+  const a = await login(); await until('attached', async () => (await call('/api/monitor', null, { id: a })).status === 200);
+  assert.equal((await call('/api/monitor/settings', { keepWatching: true }, { id: a })).status, 200);
+  for (const id of [...I2.sessions.keys()]) I2.endSession(id);
+  const from = router.log.length; await until('still asking the router', async () => router.log.slice(from).some(c => /ping address/.test(c)));
+  sid = await login(); const v = await until('back', async () => { const x = await call('/api/monitor'); return x.status === 200 && x.body; });
+  assert.equal(v.settings.keepWatching, true); assert.equal(v.settings.keepUser, 'admin');
+  assert.equal((await call('/api/monitor/settings', { keepWatching: false })).status, 200);
+  I2.endSession(sid); await sleep(200); const quiet = router.log.length; await sleep(400); assert.equal(router.log.length, quiet, 'silent after the last logout');
+  sid = await login();
+});
+
+test('several routers: each login stands alone, with one small summary', async () => {
+  const api = await startMockApi({ router }), other = await login({ connectionType: 'api', apiPort: api.port });
+  const [a, b] = await Promise.all([call('/api/summary'), call('/api/summary', null, { id: other })]);
+  assert.equal(a.body.model, 'RB5009UG+S+'); assert.equal(b.body.version, a.body.version); assert.ok(a.body.lines.some(l => l.isDefault && l.up)); assert.equal(a.body.devices, b.body.devices);
+  I.endSession(other); assert.equal((await call('/api/summary')).status, 200); assert.equal((await call('/api/summary', null, { id: other })).status, 401); api.close();
+});

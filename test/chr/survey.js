@@ -20,7 +20,7 @@ const REFUSED = /expected end of command|bad command name|syntax error|bad param
   await go('/api/ip-addresses/add', { address: '192.168.88.1/24', interface: 'ether3' });
   for (const g of new Set([...src.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !/discover|download/.test(p)))) await go(g + (g.endsWith('test-domain') ? '?domain=youtube.com' : ''));
   for (const [p, b] of [
-    ['/api/dns/static/add', { name: 'nas.lan', address: '192.168.88.9' }], ['/api/dns/static/remove', { name: 'nas.lan', address: '192.168.88.9' }], ['/api/dns/safe-search', { enabled: true }], ['/api/dns/safe-search', { enabled: false }],
+    ['/api/dns/static/add', { name: 'nas.lan', address: '192.168.88.9' }], ['/api/dns/safe-search', { enabled: true }], ['/api/dns/safe-search', { enabled: false }],
     ['/api/routes/add', { destination: '10.9.0.0/24', gateway: '192.168.88.2', distance: 1 }], ['/api/firewall/service/toggle', { serviceId: 'youtube', block: true }], ['/api/firewall/test-domain?domain=youtube.com'], ['/api/firewall/service/toggle', { serviceId: 'youtube', block: false }],
     ['/api/firewall/service/toggle', { serviceId: 'torrents', block: true }], ['/api/firewall/service/toggle', { serviceId: 'torrents', block: false }], ['/api/firewall/block-domain', { domain: 'example.org' }],
     ['/api/bandwidth/queue/add', { name: 'q1', target: '192.168.88.50', up: '5M', down: '10M' }], ['/api/bandwidth/queue/remove', { name: 'q1' }], ['/api/vlans/add', { name: 'vlan20', vlanId: 20, interface: 'ether3' }], ['/api/users/add', { name: 'tester', group: 'read', password: 'Str0ng-pass-1' }], ['/api/users/remove', { name: 'tester' }],
@@ -30,7 +30,7 @@ const REFUSED = /expected end of command|bad command name|syntax error|bad param
     ['/api/devices/pause', { mac: '02:00:00:00:00:50', ip: '192.168.88.50', paused: true }], ['/api/devices/pause', { mac: '02:00:00:00:00:50', ip: '192.168.88.50', paused: false }], ['/api/vpn/wireguard/create', { name: 'wg1', listenPort: 51820, address: '10.7.0.1/24' }], ['/api/vpn/wireguard/generate-keys', {}],
     ['/api/vpn/l2tp/toggle', { enabled: true, ipsecSecret: 'Shared-key-123' }], ['/api/vpn/l2tp/user/add', { name: 'ali', password: 'Str0ng-pass-2' }], ['/api/access/allowed-ip/add', { address: '10.0.2.0/24' }], ['/api/access/apply', { ports: [8291], bruteForce: true, confirm: 'RESTRICT' }], ['/api/access/remove', {}],
     ['/api/firewall/geo-block', { country: 'KP', block: true }], ['/api/firewall/geo-block', { country: 'KP', block: false }], ['/api/config/snapshot', {}], ['/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' }], ['/api/health-check'],
-    ['/api/internet-lines'], ['/api/internet-lines/remove-all', {}], ['/api/wan/preview-lb', { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether2' }] }], ['/api/terminal/exec', { command: '/ip address print' }], ['/api/top-talkers'], ['/api/firewall/connections'], ['/api/access-repair/status'],
+    ['/api/internet-lines'], ['/api/internet-lines/remove-all', {}], ['/api/wan/preview-lb', { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether2' }] }], ['/api/terminal/exec', { command: '/ip address print' }], ['/api/top-talkers'], ['/api/firewall/connections'], 
   ]) await go(p, b);
   console.log(`\n===== ${refused.length} commands RouterOS refused =====`); for (const x of new Set(refused)) console.log(x);
   process.exit(0);

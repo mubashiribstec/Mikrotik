@@ -290,7 +290,7 @@ test('21b: a plan that fails half-way stops there and says exactly what happened
 
 test('21b: a step that fails inside cleans up with approved commands only', async () => {
   const p = (await post('/api/ai/plan', { operations: [{ op: 'block_service', args: { service: 'netflix' } }] })).body;
-  router.failOn.push(/^\/ip firewall filter add chain=forward dst-address=0\.0\.0\.0/);
+  router.failOn.push(/dns static add .*nflxso/);
   const a = await post(`/api/ai/plan/${p.id}/approve`);
   assert.equal(a.status, 500); const s = a.body.steps[0];
   assert.match(s.detail, /partial changes were removed/); assert.ok(s.sent.some(x => x.cleanup || /remove/.test(x.command)));

@@ -26,6 +26,11 @@ const { createInternetLines } = require('./lib/internet-lines.js');
 const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
 const { MacConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
+const { createSafeUndo } = require('./lib/safe-undo.js');
+const { createBedtime } = require('./lib/bedtime.js');
+const { createSpeedTest } = require('./lib/speed-test.js');
+const { createRouterStore } = require('./lib/router-store.js');
+const { createMonitor } = require('./lib/monitor.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
 let notifConfigCache = null;
 
@@ -351,6 +356,7 @@ class RouterConnection {
 
       client.on('ready', () => {
         this.conn = client;
+        client.setMaxListeners(0); // every running command listens for the end of the connection
         // Small packets go out at once: without this every command waits about 40 ms.
         client.setNoDelay(true);
         // The address the router sees XploBox connecting from (Access Control keeps it allowed).
@@ -406,33 +412,44 @@ class RouterConnection {
     }
 
     return new Promise((resolve, reject) => {
-      let stdout = '';
-      let stderr = '';
+      const parts = [], errors = []; // joined as bytes: a letter can be split between two packets
+      const client = this.conn;
+      let stream = null, settled = false;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true; clearTimeout(timeout); client.removeListener('close', lost);
+        fn(value);
+      };
+      // The connection can end while a command runs (logout, router restart): don't wait for the timeout.
+      const lost = () => setImmediate(() => finish(reject, new Error('The connection to the router was closed')));
+      client.on('close', lost);
+      // Never put the command in the message: it can hold a password.
+      const timeout = setTimeout(() => {
+        if (stream) stream.destroy();
+        finish(reject, new Error('The router did not answer within 25 s'));
+      }, 25000);
 
-      this.conn.exec(command, (err, stream) => {
-        if (err) {
-          // SSH channel error — mark disconnected so next call reconnects
-          this.isConnected = false;
-          return reject(err);
-        }
+      try {
+        client.exec(command, (err, opened) => {
+          if (err) {
+            // SSH channel error — mark disconnected so next call reconnects
+            this.isConnected = false;
+            return finish(reject, err);
+          }
+          stream = opened;
+          if (settled) { stream.destroy(); return; }
+          // A command that asks "[y/N]" (backup load) gets its answer on stdin.
+          if (answer) { try { stream.write(answer); } catch {} }
 
-        // Never put the command in the message: it can hold a password.
-        const timeout = setTimeout(() => {
-          stream.destroy();
-          reject(new Error('The router did not answer within 25 s'));
-        }, 25000);
-        // A command that asks "[y/N]" (backup load) gets its answer on stdin.
-        if (answer) { try { stream.write(answer); } catch {} }
-
-        stream.on('close', () => {
-          clearTimeout(timeout);
-          this.lastActivity = Date.now();
-          resolve(stdout + stderr);
+          stream.on('close', () => {
+            this.lastActivity = Date.now();
+            // RouterOS ends its lines with \r\n. Everything that reads the text expects \n.
+            finish(resolve, (Buffer.concat(parts).toString() + Buffer.concat(errors).toString()).replace(/\r+\n/g, '\n'));
+          });
+          stream.on('data', (data) => { parts.push(data); });
+          stream.stderr.on('data', (data) => { errors.push(data); });
         });
-
-        stream.on('data', (data) => { stdout += data.toString(); });
-        stream.stderr.on('data', (data) => { stderr += data.toString(); });
-      });
+      } catch (e) { this.isConnected = false; finish(reject, e); } // "Not connected"
     });
   }
 
@@ -794,7 +811,7 @@ class RouterAPIConnection {
       // key~"regex" conditions are applied here on the printed rows.
       const reKeys = Object.keys(spec.findRegex || {});
       if (spec.findQuery && (Object.keys(spec.findQuery).length > 0 || reKeys.length > 0)) {
-        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static)$/, '/print');
+        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static|run)$/, '/print');
         const qWords = [printPath, `=.proplist=${['.id', ...reKeys].join(',')}`];
         for (const [k, v] of Object.entries(spec.findQuery)) qWords.push(`?=${k}=${_apiBool(k, v)}`);
         let found = await this.client.sendCommand(qWords);
@@ -814,7 +831,7 @@ class RouterAPIConnection {
       const numParam = spec.params.find(p => p.startsWith('=numbers='));
       if (numParam && !spec.path.endsWith('/print')) {
         const idx = parseInt(numParam.slice(9));
-        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static)$/, '/print');
+        const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static|run)$/, '/print');
         const found = await this.client.sendCommand([printPath, '=.proplist=.id']);
         if (idx >= found.length) return '';
         const idW = found[idx].find(w => w.startsWith('=.id=')); if (!idW) return '';
@@ -930,11 +947,13 @@ const isMac = (conn) => conn instanceof RouterMacConnection;
 // matter what (a dashboard left open polls forever, so idle alone never ends it).
 const SESSION_IDLE_MS = Math.max(5, parseInt(process.env.XPLOBOX_SESSION_IDLE_MIN, 10) || 120) * 60 * 1000;
 const SESSION_MAX_MS = Math.max(1, parseFloat(process.env.XPLOBOX_SESSION_MAX_HOURS) || 12) * 3600 * 1000;
+let monitor = null; // set further down, once everything it needs exists
 function sessionExpired(s, now = Date.now()) { return now - s.createdAt > SESSION_MAX_MS || now - s.lastActivity > SESSION_IDLE_MS; }
 
 // Ends a session everywhere: router connection closed, router password wiped from memory,
 // live-update sockets closed, per-session data dropped.
 function endSession(sessionId, reason = 'Logged out') {
+  if (monitor) monitor.detach(sessionId); // before the password is forgotten below
   const conn = connections.get(sessionId);
   if (conn) {
     try { conn.close(); } catch {}
@@ -1096,18 +1115,20 @@ function rosWhere({ where = null, match = null, staticOnly = false } = {}, prefi
 // Throws an Error carrying the router's message if the command fails.
 //   match: { comment: '^xplobox-' }  → regular expression on a property
 //   staticOnly: true                 → without the rows the router made itself
-async function rosPrint(conn, menu, { where = null, match = null, staticOnly = false, stats = false } = {}) {
+//   props: 'name,address'        → only these properties (RouterOS 7 and the API; throws on 6)
+async function rosPrint(conn, menu, { where = null, match = null, staticOnly = false, stats = false, props = null } = {}) {
   const pathStr = menu.trim().replace(/\s+/g, ' ');
   if (conn instanceof RouterAPIConnection) {
     if (!conn.isConnected) await conn.connect();
     const words = ['/' + pathStr.replace(/^\/+/, '').split(/[\/ ]+/).join('/') + '/print'];
     if (stats) words.push('=stats=');
+    if (props) words.push(`=.proplist=${props}`);
     if (where) for (const [k, v] of Object.entries(where)) words.push(`?${k}=${v}`);
     if (staticOnly || match) words.push('?dynamic=false'); // what XploBox matches on (its comments) is never dynamic
     const rows = (await conn.client.sendCommand(words)).map(_apiRowToObject).map(legacyRenameRow);
     return match ? rows.filter(r => Object.entries(match).every(([k, re]) => new RegExp(re).test(String(r[_normKey(k)] ?? '')))) : rows;
   }
-  let cmd = `${pathStr} print${stats ? ' stats' : ''} terse`;
+  let cmd = `${pathStr} print${stats ? ' stats' : ''} terse${props ? ` proplist=${props}` : ''}`;
   cmd += rosWhere({ where, match, staticOnly }, ' where ');
   const out = await conn.execute(cmd);
   if (rosError(out)) { const e = new Error(out.trim().split('\n')[0]); e.fromRouter = true; throw e; }
@@ -1463,8 +1484,8 @@ async function fetchBandwidth(conn) {
 }
 
 async function fetchDhcpClients(conn) {
-  const [clients, arpData, paused] = await Promise.all([
-    printRows(conn, '/ip dhcp-server lease'), printRows(conn, '/ip arp'), pausedMacs(conn),
+  const [clients, arpData, paused, limited] = await Promise.all([
+    printRows(conn, '/ip dhcp-server lease'), printRows(conn, '/ip arp'), pausedMacs(conn), pausedMacs(conn, LIMIT_TAG),
   ]);
 
   return clients.map(client => {
@@ -1496,6 +1517,7 @@ async function fetchDhcpClients(conn) {
       static: !(truthy(client.dynamic) || (client._flags || '').includes('D')),
       blocked: truthy(client.block_access),
       paused: paused.has(normMac(client.mac_address || client.active_mac_address)),
+      limited: limited.has(normMac(client.mac_address || client.active_mac_address)), // paused by its data limit
       lease: leaseHours,
       tx: 0,
       rx: 0,
@@ -1883,6 +1905,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     });
     connections.set(sessionId, conn);
 
+    if (monitor && !byMac) monitor.attach(sessionId, conn, username).catch(e => console.warn(`Watching this router did not start: ${e.message}`));
     const warnings = [];
     if (connectionType === 'api') warnings.push('The RouterOS API on port 8728 is not encrypted: the password and all settings cross the network in plain text. Prefer SSH or API-SSL (8729).');
     if (byMac) warnings.push('Connected by MAC address. Your password was not sent, but what you do next is not encrypted on this network. Use "Fix access" to get normal access back, then log in with SSH.');
@@ -1908,8 +1931,11 @@ app.post('/api/logout', (req, res) => {
 });
 
 // ========== PROTECTED API ENDPOINTS ==========
+let safeUndo = null; // set further down
 
 app.use('/api/', apiLimiter);
+// Risky changes get a way back on the router first (lib/safe-undo.js).
+app.use((req, res, next) => (safeUndo ? safeUndo.middleware({ connectionOf: (r) => getConnection(r.headers['x-session-id']) })(req, res, next) : next()));
 
 // Touch session activity on every authenticated request
 app.use('/api/', (req, res, next) => {
@@ -2168,6 +2194,10 @@ app.post('/api/dns/static/add', setupGuard(async (req, res, conn) => {
   const host = V.hostname(name, 'Name');
   const t = V.oneOf(type, ['A', 'AAAA', 'CNAME'], 'Type');
   let value;
+  if (t === 'A' && String(address || '').trim() === '0.0.0.0') { // the usual way to say "block this name"
+    await blockDnsName(conn, host, comment ? String(comment).slice(0, 255) : '');
+    return res.json({ success: true, message: `${host} is blocked` });
+  }
   if (t === 'A') value = `address=${V.ipv4(address, 'Address')}`;
   else if (t === 'AAAA') { const a = String(address || '').trim(); if (!net.isIPv6(a)) throw badInput('Address must be an IPv6 address'); value = `address=${a} type=AAAA`; }
   else value = `cname=${V.hostname(address, 'CNAME target')} type=CNAME`;
@@ -2333,7 +2363,7 @@ app.post('/api/scripts/execute', async (req, res) => {
 
     (async () => {
       try {
-        execution.output = await conn.execute(`/system script run "${scriptName}"`);
+        execution.output = await conn.execute(`/system script run [find name="${rosEscape(scriptName)}"]`);
         const failed = rosError(execution.output);
         if (!execution.output) execution.output = '(script completed — no output)';
         execution.status = failed ? 'error' : 'done';
@@ -2664,7 +2694,8 @@ class RouterError extends Error {
 }
 function rosErrorLine(output) {
   const line = String(output || '').split('\n').map(l => l.trim()).find(l => rosError(l));
-  return (line || 'the router refused the command').replace(/^failure:\s*/i, '').slice(0, 200);
+  // The API adds a second "failure:", RouterOS 7.2x adds "(/ip/address/add; line 1)".
+  return (line || 'the router refused the command').replace(/^(failure:\s*)+/i, '').replace(/\s*\((?:\/[^()]*;\s*)?line \d+[^()]*\)$/, '').slice(0, 200);
 }
 // Run a command; throw RouterError if RouterOS reports an error. `step` is a human label.
 async function rosRun(conn, cmd, step) {
@@ -2882,11 +2913,9 @@ async function blockTorrentsL7(conn) {
   await rosRun(conn, `/ip firewall filter add action=add-src-to-address-list address-list=xplobox-torrent-conn address-list-timeout=2m chain=forward p2p=all-p2p comment="${comment}"`, 'Torrent P2P marking rule');
   await rosRun(conn, `/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=tcp src-address-list=xplobox-torrent-conn comment="${comment}"`, 'Torrent TCP drop rule');
   await rosRun(conn, `/ip firewall filter add action=drop chain=forward dst-port=!0-1024,8291,5900,5800,3389 protocol=udp src-address-list=xplobox-torrent-conn comment="${comment}"`, 'Torrent UDP drop rule');
+  const have = new Set((await rosPrintSafe(conn, '/ip dns static', { where: { comment } })).map(e => e.name));
   for (const domain of (BLOCK_SERVICE_DOMAINS.torrents || [])) {
-    const dnsOut = await conn.execute(`/ip dns static add name="${domain}" address=0.0.0.0 comment="${comment}"`);
-    if (rosError(dnsOut)) {
-      await rosRun(conn, `/ip dns static set [find name="${domain}"] address=0.0.0.0 comment="${comment}"`, `DNS block ${domain}`);
-    }
+    if (!have.has(domain)) await blockDnsName(conn, domain, comment);
   }
 }
 
@@ -2909,6 +2938,39 @@ function buildL7Regexp(domains) {
     .map(d => d.replace(/\./g, '\\.'));
   if (!alts.length) return null;
   return `(^|[^a-zA-Z0-9.-])([a-zA-Z0-9-]+\\.)*(${alts.join('|')})([^a-zA-Z0-9.-]|$)`;
+}
+
+// ---------- Making a name unreachable by DNS ----------
+// RouterOS (6.49 to 7.25, checked) refuses 0.0.0.0 as an answer ("bad A data"), so a blocked name
+// answers "does not exist" (NXDOMAIN). Entries with 0.0.0.0 from older versions still count.
+const isDnsBlock = (e) => String(e.type || '').toUpperCase() === 'NXDOMAIN' || ['0.0.0.0', '::'].includes(String(e.address || '').trim());
+async function blockDnsName(conn, domain, comment) {
+  const c = comment ? ` comment="${rosEscape(comment)}"` : '', name = `name="${rosEscape(domain)}"`;
+  const run = (cmd) => conn.execute(cmd);
+  let out = await run(`/ip dns static add ${name} match-subdomain=yes type=NXDOMAIN${c}`);
+  if (!rosError(out)) return;
+  if (/already/i.test(out)) {
+    await rosRun(conn, `/ip dns static set [find ${name}] type=NXDOMAIN${c}`, `Block ${domain}`);
+    return;
+  }
+  // Older RouterOS can't match subdomains by name: a second entry with a pattern does that.
+  out = await run(`/ip dns static add ${name} type=NXDOMAIN${c}`);
+  if (rosError(out) && !/already/i.test(out)) throw new RouterError(`Block ${domain}: ${rosErrorLine(out)}`, 'DNS block');
+  const pattern = `\\.${domain.replace(/\./g, '\\.')}$`;
+  await rosRun(conn, `/ip dns static add regexp="${rosEscape(pattern)}" type=NXDOMAIN${c}`, `Block subdomains of ${domain}`);
+}
+
+// The router's own answer for a name, or null.
+async function resolveName(conn, name) {
+  if (conn instanceof RouterAPIConnection) return resolveOverApi(conn, name);
+  const line = String(await conn.execute(`:put [:resolve "${rosEscape(name)}"]`)).trim().split('\n')[0].trim();
+  return /^\d+(\.\d+){3}$/.test(line) ? line : null;
+}
+// The API has no :resolve. A ping by name makes the router look it up: the reply rows show the address.
+async function resolveOverApi(conn, name) {
+  const out = await conn.execute(pingCmd(name, 1));
+  const m = /(?:^|\s)(\d+(?:\.\d+){3})(?=\s)/m.exec(String(out));
+  return m && !rosError(out) ? m[1] : null;
 }
 
 // ---------- DNS foundation for blocking (item 7) ----------
@@ -2959,7 +3021,7 @@ app.get('/api/firewall/service-status', async (req, res) => {
     const [dnsEntries, listed, layer7] = await Promise.all([
       printRows(conn, '/ip dns static'), rosPrintSafe(conn, '/ip firewall address-list', byTag), rosPrintSafe(conn, '/ip firewall layer7-protocol', byTag),
     ]);
-    const blockedDomains = new Set(dnsEntries.filter(e => (e.address || '').trim() === '0.0.0.0' && !truthy(e.disabled)).map(e => (e.name || '').toLowerCase()));
+    const blockedDomains = new Set(dnsEntries.filter(e => isDnsBlock(e) && !truthy(e.disabled)).map(e => (e.name || '').toLowerCase()));
 
     const blocked = [];
     for (const [svcId, domains] of Object.entries(BLOCK_SERVICE_DOMAINS)) {
@@ -3037,22 +3099,11 @@ app.post('/api/firewall/service/toggle', async (req, res) => {
       // 1. DNS foundation (all methods): LAN-only redirect, no open resolver.
       await ensureDnsFoundation(conn, report.steps);
 
-      // 2. DNS static entries → 0.0.0.0 (match-subdomain=yes on RouterOS 7.6+, plain on older)
+      // 2. The names (and everything below them) don't exist any more for devices that ask the router.
       const dnsErrors = [];
-      for (const domain of domains) {
-        const o1 = await conn.execute(`/ip dns static add name="${domain}" match-subdomain=yes address=0.0.0.0 type=A comment="${comment}"`);
-        if (!rosError(o1)) continue;
-        const o2 = await conn.execute(`/ip dns static add name="${domain}" address=0.0.0.0 type=A comment="${comment}"`);
-        if (!rosError(o2)) continue;
-        const o3 = await conn.execute(`/ip dns static set [find name="${domain}"] address=0.0.0.0 type=A comment="${comment}"`);
-        if (rosError(o3)) dnsErrors.push(`${domain}: ${rosErrorLine(o3)}`);
-      }
+      for (const domain of domains) { try { await blockDnsName(conn, domain, comment); } catch (e) { if (!e.fromRouter && !(e instanceof RouterError)) throw e; dnsErrors.push(e.message); } }
       if (dnsErrors.length) throw new RouterError(`DNS block entries failed — ${dnsErrors.slice(0, 3).join('; ')}`);
-      report.steps.push({ ok: true, name: `DNS: ${domains.length} domains answer 0.0.0.0` });
-
-      // 3. Drop anything still sent to the DNS sink address.
-      await rosRun(conn, `/ip firewall filter add chain=forward dst-address=0.0.0.0 action=drop comment="${comment}"`, 'Forward drop rule');
-      report.steps.push({ ok: true, name: 'Forward drop rule added (visible in the Firewall screen)' });
+      report.steps.push({ ok: true, name: `DNS: ${domains.length} domains and their subdomains no longer answer` });
 
       if (blockMethod === 'layer7' || blockMethod === 'comprehensive') {
         if (serviceId === 'torrents') {
@@ -3133,9 +3184,7 @@ app.post('/api/firewall/block-domain', async (req, res) => {
       }
     } else {
       // Default: DNS-based block (also catches subdomains on RouterOS 7.6+)
-      let out = await conn.execute(`/ip dns static add name="${d}" match-subdomain=yes address=0.0.0.0 type=A comment="xplobox-block-${d}"`);
-      if (rosError(out)) out = await conn.execute(`/ip dns static add name="${d}" address=0.0.0.0 comment="xplobox-block-${d}"`);
-      check(out);
+      await blockDnsName(conn, d, `xplobox-block-${d}`);
       try { await conn.execute('/ip dns cache flush'); } catch {}
     }
 
@@ -3162,8 +3211,7 @@ app.get('/api/firewall/test-domain', async (req, res) => {
       let hit = name === d;
       if (!hit && name && (e.match_subdomain === 'yes' || e.match_subdomain === 'true') && d.endsWith('.' + name)) hit = true;
       if (!hit && e.regexp) { try { hit = new RegExp(e.regexp, 'i').test(d); } catch {} }
-      const sink = e.address === '0.0.0.0' || e.address === '::' || (e.type || '').toUpperCase() === 'NXDOMAIN';
-      if (hit && sink) { methods.push('dns'); details.push(`DNS entry "${e.name || e.regexp}" → ${e.address || e.type}`); break; }
+      if (hit && isDnsBlock(e)) { methods.push('dns'); details.push(`DNS entry "${e.name || e.regexp}" → ${e.type || e.address}`); break; }
     }
 
     const lists = await rosPrintSafe(conn, '/ip firewall address-list');
@@ -3831,6 +3879,153 @@ const internetLines = createInternetLines({
   rosPrint, rosGet, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, rosToken, normMac, isIPv4: (s) => ipv4Re.test(String(s || '')),
   isPrivateIp, ipToInt, intToIp, detectMultiWan, fetchDhcpClients, takeConfigSnapshot, badInput, conflict,
 });
+
+// The way back for risky changes: lib/safe-undo.js.
+safeUndo = createSafeUndo({
+  rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, conflict, badInput,
+  dnsSettings: async (conn) => {
+    const kv = parseRouterOSKeyValue(await conn.execute('/ip dns print'))[0];
+    return kv ? { servers: (kv.servers || '').replace(/\s+/g, ''), allowRemote: truthy(kv.allow_remote_requests) } : null;
+  },
+});
+app.get('/api/undo', setupGuard(async (req, res, conn) => { res.json(await safeUndo.status(conn)); }));
+app.post('/api/undo/start', setupGuard(async (req, res, conn) => { res.json(await safeUndo.start(conn, req.body.minutes)); }));
+app.post('/api/undo/keep', setupGuard(async (req, res, conn) => { res.json(await safeUndo.keep(conn)); }));
+app.post('/api/undo/now', setupGuard(async (req, res, conn) => { res.json(await safeUndo.undoNow(conn)); }));
+
+// ========== WATCHING: INTERNET LINES, NEW DEVICES, DATA USE ==========
+// lib/monitor.js reads in the background; these routes show what it saw.
+
+// The router's clock, and whether it is right enough for rules with a time.
+async function routerClock(conn) {
+  const kv = parseRouterOSKeyValue(await conn.execute('/system clock print'))[0] || {};
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const old = /^(\w{3})\/(\d\d)\/(\d{4})$/.exec(kv.date || '');
+  const date = old ? `${old[3]}-${String(months.indexOf(old[1].toLowerCase()) + 1).padStart(2, '0')}-${old[2]}` : kv.date || '';
+  const off = /^([+-])(\d\d):(\d\d)$/.exec(kv.gmt_offset || '');
+  const at = Date.parse(`${date}T${kv.time || ''}${off ? off[0] : 'Z'}`);
+  const utcWrong = Number.isFinite(at) && Math.abs(at - Date.now()) > 5 * 60000;
+  const here = -new Date().getTimezoneOffset(), there = off ? (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3])) : 0;
+  return { date, time: kv.time || '', zone: kv.time_zone_name || '', known: Number.isFinite(at), wrong: utcWrong, otherZone: !utcWrong && there !== here };
+}
+
+// Something that stays the same when the router's address changes.
+async function routerSerial(conn) {
+  const read = async (menu, ...keys) => { const out = await conn.execute(`${menu} print`); const kv = rosError(out) ? {} : parseRouterOSKeyValue(out)[0] || {}; return keys.map(k => kv[k]).find(Boolean); };
+  return (await read('/system routerboard', 'serial_number')) || (await read('/system license', 'software_id', 'system_id')) || `${conn.config.host}:${conn.config.port || conn.config.apiPort || ''}`;
+}
+
+// Every device on the home side: address, MAC address, name. `wan` = names of the internet lines.
+async function fetchLanDevices(conn, wan) {
+  const [leases, arp, members] = await Promise.all([rosPrintSafe(conn, '/ip dhcp-server lease'), rosPrint(conn, '/ip arp'), rosPrintSafe(conn, '/interface list member')]);
+  const outside = new Set([...wan, ...members.filter(m => m.list === 'WAN' && !m.disabled).map(m => m.interface)]), out = new Map();
+  for (const a of arp) if (a.mac_address && ipv4Re.test(a.address || '') && !outside.has(a.interface) && !a.invalid && a.status !== 'failed') out.set(a.address, { ip: a.address, mac: a.mac_address, name: a.comment || '' });
+  for (const l of leases) {
+    const ip = l.active_address || l.address, mac = l.active_mac_address || l.mac_address;
+    if (l.status === 'bound' && mac && ipv4Re.test(ip || '')) out.set(ip, { ip, mac, name: l.comment || l.host_name || '' });
+  }
+  return [...out.values()];
+}
+const isLocalIp = (ip) => {
+  if (!ipv4Re.test(ip || '')) return true; // IPv6 rows are not in this table; anything odd is not counted
+  const n = ipToInt(ip), a = n >>> 24;
+  return isPrivateIp(n) || a === 127 || a === 0 || a >= 224 || (n >>> 16) === ((169 << 8) | 254);
+};
+
+const routerStore = createRouterStore(DATA_DIR);
+monitor = process.env.XPLOBOX_MONITOR_MS === 'off' ? null : createMonitor({
+  store: routerStore, rosPrint, rosPrintSafe, fetchWanStatus, fetchLanDevices, isLocalIp, routerSerial, normMac,
+  isOpen: (id) => sessions.has(id),
+  identity: async (conn) => (parseRouterOSKeyValue(await conn.execute('/system identity print'))[0] || {}).name || '',
+  choicesInUse: (conn) => internetLines.inUse(conn),
+  limitDevice: (conn, mac, ip, off) => setDeviceInternet(conn, LIMIT_TAG, mac, ip, off),
+  // A connection of its own, with the same login, after the session has ended ("Keep watching").
+  reopen: (conn) => new conn.constructor({ ...conn.config, acceptFingerprint: undefined, replacePin: false }),
+  notify: sendNotification, notifySettings: loadNotifConfig,
+});
+process.once('exit', () => { if (monitor) monitor.stopAll(); });
+
+const speedTest = createSpeedTest({ rosRun, rosError, rosErrorLine, rosToken, resolveName, fetchWanStatus, badInput, conflict });
+const bedtime = createBedtime({ rosPrint, rosPrintSafe, rosRun, rosEscape, normMac, placeBefore, hasIpv6, routerClock, badInput });
+
+// Runs a handler with this session's watcher.
+const watched = (handler) => setupGuard(async (req, res, conn, session, sessionId) => {
+  const w = monitor && monitor.of(sessionId);
+  if (!w) throw conflict(isMac(conn) ? 'This needs a normal login (SSH or API). You are connected by MAC address.' : 'XploBox has just started watching this router. Try again in a few seconds.');
+  await handler(req, res, conn, w, session);
+});
+
+app.get('/api/monitor', watched(async (req, res, conn, w) => { res.json(monitor.view(w)); }));
+
+// "Keep watching" keeps this login in memory after you log out; "usage" counts data per device.
+app.post('/api/monitor/settings', watched(async (req, res, conn, w, session) => {
+  const { usage, keepWatching } = req.body, next = {};
+  for (const [k, v] of Object.entries({ usage, keepWatching })) if (v !== undefined) { if (typeof v !== 'boolean') throw badInput(`${k} must be true or false`); next[k] = v; }
+  if (!Object.keys(next).length) throw badInput('Nothing to change');
+  monitor.setSettings(w, next, session.username);
+  res.json({ success: true, ...monitor.view(w) });
+}));
+
+app.get('/api/monitor/quality', watched(async (req, res, conn, w) => {
+  const hours = Math.min(31 * 24, Math.max(1, parseInt(req.query.hours, 10) || 24));
+  res.json(monitor.qualityOf(w, hours));
+}));
+
+app.post('/api/monitor/enable-checks', watched(async (req, res, conn) => { res.json(await internetLines.enableChecks(conn)); }));
+
+app.post('/api/monitor/speed-test', watched(async (req, res, conn, w) => {
+  const r = await speedTest.run(conn, String(req.body.line || ''));
+  const d = monitor.data(w);
+  d.speeds.push({ at: Date.now(), line: r.line, mbps: r.mbps });
+  monitor.save(w);
+  res.json({ success: true, ...r });
+}));
+
+app.get('/api/usage', watched(async (req, res, conn, w) => {
+  const period = String(req.query.period || '');
+  if (period && !/^\d{4}-\d\d(-\d\d)?$/.test(period)) throw badInput('period must look like 2026-12 or 2026-12-31');
+  res.json(monitor.usageOf(w, period));
+}));
+
+app.post('/api/usage/limit', watched(async (req, res, conn, w, session) => {
+  await requireRouterAdmin(conn, session, 'set data limits');
+  const mac = normMac(req.body.mac);
+  if (!mac) throw badInput('A valid MAC address is required');
+  const d = monitor.data(w), old = Object.hasOwn(d.limits, mac) ? d.limits[mac] : null;
+  if (req.body.remove === true) {
+    delete d.limits[mac];
+    await monitor.idle(w);
+    if ((await pausedMacs(conn, LIMIT_TAG)).has(mac)) await setDeviceInternet(conn, LIMIT_TAG, mac, '', false);
+  } else {
+    const gb = Number(req.body.gb);
+    if (!(gb >= 0.1 && gb <= 100000)) throw badInput('The limit must be between 0.1 and 100000 GB');
+    const action = V.oneOf(req.body.action, ['alert', 'pause'], 'Action');
+    // A changed limit starts fresh: it can tell again, and pause again.
+    d.limits[mac] = { gb: Math.round(gb * 10) / 10, action, paused: !!(old && old.paused), month: old ? old.month : undefined };
+    if (!d.settings.usage) monitor.setSettings(w, { usage: true });
+  }
+  monitor.save(w);
+  res.json({ success: true, message: req.body.remove === true ? 'Limit removed' : 'Limit saved' });
+}));
+
+app.get('/api/devices/schedules', setupGuard(async (req, res, conn) => { res.json(await bedtime.list(conn)); }));
+app.post('/api/devices/schedule', setupGuard(async (req, res, conn) => {
+  const { mac, from, to, days, remove } = req.body;
+  res.json(await bedtime.set(conn, { mac, from, to, days, remove }));
+}));
+
+// One small answer per router, for the overview of all routers.
+app.get('/api/summary', setupGuard(async (req, res, conn, session, sessionId) => {
+  const [stats, lines, ident, devices] = await Promise.all([
+    fetchSystemStats(conn), fetchWanStatus(conn), conn.execute('/system identity print'), rosPrintSafe(conn, '/ip dhcp-server lease', { where: { status: 'bound' } }),
+  ]);
+  const w = monitor && monitor.of(sessionId), seen = w ? monitor.view(w) : null;
+  res.json({
+    name: (parseRouterOSKeyValue(ident)[0] || {}).name || 'MikroTik', host: session.host,
+    model: stats.model, version: stats.version, uptime: stats.uptime, cpu: stats.cpu, memory: stats.memory, devices: devices.length,
+    lines: lines.map(l => { const m = seen && seen.lines.find(x => x.name === l.name); return { name: l.name, label: l.comment || l.name, up: l.status === 'up' && !(m && m.ok === false), isDefault: !!l.routeActive }; }),
+  });
+}));
 
 const accessRepair = createAccessRepair({ rosPrint, rosPrintSafe, rosRun, rosEscape, placeBefore, ipToInt, intToIp, parseCidr, isPrivateIp, addressListCovers, V, badInput, conflict, localLinks });
 app.get('/api/access-repair', setupGuard(async (req, res, conn) => { res.json(await accessRepair.status(conn)); }));
@@ -4815,6 +5010,7 @@ async function requireRouterAdmin(conn, session, what = 'change notification set
 
 const maskWebhook = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}/…`; } catch { return ''; } };
 
+const NOTIF_EVENTS = ['wanDown', 'newDevice', 'dataLimit', 'cpuHigh', 'memHigh'];
 app.get('/api/notifications/settings', setupGuard(async (req, res, conn, session) => {
   const cfg = loadNotifConfig();
   let canEdit = true;
@@ -4824,7 +5020,7 @@ app.get('/api/notifications/settings', setupGuard(async (req, res, conn, session
     telegram: { token: cfg.telegram?.token ? '***' : '', chatId: cfg.telegram?.chatId || '' },
     webhook: { url: cfg.webhook?.url ? maskWebhook(cfg.webhook.url) : '' },
     thresholds: cfg.thresholds || { cpu: 90, memory: 95 },
-    events: cfg.events || { cpuHigh: true, memHigh: true, wanDown: true },
+    events: Object.fromEntries(NOTIF_EVENTS.map(k => [k, (cfg.events || {})[k] !== false])),
     canEdit,
   });
 }));
@@ -4852,7 +5048,7 @@ app.post('/api/notifications/settings', setupGuard(async (req, res, conn, sessio
       telegram: { token: tgToken, chatId: tgChat },
       webhook: { url: hookUrl },
       thresholds: { cpu, memory },
-      events: { cpuHigh: events?.cpuHigh === true, memHigh: events?.memHigh === true, wanDown: events?.wanDown === true },
+      events: Object.fromEntries(NOTIF_EVENTS.map(k => [k, events?.[k] === true])),
     });
   } catch (e) {
     throw new Error(`Could not save the settings file in ${DATA_DIR}: ${e.code || e.message}`);
@@ -5241,12 +5437,16 @@ app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
     let out = '';
     try { out = await conn.execute(pingCmd(host)); } catch { return false; }
     if (rosError(out)) return false;
-    const recv = /received[=:\s]+(\d+)/i.exec(out);
-    if (recv) return parseInt(recv[1], 10) > 0;
-    return /\d+\s*ms|time=/i.test(out) && !/timeout/i.test(out.split('\n').filter(Boolean).slice(-1)[0] || '');
+    const r = pingTotals(out);
+    return !!r && r.received > 0;
   };
-  const internet = await ping('1.1.1.1');
-  const dns = internet ? await ping('google.com') : false;
+  let internet = await ping('1.1.1.1');
+  let dns = internet ? await ping('google.com') : false;
+  // Some providers drop pings. Then a name that can be looked up proves the line works.
+  if (!dns) {
+    try { await conn.execute('/ip dns cache flush'); } catch { /* the old answers are then used */ }
+    if (await resolveName(conn, 'google.com')) { dns = true; internet = true; }
+  }
   let wanAddress = '';
   try {
     const st = await fetchWanStatus(conn);
@@ -5261,41 +5461,55 @@ app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
 const PAUSE_TAG = 'xplobox-pause-';
 
 // Read which devices are paused: their MAC addresses (uppercase) from our tagged firewall rules.
-async function pausedMacs(conn) {
+const LIMIT_TAG = 'xplobox-limit-'; // paused because a data limit was reached
+async function pausedMacs(conn, tag = PAUSE_TAG) {
   const rules = await rosPrintSafe(conn, '/ip firewall filter');
   const set = new Set();
   for (const r of rules) {
-    const m = String(r.comment || '').startsWith(PAUSE_TAG) ? normMac(r.comment.slice(PAUSE_TAG.length)) : null;
+    const m = String(r.comment || '').startsWith(tag) ? normMac(r.comment.slice(tag.length)) : null;
     if (m) set.add(m);
   }
   return set;
 }
 
-app.post('/api/devices/pause', setupGuard(async (req, res, conn) => {
-  const mac = normMac(req.body.mac);
-  const ip = req.body.ip ? String(req.body.ip).trim() : '';
-  const paused = req.body.paused !== false;
-  if (!mac) return res.status(400).json({ error: 'A valid MAC address is required' });
-  if (ip && !ipv4Re.test(ip)) return res.status(400).json({ error: 'Invalid IP address' });
-  const tag = PAUSE_TAG + mac;
+// Does this router hand out public IPv6 addresses? Then a block needs IPv6 rules as well.
+async function hasIpv6(conn) {
+  return (await rosPrintSafe(conn, '/ipv6 address')).some(a => /^[23]/.test(String(a.address || '')) && !a.disabled);
+}
 
-  await rosRun(conn, `/ip firewall filter remove [find comment="${tag}"]`, 'Remove pause rules');
-  if (!paused) return res.json({ success: true, paused: false });
-
-  // Put the rules first, so the "fasttrack"/"accept established" rules can't let traffic past.
-  const add = async (match) => {
-    await rosRun(conn, `/ip firewall filter add chain=forward ${match} action=drop comment="${tag}"${await placeBefore(conn, '/ip firewall filter')}`, 'Pause rule');
-  };
-  await add(`src-mac-address=${mac}`);
-  if (ip) await add(`dst-address=${ip}`);
-
+// Internet off or on for one device. Rules go first, so "fasttrack"/"accept established"
+// rules can't let traffic past.
+async function setDeviceInternet(conn, tag, mac, ip, off) {
+  const c = `comment="${tag}${mac}"`;
+  await rosRun(conn, `/ip firewall filter remove [find ${c}]`, 'Remove pause rules');
+  if ((await rosPrintSafe(conn, '/ipv6 firewall filter', { where: { comment: tag + mac } })).length) await rosRun(conn, `/ipv6 firewall filter remove [find ${c}]`, 'Remove pause rules (IPv6)');
+  if (!off) return;
+  const add = async (menu, match) => rosRun(conn, `${menu} add chain=forward ${match} action=drop ${c}${await placeBefore(conn, menu)}`, 'Pause rule');
+  await add('/ip firewall filter', `src-mac-address=${mac}`);
+  if (ip) await add('/ip firewall filter', `dst-address=${ip}`);
+  if (await hasIpv6(conn)) await add('/ipv6 firewall filter', `src-mac-address=${mac}`);
   // Existing connections (a video that's already playing) would otherwise keep going.
   if (ip) {
     const re = rosEscape(connectionRegex(ip));
     try { await conn.execute(`/ip firewall connection remove [find src-address~"${re}"]`); } catch {}
     try { await conn.execute(`/ip firewall connection remove [find dst-address~"${re}"]`); } catch {}
   }
-  res.json({ success: true, paused: true });
+}
+
+app.post('/api/devices/pause', setupGuard(async (req, res, conn, session, sessionId) => {
+  const mac = normMac(req.body.mac);
+  const ip = req.body.ip ? String(req.body.ip).trim() : '';
+  const paused = req.body.paused !== false;
+  if (!mac) return res.status(400).json({ error: 'A valid MAC address is required' });
+  if (ip && !ipv4Re.test(ip)) return res.status(400).json({ error: 'Invalid IP address' });
+  await setDeviceInternet(conn, PAUSE_TAG, mac, ip, paused);
+  // "Resume" also lifts a pause by the data limit, for the rest of this month.
+  if (!paused && (await pausedMacs(conn, LIMIT_TAG)).has(mac)) {
+    const w = monitor && monitor.of(sessionId), l = w && monitor.data(w).limits[mac];
+    if (l) { l.allowed = monitor.dayOf(Date.now()).slice(0, 7); await monitor.idle(w); l.paused = false; monitor.save(w); }
+    await setDeviceInternet(conn, LIMIT_TAG, mac, '', false);
+  }
+  res.json({ success: true, paused });
 }));
 
 app.post('/api/devices/rename', setupGuard(async (req, res, conn) => {
