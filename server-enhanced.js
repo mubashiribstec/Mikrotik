@@ -18,7 +18,8 @@ const { createAuditLog } = require('./lib/audit-log.js');
 
 // XPLOBOX_DATA_DIR keeps settings outside the app folder (Docker volume, service installs).
 // Router passwords are never stored; this file only holds notification settings.
-const DATA_DIR = process.env.XPLOBOX_DATA_DIR || __dirname;
+const { packaged, asset, userDataDir } = require('./lib/runtime.js');
+const DATA_DIR = process.env.XPLOBOX_DATA_DIR || (packaged ? userDataDir() : __dirname);
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
@@ -2372,8 +2373,10 @@ app.post('/api/dns/safe-search', setupGuard(async (req, res, conn) => {
 const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return '0.0.0'; } })();
 
 // Public liveness check: deliberately no version number (don't help anyone fingerprint it).
+// The packaged program asks with its own random id to tell its running copy from any other server.
+let instanceId = null;
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), ...(instanceId && req.headers['x-xplobox-instance'] === instanceId ? { instance: true } : {}) });
 });
 
 app.get('/api/app-info', (req, res) => {
@@ -5470,9 +5473,15 @@ const DIST_DIR = path.join(__dirname, 'dist');
 const SOURCE_HTML = path.join(__dirname, 'xplobox-api-integrated.html');
 let builtOk = false;
 try {
-  builtOk = require('./build.js').ensureBuilt({ quiet: true });
+  builtOk = packaged || require('./build.js').ensureBuilt({ quiet: true });
 } catch (err) {
   console.warn('Frontend build failed, falling back to in-browser compilation (needs internet):', err.message);
+}
+
+// A file of the app: from disk, or from inside the packaged program.
+function sendAppFile(res, file) {
+  if (!packaged) return res.sendFile(file);
+  res.type(path.extname(file)).send(asset(path.relative(__dirname, file).split(path.sep).join('/')));
 }
 
 const VENDOR_FILES = {
@@ -5483,17 +5492,17 @@ app.get('/vendor/:file', (req, res) => {
   const f = VENDOR_FILES[req.params.file];
   if (!f) return res.status(404).end();
   res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
-  res.sendFile(f);
+  sendAppFile(res, f);
 });
 
 // Logo files from the XploBox logo pack, served unchanged.
 const BRAND_DIR = path.join(__dirname, 'assets', 'brand');
 const BRAND_FILES = new Set(['favicon.ico', 'xplobox-favicon-32.png', 'xplobox-apple-touch-icon-180.png', 'xplobox-logo-transparent-1024.png', 'xplobox-icon-512.png']);
-app.get('/favicon.ico', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=86400'); res.sendFile(path.join(BRAND_DIR, 'favicon.ico')); });
+app.get('/favicon.ico', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=86400'); sendAppFile(res, path.join(BRAND_DIR, 'favicon.ico')); });
 app.get('/brand/:file', (req, res) => {
   if (!BRAND_FILES.has(req.params.file)) return res.status(404).end();
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.sendFile(path.join(BRAND_DIR, req.params.file));
+  sendAppFile(res, path.join(BRAND_DIR, req.params.file));
 });
 
 const APP_CSP = [
@@ -5508,16 +5517,15 @@ const APP_CSP = [
   "form-action 'self'",
 ].join('; ');
 
-if (builtOk) {
-  app.use(express.static(DIST_DIR, { index: false, maxAge: 0 }));
-}
+if (packaged) app.get('/app.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); sendAppFile(res, path.join(DIST_DIR, 'app.js')); });
+else if (builtOk) app.use(express.static(DIST_DIR, { index: false, maxAge: 0 }));
 
 app.get('/{*splat}', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Unknown API endpoint' });
   res.setHeader('Cache-Control', 'no-cache');
   if (builtOk) {
     res.setHeader('Content-Security-Policy', APP_CSP);
-    return res.sendFile(path.join(DIST_DIR, 'index.html'));
+    return sendAppFile(res, path.join(DIST_DIR, 'index.html'));
   }
   res.sendFile(SOURCE_HTML);
 });
@@ -5674,6 +5682,9 @@ function createServer() {
 const server = createServer();
 const USING_TLS = server instanceof https.Server;
 const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 256 * 1024 });
+// ws repeats errors of the HTTP server here. Without a listener a used port would crash the
+// process before start() can report it.
+wss.on('error', () => {});
 
 wsManager = new WebSocketManager(wss);
 
@@ -5742,37 +5753,47 @@ function lanAddresses() {
 
 function isLoopbackHost(h) { return h === '127.0.0.1' || h === 'localhost' || h === '::1'; }
 
-function start(port = PORT, host = HOST) {
+function announce(host, port) {
+  const scheme = USING_TLS ? 'https' : 'http';
+  console.log(`XploBox is running.`);
+  console.log(`  On this computer:  ${scheme}://localhost:${port}`);
+  if (isLoopbackHost(host)) {
+    console.log(`  Local-only mode: other devices cannot open it. (${packaged ? 'Start it with --lan' : 'Use HOST=0.0.0.0 or install --lan'} for phones/tablets.)`);
+  } else {
+    const ips = (host === '0.0.0.0' || host === '::') ? lanAddresses() : [host];
+    for (const ip of ips) console.log(`  On your network:   ${scheme}://${ip}:${port}`);
+    if (!USING_TLS) console.warn(`  WARNING: LAN mode over HTTP. ${LAN_WARNING}`);
+  }
+}
+
+let heartbeat = null;
+function start(port = PORT, host = HOST, { quiet = false } = {}) {
   // Heartbeat: drop dead connections
-  const hb = setInterval(() => {
-    wss.clients.forEach(ws => {
-      if (!ws.isAlive) { ws.terminate(); return; }
-      ws.isAlive = false;
-      ws.ping();
-    });
-  }, 30000);
-  hb.unref();
+  if (!heartbeat) {
+    heartbeat = setInterval(() => {
+      wss.clients.forEach(ws => {
+        if (!ws.isAlive) { ws.terminate(); return; }
+        ws.isAlive = false;
+        ws.ping();
+      });
+    }, 30000);
+    heartbeat.unref();
+  }
 
   return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, () => {
-      const actual = server.address().port;
-      const scheme = USING_TLS ? 'https' : 'http';
-      console.log(`XploBox is running.`);
-      console.log(`  On this computer:  ${scheme}://localhost:${actual}`);
-      if (isLoopbackHost(host)) {
-        console.log('  Local-only mode: other devices cannot open it. (Use HOST=0.0.0.0 or install --lan for phones/tablets.)');
-      } else {
-        const ips = (host === '0.0.0.0' || host === '::') ? lanAddresses() : [host];
-        for (const ip of ips) console.log(`  On your network:   ${scheme}://${ip}:${actual}`);
-        if (!USING_TLS) console.warn(`  WARNING: LAN mode over HTTP. ${LAN_WARNING}`);
-      }
+    const failed = (err) => { server.off('listening', ready); reject(err); };
+    const ready = () => {
+      server.off('error', failed);
+      if (!quiet) announce(host, server.address().port);
       resolve(server);
-    });
+    };
+    server.once('error', failed);
+    server.once('listening', ready);
+    server.listen(port, host);
   });
 }
 
-module.exports = { app, server, start, _internals: {
+module.exports = { app, server, start, announce, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, _internals: {
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
   rosEscape, rosToken, normMac, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,

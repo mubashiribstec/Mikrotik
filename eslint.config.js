@@ -19,7 +19,7 @@ const rules = {
 
 module.exports = [
   { ignores: ['node_modules/**', 'project/**', 'chats/**'] },
-  { files: ['*.js', 'lib/**/*.js', 'test/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: node }, rules },
+  { files: ['*.js', 'lib/**/*.js', 'packaging/*.js', 'test/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: node }, rules },
   // page.evaluate() callbacks run in the browser
   { files: ['test/e2e/**/*.js'], languageOptions: { globals: { ...node, ...browser } } },
   { files: ['dist/app.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'script', globals: browser }, rules },

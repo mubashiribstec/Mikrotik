@@ -6,3 +6,4 @@ audit.log*
 ai-config.json
 ai-secret.key
 snapshots/
+build/

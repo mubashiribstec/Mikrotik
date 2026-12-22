@@ -1,0 +1,76 @@
+# Builds and tests XploBox.exe and XploBox-Setup.exe. It never publishes a release: the files
+# are only attached to the workflow run.
+name: Windows build
+
+on:
+  workflow_dispatch:            # the button appears once this file is on the default branch
+  push:
+    tags: ['v*']
+    branches: ['**']
+    paths:
+      - 'packaging/**'
+      - 'assets/windows/**'
+      - 'lib/runtime.js'
+      - 'lib/launcher.js'
+      - 'lib/ai-store.js'
+      - 'package-lock.json'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: XploBox.exe and Setup
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the pinned Node version
+        id: pin
+        run: |
+          $n = (Get-Content packaging/node.json -Raw | ConvertFrom-Json).version
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "node=$n" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag $env:GITHUB_REF_NAME does not match version $v in package.json" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run lint
+      - name: Build XploBox.exe
+        run: node packaging/build-exe.js
+      - name: Test the built exe (start, page, SSH login to the mock router, second start, stop)
+        run: node packaging/smoke.js build/XploBox.exe
+      - name: Build XploBox-Setup.exe
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'Inno Setup 6 is not on this machine' }
+          & $iscc /Qp "/DAppVersion=${{ steps.pin.outputs.version }}" packaging\xplobox.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+      - name: Test Setup (install, upgrade while running, uninstall)
+        run: ./packaging/test-setup.ps1
+      - name: Checksums and sizes
+        run: |
+          $lines = Get-Item build/XploBox.exe, build/XploBox-Setup.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          $lines | Set-Content build/SHA256SUMS.txt
+          $sizes = Get-Item build/XploBox.exe, build/XploBox-Setup.exe | ForEach-Object { "$($_.Name): $([math]::Round($_.Length / 1MB, 1)) MB ($($_.Length) bytes)" }
+          $sizes | Set-Content build/sizes.txt
+          ($lines + $sizes) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XploBox-Windows-${{ steps.pin.outputs.version }}-unsigned
+          path: |
+            build/XploBox.exe
+            build/XploBox-Setup.exe
+            build/SHA256SUMS.txt
+            build/sizes.txt
+          compression-level: 0
+          retention-days: 30
