@@ -49,7 +49,12 @@ jobs:
         if: ${{ !cancelled() }}
       - name: Build XploBox.exe
         if: ${{ !cancelled() }}
-        run: node packaging/build-exe.js
+        run: |
+          # The official standalone node.exe. build-exe.js checks it against the SHA-256 pinned in
+          # packaging/node.json. (The runner's own copy comes from the zip, a different official build.)
+          New-Item -ItemType Directory -Force build | Out-Null
+          Invoke-WebRequest "https://nodejs.org/dist/v${{ steps.pin.outputs.node }}/win-x64/node.exe" -OutFile build/node-official.exe -MaximumRetryCount 3 -RetryIntervalSec 5
+          node packaging/build-exe.js --node build/node-official.exe
       - name: Test the built exe (start, page, SSH login to the mock router, second start, stop)
         if: ${{ !cancelled() }}
         run: node packaging/smoke.js build/XploBox.exe

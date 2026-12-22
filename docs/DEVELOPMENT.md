@@ -25,7 +25,7 @@ First time for the browser test: `npx playwright install chromium`.
 ```bash
 npm run build:exe                          # single program for this system, in build/
 node packaging/smoke.js build/xplobox      # starts it, logs in to the mock router, stops it
-node packaging/build-exe.js --node node.exe   # XploBox.exe from Linux/macOS (official node.exe of the pinned version)
+node packaging/build-exe.js --node node.exe   # XploBox.exe, from any system. node.exe: https://nodejs.org/dist/v26.15.0/win-x64/node.exe
 iscc /DAppVersion=2.0.0 packaging\xplobox.iss # XploBox-Setup.exe, on Windows with Inno Setup 6.3+
 ```
 
