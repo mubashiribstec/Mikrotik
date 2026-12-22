@@ -3243,7 +3243,7 @@ app.post('/api/vpn/peer/add', async (req, res) => {
       return res.status(409).json({ error: `${peer.netCidr} is already used by another peer` });
     }
 
-    await rosRun(conn, `/interface wireguard peers add interface=${iface.name} public-key="${publicKey}" allowed-address=${peer.netCidr} comment="${rosEscape(name.trim())}"`, 'Add peer');
+    await rosRun(conn, `/interface wireguard peers add interface="${rosEscape(iface.name)}" public-key="${publicKey}" allowed-address=${peer.netCidr} comment="${rosEscape(name.trim())}"`, 'Add peer');
 
     // Network pieces: add what's missing only when asked; otherwise report it.
     let network = await wireguardNetworkCheck(conn, iface, peer.netCidr);
