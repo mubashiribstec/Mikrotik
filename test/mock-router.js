@@ -4,7 +4,7 @@
  * It keeps a small in-memory configuration and understands enough of the CLI for
  * XploBox's tests: `print`, `print terse`, `print detail`, `print stats`, `add`,
  * `set`, `remove`, `enable`, `disable` with `[find ...]`, `where`, `numbers=`, plus a
- * few special commands (`:resolve`, `/tool ping`, update checks, backups).
+ * few special commands (`:resolve`, `/ping address=`, update checks, backups).
  *
  * Every command received is recorded in `router.log` (and optionally a file), so tests
  * can assert exactly what XploBox sent to the router.
@@ -192,6 +192,14 @@ function quote(v) {
   return /^[A-Za-z0-9._:/%,+@!*-]*$/.test(v) && v !== '' ? v : `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+const terseValue = (v) => String(v).replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+const thousands = (v) => String(v).replace(/\B(?=(\d{3})+$)/g, ' ');
+// RouterOS 7.25 prints the port of a tracked connection as its own property.
+function splitPorts(entries, version) {
+  if (!/^7\.2[1-9]/.test(version || '')) return entries;
+  return entries.flatMap(([k, v]) => { const m = /^(\d+(?:\.\d+){3}):(\d+)$/.exec(String(v)); return m && k.endsWith('-address') ? [[k, m[1]], [k.replace('address', 'port'), m[2]]] : [[k, v]]; });
+}
+
 function matches(row, cond) {
   return Object.entries(cond).every(([k, v]) => {
     if (k.endsWith('~')) return new RegExp(v).test(String(row[k.slice(0, -1)] ?? ''));
@@ -242,8 +250,14 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (rest.includes('count-only')) return `${list.length}\n`;
     if (rest.includes('terse') || rest.includes('detail')) {
       return list.map(({ r, i }) => {
-        const props = [r.comment !== undefined ? `comment=${quote(r.comment)}` : '', ...(r._bare || []), ...Object.entries(r).filter(([k]) => !k.startsWith('_') && k !== 'comment').map(([k, v]) => `${k}=${quote(v)}`)].filter(Boolean).join(' ');
-        return `${String(i).padStart(2)} ${(r._flags || '').padEnd(3)} ${props}`;
+        // Real `print terse` puts no quotes around values; `print detail` does.
+        const show = rest.includes('detail') ? quote : terseValue;
+        const last = menu === '/system scheduler' ? ['on-event', 'owner', 'policy', 'run-count'] : []; // the order RouterOS prints them in
+        const list2 = Object.entries({ ...(last.length ? { owner: 'admin', policy: 'read,write', 'run-count': '0' } : {}), ...r }).filter(([k]) => !k.startsWith('_') && k !== 'comment').sort((a, b) => last.indexOf(a[0]) - last.indexOf(b[0]));
+        const props = [r.comment !== undefined ? `comment=${show(r.comment)}` : '', ...(r._bare || []), ...splitPorts(list2, config._version).map(([k, v]) => `${k}=${/-(bytes|packets)$|^[rt]x-byte$/.test(k) ? thousands(v) : show(v)}`)].filter(Boolean).join(' ');
+        const v7 = !/^6/.test(config._version || '7');
+        const no = v7 && menu === '/ip route' && /D/.test(r._flags || '') ? '' : `${String(i).padStart(2)} `; // no number for dynamic routes
+        return `${no}${(r._flags || '').padEnd(3)} ${props}`;
       }).join('\n') + (list.length ? '\n' : '');
     }
     // Tabular print, like RouterOS: header with '#', fixed-width columns.
@@ -306,7 +320,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       return 'Configuration backup saved\n';
     }
     if (/^\/system backup save/.test(c)) return 'failure: mock does not know these backup options\n';
-    const ping = c.match(/^\/tool ping address=(\S+)/);
+    const ping = c.match(/^\/ping address=(\S+)/);
     if (ping && (config._dead || []).includes(ping[1])) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 ' + ping[1] + '                                                        timeout\n    sent=3 received=0 packet-loss=100%\n';
     if (ping) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
     const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
@@ -331,6 +345,11 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const row = (config[menu] || []).find(r => idOf(r) === putGet[2].toUpperCase());
       if (!row) return 'no such item\n';
       return (row[putGet[3]] ?? '') + '\n';
+    }
+    const putGetFind = c.match(/^:put \[(\/[a-z0-9 /-]+?) get (\[find .*?\]) ([a-z0-9.-]+)\]$/);
+    if (putGetFind) {
+      const row = selectRows(config['/' + putGetFind[1].slice(1).split(/[/ ]+/).join(' ')] || [], [putGetFind[2]])[0];
+      return row ? (row[putGetFind[3]] ?? '') + '\n' : 'no such item\n';
     }
     const putStr = c.match(/^:put "([^"]*)"$/);
     if (putStr) return putStr[1] + '\n';
@@ -443,7 +462,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
           return;
         }
         // Commands that keep printing until the client closes the channel (terminal streaming).
-        const live = info.command.match(/^\/(?:ping (\S+)(?: count=(\d+))?|log print follow(?:-only)?)$/);
+        const live = info.command.match(/^\/(?:ping ((?!address=)\S+)(?: count=(\d+))?|log print follow(?:-only)?)$/);
         if (live && !failOn.some(re => re.test(info.command))) {
           let n = 0;
           const line = () => { stream.write(live[1] ? `    ${n} ${live[1]}  56  57 1${n % 10}ms\n` : `12:00:${String(n % 60).padStart(2, '0')} system,info mock log line ${n}\n`); n++; if (live[2] && n >= Number(live[2])) { clearInterval(t); stream.exit(0); stream.end(); } };
@@ -489,7 +508,7 @@ function apiAnswer(router, words) {
   const parts = words[0].slice(1).split('/'), action = parts.pop(), menu = '/' + parts.join(' ');
   if (words[0].includes(':')) return { trap: 'no such command prefix' };
   const args = words.slice(1).filter(w => w.startsWith('=')).map(w => { const i = w.indexOf('=', 1); return [w.slice(1, i), w.slice(i + 1)]; });
-  if (action === 'ping') return { rows: [{ seq: '0', host: '1.1.1.1', time: '11ms', sent: '3', received: /packet-loss=100/.test(router.run(`/tool ping address=${Object.fromEntries(args).address}`)) ? '0' : '3', 'packet-loss': '0' }] };
+  if (action === 'ping') return { rows: [{ seq: '0', host: '1.1.1.1', time: '11ms', sent: '3', received: /packet-loss=100/.test(router.run(`/ping address=${Object.fromEntries(args).address}`)) ? '0' : '3', 'packet-loss': '0' }] };
   if (action === 'print' && words.includes('=count-only=')) return { rows: [], ret: String((router.config[menu] || []).length) };
   if (action === 'print') {
     if (!router.config[menu]) { const t = router.run(`${menu} print`); return { rows: t ? [Object.fromEntries(t.split('\n').filter(l => l.includes(':')).map(l => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]))] : [] }; }

@@ -6,7 +6,7 @@ const { execFileSync } = require('child_process');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function connect() {
   return new Promise((resolve, reject) => {
-    const c = new Client();
+    const c = new Client(); c.setMaxListeners(0);
     c.on('ready', () => resolve(c)).on('error', reject);
     c.connect({ host: '127.0.0.1', port: 2222, username: 'admin', password: '', readyTimeout: 8000, algorithms: { kex: { append: ['diffie-hellman-group14-sha1'] } } });
   });
@@ -48,7 +48,7 @@ const pc = (...a) => { try { return execFileSync('sudo', ['ip', 'netns', 'exec',
   console.log('\n[pc] download', pc('curl', '-s', '-o', '/dev/null', '-w', '%{http_code} %{size_download} bytes %{time_total}s', '-m', '30', 'http://speed.cloudflare.com/__down?bytes=400000', '--resolve', 'speed.cloudflare.com:80:' + (String(execFileSync('getent', ['ahostsv4', 'speed.cloudflare.com'])).split(' ')[0])));
   for (const x of ['/ip firewall connection print terse', '/ip firewall connection print detail', '/ip firewall connection print terse proplist=protocol,src-address,dst-address,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes', '/ip firewall filter print stats', '/interface print stats']) await show(x);
   // 4. ping output and fetch
-  for (const x of ['/tool ping address=10.0.2.2 count=3', '/tool ping address=10.0.2.2 count=3 interval=200ms', '/tool ping address=203.0.113.9 count=2', '/ping 10.0.3.2 count=2 routing-table=main', ':put [:resolve "speed.cloudflare.com"]']) await show(x);
+  for (const x of ['/tool ping address=10.0.2.2 count=3', '/tool ping address=10.0.2.2 count=3 interval=200ms', '/tool ping address=203.0.113.9 count=2', '/ping address=10.0.2.2 count=2', '/ping address=google.com count=2', ':put [/ip dhcp-client get [find interface="ether1"] script]', ':put [/ip route find dst-address="0.0.0.0/0"]', '/ip firewall connection remove [find src-address~"^192\\.168\\.88\\.50(:|\\$)"]', '/ip firewall connection print terse where src-address~"^192\\.168\\.88\\.50(:|\\$)"', ':put [:resolve "speed.cloudflare.com"]']) await show(x);
   await show('/tool fetch url="https://speed.cloudflare.com/__down\\?bytes=300000" output=none');
   await show('/tool fetch url="http://speed.cloudflare.com/__down\\?bytes=300000" output=none');
   // 5. undo by backup: does load work without a question, inside a scheduler?
@@ -56,7 +56,7 @@ const pc = (...a) => { try { return execFileSync('sudo', ['ip', 'netns', 'exec',
   await show('/system identity set name=changed');
   await show('/system scheduler add name=t2 interval=5s on-event="/system scheduler remove [find name=t2]; /system backup load name=xb-undo.backup password=\\"\\""');
   const t0 = Date.now(); let gone = 0;
-  for (let i = 0; i < 90; i++) { await sleep(1000); const o = await exec(c, '/system identity print', 3000); if (!gone && !/name/.test(o)) { gone = Date.now() - t0; break; } }
+  for (let i = 0; i < 90; i++) { await sleep(1000); let o = ''; try { o = await exec(c, '/system identity print', 3000); } catch { /* closed */ } if (!gone && !/name/.test(o)) { gone = Date.now() - t0; break; } }
   console.log('\nconnection lost after ms', gone); try { c.end(); } catch {}
   await sleep(5000); c = await connectWait(90); console.log('back after ms', Date.now() - t0);
   for (const x of ['/system identity print', '/system scheduler print detail', '/system resource print', '/file print terse', '/log print']) await show(x);

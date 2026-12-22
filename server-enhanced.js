@@ -23,6 +23,7 @@ const DATA_DIR = process.env.XPLOBOX_DATA_DIR || (packaged ? userDataDir() : __d
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
 const { createInternetLines } = require('./lib/internet-lines.js');
+const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
 const { MacConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
@@ -1009,6 +1010,10 @@ async function legacyAwareExecute(conn, cmd) {
 // Flag letters RouterOS prints before the properties of a row.
 const TERSE_FLAG_MAP = { X: 'disabled', R: 'running', D: 'dynamic', I: 'invalid', A: 'active', S: 'slave', H: 'hw_offload', B: 'blocked' };
 
+const TERSE_SCRIPT_END = {
+  on_event: / owner=\S* policy=| policy=\S+ run-count=| run-count=/, up_script: / (?:down-script|test-script|status|since)=/, down_script: / (?:up-script|test-script|status|since)=/,
+};
+
 function _normKey(k) { return k.toLowerCase().replace(/-/g, '_'); }
 
 // Parse `print terse` output: one record per line,
@@ -1020,7 +1025,9 @@ function parseTerse(output) {
   for (const raw of output.split('\n')) {
     const line = raw.replace(/\r$/, '');
     // index, then optional flag groups such as "R", "X", "DAd", "+" (never contain '=')
-    const m = line.match(/^\s*(\d+)((?:\s+[A-Za-z+*]{1,8}(?=\s))*)\s*/);
+    let m = line.match(/^\s*(\d+)((?:\s+[A-Za-z+*]{1,8}(?=\s))*)\s*/);
+    // RouterOS 7 gives dynamic routes no number, only flags: "DAd dst-address=0.0.0.0/0 …"
+    if (!m) { const f = line.match(/^\s*([A-Z][A-Za-z+*]{0,7}(?:\s+[A-Za-z+*]{1,8})*)\s+(?=[a-z0-9][a-z0-9.-]*=)/); if (f) m = [f[0], '', f[1]]; }
     if (!m) continue;
     const row = { numbers: m[1], _flags: (m[2] || '').replace(/\s+/g, '') };
     for (const f of Object.values(TERSE_FLAG_MAP)) row[f] = false;
@@ -1045,7 +1052,8 @@ function parseTerse(output) {
         i++;
       } else {
         const rest = s.slice(i);
-        const next = rest.search(/ \.?[a-z0-9][a-z0-9.\-]*=/);
+        // Scripts are printed without quotes and contain ` name=…` themselves; what follows them is known.
+        const next = rest.search(TERSE_SCRIPT_END[key] || / \.?[a-z0-9][a-z0-9.\-]*=/);
         val = next === -1 ? rest.trimEnd() : rest.slice(0, next);
         i += next === -1 ? rest.length : next;
       }
@@ -1104,6 +1112,14 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
   const out = await conn.execute(cmd);
   if (rosError(out)) { const e = new Error(out.trim().split('\n')[0]); e.fromRouter = true; throw e; }
   return parseTerse(out);
+}
+
+// One property of one item, exactly as stored. `print` can't be trusted for scripts: they are
+// printed without quotes, so their end can't be seen. Returns '' when there is no such item.
+async function rosGet(conn, menu, where, prop) {
+  if (conn instanceof RouterAPIConnection) return String(((await rosPrint(conn, menu, { where }))[0] || {})[_normKey(prop)] ?? '');
+  const out = await conn.execute(`:put [${menu} get [find ${rosWhere({ where })}] ${prop}]`);
+  return rosError(out) || /^no such item/i.test(String(out).trim()) ? '' : String(out).replace(/\r/g, '').replace(/\n$/, '');
 }
 
 // Like rosPrint but returns [] instead of throwing (menu missing on this RouterOS version, etc.)
@@ -2379,10 +2395,10 @@ app.get('/api/top-talkers', setupGuard(async (req, res, conn) => {
   const [leases, conns] = await Promise.all([printRows(conn, '/ip dhcp-server lease'), printRows(conn, '/ip firewall connection')]);
   const byIp = new Map();
   for (const c of conns) {
-    const ip = String(c.src_address || '').split(':')[0];
+    const ip = hostOf(c.src_address);
     if (!ipv4Re.test(ip)) continue;
     const e = byIp.get(ip) || { connections: 0, up: 0, down: 0 };
-    e.connections++; e.up += parseInt(c.orig_bytes, 10) || 0; e.down += parseInt(c.repl_bytes, 10) || 0;
+    e.connections++; e.up += rosNumber(c.orig_bytes); e.down += rosNumber(c.repl_bytes);
     byIp.set(ip, e);
   }
   const data = leases.filter(l => l.address && byIp.has(l.address)).map(l => ({
@@ -3812,7 +3828,7 @@ app.post('/api/wan/remove-lb', setupGuard(async (req, res, conn) => {
 // Which line (WAN) a PC or VPN uses and which one backs it up: lib/internet-lines.js.
 
 const internetLines = createInternetLines({
-  rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, rosToken, normMac, isIPv4: (s) => ipv4Re.test(String(s || '')),
+  rosPrint, rosGet, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, rosToken, normMac, isIPv4: (s) => ipv4Re.test(String(s || '')),
   isPrivateIp, ipToInt, intToIp, detectMultiWan, fetchDhcpClients, takeConfigSnapshot, badInput, conflict,
 });
 
@@ -4073,25 +4089,9 @@ app.post('/api/network/ping', async (req, res) => {
     if (!(ipv4Re.test(h) || net.isIPv6(h))) return res.status(400).json({ error: 'Ping target must be an IP address (RouterOS ping does not resolve names)' });
     const n = V.int(count, 'Count', 1, 10); const sz = V.int(size, 'Packet size', 28, 1500);
     const conn = getConnection(sessionId);
-    const out = await conn.execute(`/tool ping address=${h} count=${n} size=${sz}`);
+    const out = await conn.execute(pingCmd(h, n, ` size=${sz}`));
     if (rosError(out)) return res.status(500).json({ error: rosErrorLine(out) });
-    // Parse RouterOS ping output: extract avg/min/max
-    const lines = out.split('\n').filter(l => l.trim());
-    const stats = {};
-    for (const line of lines) {
-      const avgMatch = line.match(/avg-rtt=([.\d]+)ms/i) || line.match(/avg[=:]\s*([.\d]+)/i);
-      if (avgMatch) stats.avg = parseFloat(avgMatch[1]);
-      const minMatch = line.match(/min-rtt=([.\d]+)ms/i) || line.match(/min[=:]\s*([.\d]+)/i);
-      if (minMatch) stats.min = parseFloat(minMatch[1]);
-      const maxMatch = line.match(/max-rtt=([.\d]+)ms/i) || line.match(/max[=:]\s*([.\d]+)/i);
-      if (maxMatch) stats.max = parseFloat(maxMatch[1]);
-      const lossMatch = line.match(/packet-loss=(\d+)/i) || line.match(/(\d+)%.*loss/i);
-      if (lossMatch) stats.loss = parseInt(lossMatch[1]);
-      const sentMatch = line.match(/sent=(\d+)/i);
-      if (sentMatch) stats.sent = parseInt(sentMatch[1]);
-      const recvMatch = line.match(/received=(\d+)/i);
-      if (recvMatch) stats.received = parseInt(recvMatch[1]);
-    }
+    const stats = pingTotals(out) || {};
     stats.host = h;
     stats.raw = out.trim().split('\n').slice(-5).join('\n');
 
@@ -4619,6 +4619,8 @@ app.get('/api/firewall/services', (req, res) => {
   })));
 });
 
+// RouterOS 7.25 prints the port as its own property.
+const withPort = (address, port) => `${address || ''}${port && !String(address).includes(':') ? `:${port}` : ''}`;
 app.get('/api/firewall/connections', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
@@ -4633,11 +4635,11 @@ app.get('/api/firewall/connections', async (req, res) => {
       disabled: false,
       rows: rows.slice(0, 200).map(r => ({
         protocol: r.protocol || '',
-        src: r.src_address || '',
-        dst: r.dst_address || '',
+        src: withPort(r.src_address, r.src_port),
+        dst: withPort(r.dst_address, r.dst_port),
         state: r.tcp_state || r.connection_state || '',
-        bytes: r.orig_bytes || '0',
-        replyBytes: r.repl_bytes || '0',
+        bytes: rosNumber(r.orig_bytes),
+        replyBytes: rosNumber(r.repl_bytes),
       })),
     });
   } catch (err) { sendError(res, err); }
@@ -5237,7 +5239,7 @@ app.post('/api/setup/apply', setupGuard(async (req, res, conn, session, sessionI
 app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
   const ping = async (host) => {
     let out = '';
-    try { out = await conn.execute(`/tool ping address=${host} count=3`); } catch { return false; }
+    try { out = await conn.execute(pingCmd(host)); } catch { return false; }
     if (rosError(out)) return false;
     const recv = /received[=:\s]+(\d+)/i.exec(out);
     if (recv) return parseInt(recv[1], 10) > 0;
@@ -5289,9 +5291,9 @@ app.post('/api/devices/pause', setupGuard(async (req, res, conn) => {
 
   // Existing connections (a video that's already playing) would otherwise keep going.
   if (ip) {
-    const ipRe = ip.replace(/\./g, '\\\\.');
-    try { await conn.execute(`/ip firewall connection remove [find src-address~"^${ipRe}:"]`); } catch {}
-    try { await conn.execute(`/ip firewall connection remove [find dst-address~"^${ipRe}:"]`); } catch {}
+    const re = rosEscape(connectionRegex(ip));
+    try { await conn.execute(`/ip firewall connection remove [find src-address~"${re}"]`); } catch {}
+    try { await conn.execute(`/ip firewall connection remove [find dst-address~"${re}"]`); } catch {}
   }
   res.json({ success: true, paused: true });
 }));

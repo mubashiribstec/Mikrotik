@@ -204,7 +204,7 @@ test('every screen shows the same over an SSH and an API login', async () => {
   const c = router.config; // without the hostile text the first test left behind
   for (const k of Object.keys(c)) delete c[k]; Object.assign(c, structuredClone(pristine)); officeRouter(c);
   c['/system script'] = [{ name: 'hello', owner: 'admin', policy: 'read,write', 'run-count': '2', source: ':local name="x"; :log info hi' }, { name: 'b', owner: 'admin', policy: 'read', 'run-count': '0', source: '/ip route print' }];
-  c['/system scheduler'].push({ name: 'night', 'on-event': '/system reboot', interval: '1d', 'start-time': '03:00:00', 'run-count': '1', comment: 'Restart at night' });
+  c['/system scheduler'].push({ name: 'night', 'on-event': '/system reboot', interval: '1d', 'start-time': '03:00:00', 'run-count': '1', owner: 'admin', policy: 'read,write', comment: 'Restart at night' });
   c['/queue simple'].push({ name: 'tv', target: '192.168.88.21/32', 'max-limit': '5M/20M', priority: '8/8', comment: 'TV' });
   c['/ip firewall address-list'].push({ list: 'xplobox-geo-CN', address: '1.0.1.0/24', comment: 'xplobox-geo-CN' });
   Object.assign(c['/interface wireguard peers'][0], { 'last-handshake': '1m2s', rx: '1.5MiB', tx: '2048', 'current-endpoint-address': '198.18.0.9', 'current-endpoint-port': '5555' });

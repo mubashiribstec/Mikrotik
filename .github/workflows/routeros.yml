@@ -34,6 +34,12 @@ jobs:
           test/chr/boot.sh "$v" "$RUNNER_TEMP/chr"
       - name: Ask RouterOS how it behaves
         run: node test/chr/probe.js
+      - name: Every screen over SSH
+        if: always()
+        run: timeout 300 node test/chr/survey.js ssh
+      - name: Every screen over the API
+        if: always()
+        run: timeout 300 node test/chr/survey.js api
       - name: Console of the virtual router
         if: failure()
         run: sudo tail -c 4000 "$RUNNER_TEMP/chr/serial.log" || true

@@ -9,7 +9,7 @@ const path = require('path');
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-lines-'));
 process.env.XPLOBOX_API_RATE_LIMIT = '100000';
 const { startMockRouter, startMockApi, officeRouter } = require('../mock-router.js');
-const { connectionRegex } = require('../../lib/internet-lines.js');
+const { connectionRegex } = require('../../lib/ros-text.js');
 
 let I, srv, base, ssh, api, sshSid, apiSid, sid, pristine;
 const j = async (p, body) => {
@@ -109,7 +109,7 @@ test('one click moves a PC: only its own entry changes, and its connections rest
   await ok(PC(1), W2, W1);
   const writes = ssh.log.filter(x => / (add|set|remove) /.test(x) && !/^\/ip firewall connection/.test(x) && !x.includes('netforge'));
   assert.equal(writes.filter(x => / add /.test(x)).length, 1, writes.join('\n'));
-  assert.ok(ssh.log.some(x => x.includes('/ip firewall connection remove [find src-address~"^192\\\\.168\\\\.88\\\\.20:"]')), 'open connections are dropped');
+  assert.ok(ssh.log.some(x => x.includes('/ip firewall connection remove [find src-address~"^192\\\\.168\\\\.88\\\\.20(:|\\$)"]')), 'open connections are dropped');
   assert.equal(lineFor('192.168.88.20').line, W2);
   assert.equal(lineFor('192.168.88.21').line, W2);
   // the pair nobody uses any more was tidied up
@@ -251,7 +251,8 @@ test('naming a line', async () => {
 });
 
 test('connection patterns', () => {
-  assert.equal(connectionRegex('192.168.88.2'), '^192\\.168\\.88\\.2:');
+  assert.equal(connectionRegex('192.168.88.2'), '^192\\.168\\.88\\.2(:|$)');
+  assert.ok(new RegExp(connectionRegex('192.168.88.2')).test('192.168.88.2') && !new RegExp(connectionRegex('192.168.88.2')).test('192.168.88.20'), 'RouterOS 7.25 prints the address without the port');
   const re = new RegExp(connectionRegex('10.1.0.9-10.1.0.11'));
   assert.deepEqual(['10.1.0.9:1', '10.1.0.11:1', '10.1.0.1:1', '10.1.0.110:1'].map(x => re.test(x)), [true, true, false, false]);
   assert.equal(connectionRegex('10.1.0.9-10.1.1.11'), null);
