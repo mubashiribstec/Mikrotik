@@ -104,7 +104,9 @@ function defaultConfig() {
     '/file': [{ name: 'flash', type: 'directory' }, { name: 'flash/skins', type: 'directory' }],
     '/ip firewall address-list': [],
     '/ip firewall layer7-protocol': [],
+    // With FastTrack on, RouterOS shows its own counter rule first; nothing can go before it.
     '/ip firewall filter': [
+      { _flags: 'D', chain: 'forward', action: 'passthrough', comment: 'special dummy rule to show fasttrack counters' },
       { chain: 'input', action: 'accept', 'connection-state': 'established,related,untracked', comment: 'defconf: accept established,related,untracked' },
       { chain: 'input', action: 'drop', 'connection-state': 'invalid', comment: 'defconf: drop invalid' },
       { chain: 'input', action: 'accept', protocol: 'icmp', comment: 'defconf: accept ICMP' },
@@ -113,7 +115,7 @@ function defaultConfig() {
       { chain: 'forward', action: 'drop', 'connection-state': 'new', 'connection-nat-state': '!dstnat', 'in-interface-list': 'WAN', comment: 'defconf: drop all from WAN not DSTNATed' },
     ],
     '/ip firewall nat': [{ chain: 'srcnat', action: 'masquerade', 'out-interface-list': 'WAN', comment: 'defconf: masquerade' }],
-    '/ip firewall mangle': [],
+    '/ip firewall mangle': [{ _flags: 'D', chain: 'prerouting', action: 'passthrough', comment: 'special dummy rule to show fasttrack counters' }],
     '/ip kid-control': [],
     '/ip kid-control device': [],
     '/ip service': [
@@ -173,6 +175,7 @@ function tokenize(cmd) {
   return out;
 }
 
+const BARE = ['fib', 'blackhole']; // settings RouterOS writes without a value
 const kv = (tokens) => {
   const o = {};
   for (const t of tokens) {
@@ -239,7 +242,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (rest.includes('count-only')) return `${list.length}\n`;
     if (rest.includes('terse') || rest.includes('detail')) {
       return list.map(({ r, i }) => {
-        const props = Object.entries(r).filter(([k]) => !k.startsWith('_')).map(([k, v]) => `${k}=${quote(v)}`).join(' ');
+        const props = [r.comment !== undefined ? `comment=${quote(r.comment)}` : '', ...(r._bare || []), ...Object.entries(r).filter(([k]) => !k.startsWith('_') && k !== 'comment').map(([k, v]) => `${k}=${quote(v)}`)].filter(Boolean).join(' ');
         return `${String(i).padStart(2)} ${(r._flags || '').padEnd(3)} ${props}`;
       }).join('\n') + (list.length ? '\n' : '');
     }
@@ -257,10 +260,35 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
 
   // Tests can make the router refuse commands: router.failOn.push(/regex/).
   const failOn = [];
+  // … or give a command a fixed answer: router.answers['/the command'] = 'text'.
+  const answers = {};
+
+  // RouterOS 7 has routing tables (which must exist first); RouterOS 6 only has routing marks.
+  function routingError(menu, props, bare) {
+    const v7 = !/^6/.test(config._version || '7');
+    const known = (t) => config['/routing table'].some(x => x.name === t && (x.name === 'main' || (x._bare || []).includes('fib')));
+    if (!v7 && (menu === '/routing table' || 'routing-table' in props || bare.length)) return 'expected end of command (line 1 column 9)\n';
+    if (v7 && menu === '/ip route' && ('routing-mark' in props || 'type' in props)) return 'expected end of command (line 1 column 9)\n';
+    if (v7 && 'routing-table' in props && !known(props['routing-table'])) return 'input does not match any value of routing-table\n';
+    if (v7 && 'new-routing-mark' in props && !known(props['new-routing-mark'])) return 'input does not match any value of new-routing-mark\n';
+    return '';
+  }
+  // Active routes: per table and destination the lowest distance whose gateway answers.
+  // Tests take a line's internet down with router.config._dead = ['<probe address>'].
+  function markActive() {
+    const best = new Map(), key = (r) => `${r['routing-table'] || r['routing-mark'] || 'main'}|${r['dst-address']}`;
+    const list = config['/ip route'].filter(r => !/D/.test(r._flags || '') && !/X/.test(r._flags || ''));
+    for (const r of list) {
+      if ((config._dead || []).includes(r.gateway)) continue;
+      const d = Number(r.distance || 1); if (!best.has(key(r)) || d < Number(best.get(key(r)).distance || 1)) best.set(key(r), r);
+    }
+    for (const r of list) r._flags = best.get(key(r)) === r ? 'As' : 's';
+  }
 
   function run(cmd) {
     const c = cmd.trim();
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
+    if (answers[c] !== undefined) return answers[c];
     if (c === '/system resource print' && config._version) return SPECIAL[c].replace('7.16.1', config._version);
     // /ip dns has one set of values that `set` changes
     const dnsSet = c.match(/^\/ip dns set (.+)$/);
@@ -278,7 +306,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       return 'Configuration backup saved\n';
     }
     if (/^\/system backup save/.test(c)) return 'failure: mock does not know these backup options\n';
-    if (/^\/tool ping/.test(c)) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
+    const ping = c.match(/^\/tool ping address=(\S+)/);
+    if (ping && (config._dead || []).includes(ping[1])) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 ' + ping[1] + '                                                        timeout\n    sent=3 received=0 packet-loss=100%\n';
+    if (ping) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
     const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
     if (res) {
       const name = res[1].toLowerCase();
@@ -323,7 +353,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     }
 
     switch (action) {
-      case 'print': return printRows(menu, rows, rest);
+      case 'print': if (menu === '/ip route') markActive(); return printRows(menu, rows, rest);
       case 'add': {
         const props = kv(rest);
         if (menu === '/ip dns static' && rows.some(r => r.name && r.name === props.name)) return 'failure: entry already exists\n';
@@ -332,6 +362,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         if (menu === '/interface bridge port' && rows.some(r => r.interface === props.interface)) return 'failure: device already added as bridge port\n';
         if (menu === '/ip kid-control device' && props.user && !config['/ip kid-control'].some(k => k.name === props.user)) return 'failure: input does not match any value of user\n';
         const row = { ...props };
+        const bare = rest.filter(t => BARE.includes(t)); if (bare.length) row._bare = bare;
+        const bad = routingError(menu, props, bare); if (bad) return bad;
+        if (menu === '/ip firewall address-list' && rows.some(r => r.list === props.list && r.address === props.address)) return 'failure: already have such entry\n';
         if (menu === '/interface wireguard') {
           if (rows.some(r => r.name === props.name)) return 'failure: already have interface with such name\n';
           row['public-key'] = crypto.randomBytes(32).toString('base64');
@@ -344,6 +377,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
           const at = /^\*/.test(pb) ? rows.findIndex(r => idOf(r) === pb.toUpperCase()) : parseInt(pb, 10);
           delete row['place-before'];
           if (!(at >= 0 && at < rows.length)) return 'failure: no such item\n';
+          if ((rows[at]._flags || '').includes('D')) return 'failure: can not place before a builtin rule\n';
           rows.splice(at, 0, row);
         } else rows.push(row);
         return '';
@@ -434,7 +468,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       const actual = server.address().port;
       if (!quiet) console.log(`Mock RB5009 listening on ${host}:${actual} (user ${USER}, password ${PASS})`);
       resolve({
-        port: actual, host, log, config, idOf, failOn, restored, streams, user: USER, password, hostKey: privateKey,
+        port: actual, host, log, config, idOf, run, failOn, answers, restored, streams, user: USER, password, hostKey: privateKey,
         close: () => new Promise(r => { server.close(() => r()); for (const c of clients) { try { c.end(); } catch {} } }),
       });
     });
@@ -442,15 +476,33 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
 }
 
 // ---------- Minimal RouterOS API server (port 8728 / API-SSL 8729) ----------
-// Enough for login tests: /login (new style) and /system/identity/print. Pass tls:{key,cert}
-// for API-SSL. Any other command answers !done.
+// /login (new style) and /system/identity/print; with router:<startMockRouter()> it also answers
+// print/add/set/remove/ping from that router's configuration, and refuses scripting (`:put`) like
+// the real API does. Pass tls:{key,cert} for API-SSL.
 function apiEncWord(w) {
   const b = Buffer.from(w, 'utf8'); const n = b.length;
   const len = n < 0x80 ? Buffer.from([n]) : Buffer.from([(n >> 8) | 0x80, n & 0xFF]);
   return Buffer.concat([len, b]);
 }
 const apiSentence = (words) => Buffer.concat([...words.map(apiEncWord), Buffer.from([0])]);
-function startMockApi({ port = 0, host = '127.0.0.1', tls = null } = {}) {
+function apiAnswer(router, words) {
+  const parts = words[0].slice(1).split('/'), action = parts.pop(), menu = '/' + parts.join(' ');
+  if (words[0].includes(':')) return { trap: 'no such command prefix' };
+  const args = words.slice(1).filter(w => w.startsWith('=')).map(w => { const i = w.indexOf('=', 1); return [w.slice(1, i), w.slice(i + 1)]; });
+  if (action === 'ping') return { rows: [{ seq: '0', host: '1.1.1.1', time: '11ms', sent: '3', received: /packet-loss=100/.test(router.run(`/tool ping address=${Object.fromEntries(args).address}`)) ? '0' : '3', 'packet-loss': '0' }] };
+  if (action === 'print') {
+    if (!router.config[menu]) { const t = router.run(`${menu} print`); return { rows: t ? [Object.fromEntries(t.split('\n').filter(l => l.includes(':')).map(l => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]))] : [] }; }
+    router.run(`${menu} print`);
+    const flags = { disabled: 'X', dynamic: 'D', running: 'R', active: 'A' };
+    const rows = router.config[menu].map(r => ({ '.id': router.idOf(r), ...Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith('_'))), ...Object.fromEntries((r._bare || []).map(b => [b, ''])), ...Object.fromEntries(Object.entries(flags).map(([k, f]) => [k, String((r._flags || '').includes(f))])) }));
+    const q = words.slice(1).filter(w => w.startsWith('?')).map(w => w.slice(1).replace(/^=/, '')).map(w => [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)]);
+    return { rows: rows.filter(r => q.every(([k, v]) => String(r[k] ?? '') === v)) };
+  }
+  const cmd = [menu, action, ...args.map(([k, v]) => k === '.id' ? v : BARE.includes(k) && v === '' ? k : `${k}="${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)].join(' ');
+  const out = router.run(cmd);
+  return /failure|input does not|expected |bad command|no such item/.test(out) ? { trap: out.trim() } : { rows: [] };
+}
+function startMockApi({ port = 0, host = '127.0.0.1', tls = null, router = null } = {}) {
   const log = [];
   const onConn = (sock) => {
     let buf = Buffer.alloc(0);
@@ -478,6 +530,10 @@ function startMockApi({ port = 0, host = '127.0.0.1', tls = null } = {}) {
           if (!ok) sock.write(apiSentence(['!done', ...t]));
         } else if (words[0] === '/system/identity/print') {
           sock.write(Buffer.concat([apiSentence(['!re', '=name=MockAPI', ...t]), apiSentence(['!done', ...t])]));
+        } else if (router) {
+          const a = apiAnswer(router, words);
+          if (a.trap) sock.write(Buffer.concat([apiSentence(['!trap', `=message=${a.trap}`, ...t]), apiSentence(['!done', ...t])]));
+          else sock.write(Buffer.concat([...a.rows.map(row => apiSentence(['!re', ...Object.entries(row).map(([k, v]) => `=${k}=${v}`), ...t])), apiSentence(['!done', ...t])]));
         } else {
           sock.write(apiSentence(['!done', ...t]));
         }

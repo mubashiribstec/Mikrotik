@@ -9,7 +9,7 @@ const path = require('path');
 
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-fuzz-'));
 process.env.XPLOBOX_API_RATE_LIMIT = '1000000';
-const { startMockRouter } = require('../mock-router.js');
+const { startMockRouter, startMockApi } = require('../mock-router.js');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
 
 const SKIP = new Set(['/api/login', '/api/logout', '/api/terminal/exec']); // no command, ends the session, or a terminal by design
@@ -67,6 +67,9 @@ const VALID = {
   '/api/backup/restore': { row: ['/file', { name: 'a.backup', type: 'backup' }], as: r => ({ confirm: 'RESTORE', filename: r.name }) },
   '/api/dhcp/reserve': { mac: 'AA:BB:CC:00:00:01', ip: '192.168.88.77' },
   '/api/wan/apply-lb': { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'sfp-sfpplus1' }], healthCheck: true },
+  '/api/internet-lines/assign': [{ target: { type: 'device', id: 'AA:BB:CC:00:00:01' }, primary: 'ether1', backup: 'sfp-sfpplus1' }, { target: { type: 'device', id: 'AA:BB:CC:00:00:02' }, primary: 'sfp-sfpplus1' }],
+  '/api/internet-lines/remove-all': {},
+  '/api/internet-lines/label': { name: 'ether1', label: 'Fiber' },
   '/api/scheduler/add': { name: 's1', onEvent: ':log info x', startTime: '09:00:00', interval: '1d' },
   '/api/scheduler/remove': { row: ['/system scheduler', { name: 's2' }], as: r => ({ name: r.name }) },
   '/api/scheduler/toggle': { row: ['/system scheduler', { name: 's3' }], as: r => ({ name: r.name, disabled: true }) },
@@ -164,4 +167,34 @@ test('12: no field of any changing route can break out of its place in a command
   assert.deepEqual([...new Set(bad)].slice(0, 20), []);
   assert.equal((await fetch(`${base}/api/health`)).status, 200);
   console.log(`# ${routes.length} routes, ${sent} requests, ${router.log.length} router commands, ${router.log.filter(c => /name=evil/.test(c)).length} carried the text (escaped); ${ok.size} routes accepted it as plain text`);
+});
+
+// The same change must have the same effect whether XploBox is logged in over SSH or over the API.
+test('SSH and API logins change the router in the same way', async () => {
+  const SSH_ONLY = new Set(['/api/backup/restore', '/api/scripts/execute', '/api/config/snapshot', '/api/network/ping', '/api/network/traceroute']);
+  const RANDOM = /"(?:public-key|password|ipsec-secret|_password|private-key|_content)":"[^"]*"|\d{4}-?\d\d-?\d\d[-T]?\d{0,6}/g;
+  const api = await startMockApi({ router });
+  const r0 = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', apiPort: api.port, connectionType: 'api', username: 'admin', password: 'test' }) }).then(r => r.json());
+  const clean = structuredClone(router.config);
+  const reset = () => { for (const k of Object.keys(router.config)) delete router.config[k]; Object.assign(router.config, structuredClone(clean)); };
+  const run = async (session, r, one) => {
+    reset();
+    let body = one;
+    if (one.row) { const [menu, row] = one.row, copy = { ...row }; (router.config[menu] ||= []).push(copy); body = { ...one.as(copy), id: router.idOf(copy) }; }
+    const res = await fetch(base + r.path.replace(/:(\w+)/g, (_, p) => encodeURIComponent(body[p] ?? '*1')), { method: r.method, headers: { 'content-type': 'application/json', 'x-session-id': session }, body: JSON.stringify(body), signal: AbortSignal.timeout(6000) }).catch(e => ({ status: `no answer (${e.name})`, text: async () => '' }));
+    const text = await res.text();
+    // Turning off insecure services leaves on the one XploBox is using, so there the API stays.
+    if (body.id === 'services') delete router.config['/ip service'].find(x => x.name === 'api')._flags;
+    return { status: res.status, text: text.slice(0, 160), config: JSON.stringify(router.config).replace(RANDOM, '') };
+  };
+  const different = [];
+  for (const r of routes.filter(x => VALID[x.path] && !SKIP.has(x.path) && !NO_WRITE.has(x.path) && !SSH_ONLY.has(x.path))) {
+    for (const one of [VALID[r.path]].flat()) {
+      const a = await run(sid, r, one), b = await run(r0.sessionId, r, one);
+      if (a.status !== b.status) different.push(`${r.path} SSH ${a.status} ${a.text} | API ${b.status} ${b.text}`);
+      else if (a.config !== b.config) { let i = 0; while (a.config[i] === b.config[i]) i++; different.push(`${r.path} ${JSON.stringify(one).slice(0, 60)}\n   SSH …${a.config.slice(Math.max(0, i - 60), i + 140)}\n   API …${b.config.slice(Math.max(0, i - 60), i + 140)}`); }
+    }
+  }
+  reset(); I.endSession(r0.sessionId); api.close();
+  assert.equal(different.length, 0, '\n' + different.join('\n'));
 });

@@ -106,9 +106,9 @@ test('buildSetupPlan: rejects bad input and escapes secrets', () => {
   assert.doesNotMatch(cmd.show, /system reboot/); // the preview never shows the password
 });
 
-test('buildGuestPlan: refuses the internet port; rules go first in reverse', () => {
+test('buildGuestPlan: refuses the internet port; rules go first, in order', () => {
   const gdet = {
-    enabled: false, wanReady: true, freeNet: '10.10.10.0/24', filterCount: 5, lanBridge: 'bridge', ports: [],
+    enabled: false, wanReady: true, freeNet: '10.10.10.0/24', filterTop: ' place-before=*5', lanBridge: 'bridge', ports: [],
     candidates: [
       { name: 'ether1', usable: false, why: 'This is your internet port', devices: [] },
       { name: 'ether4', usable: true, why: '', devices: ['Laptop'] },
@@ -119,9 +119,9 @@ test('buildGuestPlan: refuses the internet port; rules go first in reverse', () 
   assert.deepEqual(plan.errors, []);
   assert.match(plan.warnings[0], /Laptop/);
   const fw = plan.steps.find(s => s.id === 'firewall').cmds.map(c => c.cmd);
-  assert.ok(fw.every(c => c.endsWith('place-before=0')));
-  assert.match(fw[0], /chain=forward/); // added first → ends up last of the four
-  assert.match(fw[3], /dst-port=53,67 action=accept/);
+  assert.ok(fw.every(c => c.endsWith(' place-before=*5')));
+  assert.match(fw[0], /dst-port=53,67 action=accept/); // all go before the same rule, so the order stays
+  assert.match(fw[3], /chain=forward/);
 });
 
 test('item 1: router address validation', () => {

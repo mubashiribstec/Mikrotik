@@ -22,6 +22,7 @@ const { packaged, asset, userDataDir } = require('./lib/runtime.js');
 const DATA_DIR = process.env.XPLOBOX_DATA_DIR || (packaged ? userDataDir() : __dirname);
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
+const { createInternetLines } = require('./lib/internet-lines.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
 let notifConfigCache = null;
 
@@ -557,6 +558,13 @@ function _cliTokenize(cmd) {
 
 const _API_ACTIONS = new Set(['print', 'add', 'remove', 'set', 'enable', 'disable', 'flush', 'reset', 'run', 'export', 'move', 'cancel', 'monitor', 'unset', 'getall', 'make-static']);
 
+// Settings written without a value on the command line. Without `fib` a RouterOS 7 routing
+// table exists but is never used.
+const _API_FLAGS = new Set(['fib', 'blackhole']);
+
+// Conditions on yes/no properties: the command line says yes/no, the API says true/false.
+const _apiBool = (k, v) => ['dynamic', 'disabled', 'running', 'active'].includes(k) ? String(v === 'yes' || v === 'true') : v;
+
 function _cliToApi(cmd) {
   const tokens = _cliTokenize(cmd.trim());
   if (!tokens.length) return null;
@@ -589,6 +597,7 @@ function _cliToApi(cmd) {
     else if (/^\*[0-9A-Fa-f]+$/.test(t)) params.push(`=.id=${t}`);
     else if (t.includes('=')) { const eq = t.indexOf('='); params.push(`=${t.slice(0, eq)}=${t.slice(eq + 1)}`); }
     else if (t === 'detail') params.push('=detail=');
+    else if (_API_FLAGS.has(t)) params.push(`=${t}=`);
   }
   return { path: apiPath, params, findQuery: null, setAfterFind: [] };
 }
@@ -627,6 +636,15 @@ function _apiRowsToTabular(rows) {
     }
     lines.push(line);
   }
+  return lines.join('\n');
+}
+
+// Ping rows → the text the command line prints (each reply, then the totals).
+function _apiPingToText(rows) {
+  const get = (row, k) => (row.find(w => w.startsWith(`=${k}=`)) || '').slice(k.length + 2);
+  const lines = rows.map(r => `    ${get(r, 'seq')} ${get(r, 'host')} ${get(r, 'size')} ${get(r, 'ttl')} ${get(r, 'time') || get(r, 'status') || 'timeout'}`);
+  const last = rows[rows.length - 1];
+  if (last) lines.push('    ' + ['sent', 'received', 'packet-loss', 'min-rtt', 'avg-rtt', 'max-rtt'].filter(k => get(last, k) !== '').map(k => `${k}=${get(last, k)}${k === 'packet-loss' ? '%' : ''}`).join(' '));
   return lines.join('\n');
 }
 
@@ -756,6 +774,10 @@ class RouterAPIConnection {
     if (!this.isConnected) await this.connect();
     this.lastActivity = Date.now();
     try {
+      const put = /^:put \[(:len \[)?(\/[a-z0-9 /-]+?) (find|get)\b\s*([\s\S]*?)\](\])?$/.exec(cmd.trim());
+      if (put && !!put[1] === !!put[5]) return await this._put(put);
+      const echo = /^:put "([^"\\]*)"$/.exec(cmd.trim()); // "are you still there?"
+      if (echo) { await this.client.sendCommand(['/system/identity/print']); return echo[1]; }
       const spec = _cliToApi(cmd.trim());
       if (!spec) return '';
 
@@ -765,7 +787,7 @@ class RouterAPIConnection {
       if (spec.findQuery && (Object.keys(spec.findQuery).length > 0 || reKeys.length > 0)) {
         const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static)$/, '/print');
         const qWords = [printPath, `=.proplist=${['.id', ...reKeys].join(',')}`];
-        for (const [k, v] of Object.entries(spec.findQuery)) qWords.push(`?=${k}=${v}`);
+        for (const [k, v] of Object.entries(spec.findQuery)) qWords.push(`?=${k}=${_apiBool(k, v)}`);
         let found = await this.client.sendCommand(qWords);
         for (const k of reKeys) {
           const re = new RegExp(spec.findRegex[k]);
@@ -794,6 +816,14 @@ class RouterAPIConnection {
 
       // Direct command
       const rows = await this.client.sendCommand([spec.path, ...spec.params]);
+      if (/\/ping$/.test(spec.path)) return _apiPingToText(rows);
+      if (/\/traceroute$/.test(spec.path)) {
+        // Every refresh sends the whole table again, numbered by .section; the last one counts.
+        const sectionOf = (row) => (row.find(w => w.startsWith('=.section=')) || '').slice(10);
+        const last = rows.filter(row => sectionOf(row) === sectionOf(rows[rows.length - 1]));
+        const get = (row, k) => (row.find(w => w.startsWith(`=${k}=`)) || '').slice(k.length + 2);
+        return last.map((row, i) => ` ${i + 1} ${get(row, 'address') || '*'} ${get(row, 'loss')}% ${get(row, 'sent')} ${get(row, 'last')}${/^[\d.]+$/.test(get(row, 'last')) ? 'ms' : ''}`).join('\n');
+      }
       if (!spec.path.endsWith('/print') && !spec.path.endsWith('/monitor')) return '';
       if (!rows.length) return '';
       // Single row → key-value format; multiple rows → tabular
@@ -801,6 +831,25 @@ class RouterAPIConnection {
     } catch (err) {
       return `failure: ${err.message}`;
     }
+  }
+
+  // The API has no scripting, so `:put [<menu> find …]`, `:put [:len [<menu> find …]]` and
+  // `:put [<menu> get *1 prop]` are answered from a print.
+  async _put([, len, menu, what, rest]) {
+    const path = '/' + menu.replace(/^\/+/, '').split(/[/ ]+/).filter(Boolean).join('/') + '/print';
+    if (what === 'get') {
+      const [id, prop] = _cliTokenize(rest);
+      const rows = await this.client.sendCommand([path, `?.id=${id}`]);
+      if (!rows.length) return 'no such item';
+      const w = rows[0].find(x => x.startsWith(`=${prop}=`));
+      return w ? w.slice(prop.length + 2) : '';
+    }
+    const { findQuery, findRegex } = _cliToApi(`${menu} print [find ${rest}]`);
+    const words = [path, ...Object.entries(findQuery).map(([k, v]) => `?${k}=${_apiBool(k, v)}`)];
+    const rows = (await this.client.sendCommand(words)).filter(row => Object.entries(findRegex).every(([k, re]) => {
+      const w = row.find(x => x.startsWith(`=${k}=`)); return w ? new RegExp(re).test(w.slice(k.length + 2)) : false;
+    }));
+    return len ? String(rows.length) : rows.map(row => (row.find(w => w.startsWith('=.id=')) || '').slice(5)).filter(Boolean).join(';');
   }
 
   async close() {
@@ -916,7 +965,7 @@ function parseTerse(output) {
     while (i < s.length) {
       while (s[i] === ' ') i++;
       const km = /^([a-z0-9][a-z0-9.\-]*)=/.exec(s.slice(i));
-      if (!km) break;
+      if (!km) { const bare = /^\S+/.exec(s.slice(i)); if (!bare) break; i += bare[0].length; continue; } // a flag without a value (fib, blackhole)
       const key = _normKey(km[1]);
       i += km[0].length;
       let val = '';
@@ -955,24 +1004,34 @@ function _apiRowToObject(words, index) {
   return row;
 }
 
+// The conditions of a print or find, e.g. `list="blocked" and comment~"^xplobox-"`.
+function rosWhere({ where = null, match = null, staticOnly = false } = {}, prefix = '') {
+  const conds = [
+    ...Object.entries(where || {}).map(([k, v]) => `${k}="${rosEscape(v)}"`),
+    ...Object.entries(match || {}).map(([k, re]) => `${k}~"${rosEscape(re)}"`),
+    ...(staticOnly ? ['dynamic=no'] : []),
+  ];
+  return conds.length ? prefix + conds.join(' and ') : '';
+}
+
 // Print a RouterOS menu as an array of objects, over either SSH or the API.
 //   await rosPrint(conn, '/interface', { where: { type: 'ether' } })
 // Throws an Error carrying the router's message if the command fails.
-async function rosPrint(conn, menu, { where = null, stats = false } = {}) {
+//   match: { comment: '^xplobox-' }  → regular expression on a property
+//   staticOnly: true                 → without the rows the router made itself
+async function rosPrint(conn, menu, { where = null, match = null, staticOnly = false, stats = false } = {}) {
   const pathStr = menu.trim().replace(/\s+/g, ' ');
   if (conn instanceof RouterAPIConnection) {
     if (!conn.isConnected) await conn.connect();
     const words = ['/' + pathStr.replace(/^\/+/, '').split(/[\/ ]+/).join('/') + '/print'];
     if (stats) words.push('=stats=');
     if (where) for (const [k, v] of Object.entries(where)) words.push(`?${k}=${v}`);
-    const rows = await conn.client.sendCommand(words);
-    return rows.map(_apiRowToObject).map(legacyRenameRow);
+    if (staticOnly || match) words.push('?dynamic=false'); // what XploBox matches on (its comments) is never dynamic
+    const rows = (await conn.client.sendCommand(words)).map(_apiRowToObject).map(legacyRenameRow);
+    return match ? rows.filter(r => Object.entries(match).every(([k, re]) => new RegExp(re).test(String(r[_normKey(k)] ?? '')))) : rows;
   }
   let cmd = `${pathStr} print${stats ? ' stats' : ''} terse`;
-  if (where) {
-    const conds = Object.entries(where).map(([k, v]) => `${k}="${rosEscape(v)}"`);
-    if (conds.length) cmd += ` where ${conds.join(' and ')}`;
-  }
+  cmd += rosWhere({ where, match, staticOnly }, ' where ');
   const out = await conn.execute(cmd);
   if (rosError(out)) throw new Error(out.trim().split('\n')[0]);
   return parseTerse(out);
@@ -1223,14 +1282,18 @@ async function fetchWanStatus(conn) {
 
   // 3. Interfaces that carry a default route
   for (const r of routes) {
-    if (r.disabled) continue;
+    // Only the main table says how a line reaches the internet; other tables hold XploBox's
+    // (or the owner's) policy routes, which can point anywhere.
+    if (r.disabled || r.routing_mark || (r.routing_table && r.routing_table !== 'main')) continue;
     const gw = (r.gateway || '').split(',')[0].trim();
     let iface = null;
     const imm = (r.immediate_gw || '').split('%');
     if (imm.length === 2) iface = imm[1];
     else if (byName.has(gw)) iface = gw;
     else iface = ifaceForIp(addresses, gw);
-    if (iface) add(iface, { gateway: gw, routeActive: r.active || (r._flags || '').includes('A') });
+    // DHCP and PPPoE know their current gateway; a static route may be out of date.
+    const known = wan.get(iface);
+    if (iface) add(iface, { gateway: known && known.kind && known.gateway ? known.gateway : gw, routeActive: (known && known.routeActive) || r.active || (r._flags || '').includes('A') });
   }
 
   // 4. Fall back to naming conventions only when the router told us nothing
@@ -1258,6 +1321,7 @@ async function fetchWanStatus(conn) {
       util:      0,
       ip:        addr?.address || info.ip || '—',
       gateway:   info.gateway || '',
+      routeActive: !!info.routeActive,
       comment:   iface.comment || addr?.comment || '',
       weight:    1,
     };
@@ -2617,7 +2681,9 @@ function conflict(message) { const e = new Error(message); e.status = 409; retur
 // Uses internal ids, never console item numbers (those only exist after a print in the
 // same console session, and the API has none).
 async function placeBefore(conn, menu, index = 0) {
-  const rows = await rosPrintWithIds(conn, menu);
+  // With FastTrack on, RouterOS shows its own counter rule at the top of filter and mangle;
+  // nothing can be placed before that one.
+  const rows = await rosPrintWithIds(conn, menu, index ? {} : { staticOnly: true });
   const row = rows[index];
   return row && row.id ? ` place-before=${row.id}` : (row ? ` place-before=${index}` : '');
 }
@@ -2688,9 +2754,7 @@ async function rosPrintWithIds(conn, menu, opts = {}) {
   const rows = await rosPrint(conn, menu, opts);
   if (conn instanceof RouterAPIConnection) return rows;
   const pathStr = menu.trim().replace(/\s+/g, ' ');
-  let findExpr = `[${pathStr} find]`;
-  if (opts.where) findExpr = `[${pathStr} find where ${Object.entries(opts.where).map(([k, v]) => `${k}="${rosEscape(v)}"`).join(' and ')}]`;
-  const out = await conn.execute(`:put ${findExpr}`);
+  const out = await conn.execute(`:put [${pathStr} find${rosWhere(opts, ' where ')}]`);
   if (rosError(out)) return rows;
   const ids = String(out).trim().split(/[;,\s]+/).filter(x => /^\*[0-9A-Fa-f]+$/.test(x));
   if (ids.length === rows.length) rows.forEach((r, i) => { r.id = ids[i]; });
@@ -3528,7 +3592,10 @@ app.post('/api/dhcp/reserve', setupGuard(async (req, res, conn) => {
   if (lease.dynamic || /D/.test(lease._flags || '')) {
     await rosRun(conn, `/ip dhcp-server lease make-static [find mac-address="${mac}" dynamic=yes]`, 'Reserve address');
   }
-  if (ip) await rosRun(conn, `/ip dhcp-server lease set [find mac-address="${mac}"] address=${ip}`, 'Set reserved address');
+  if (ip) {
+    await rosRun(conn, `/ip dhcp-server lease set [find mac-address="${mac}"] address=${ip}`, 'Set reserved address');
+    await internetLines.deviceMoved(conn, mac, ip);
+  }
   res.json({ success: true, message: `IP reservation created for ${mac}` });
 }));
 
@@ -3544,7 +3611,7 @@ const LB_PROBE_HOSTS = ['1.1.1.1', '9.9.9.9', '8.8.4.4', '208.67.222.222', '1.0.
 const LB_GATEWAY_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|[a-zA-Z0-9._@-]{1,64})$/;
 
 async function detectMultiWan(conn) {
-  const [wans, res, addrs, nat, dhcp, pppoe, routes] = await Promise.all([
+  const [wans, res, addrs, nat, dhcp, pppoe, routes, filter] = await Promise.all([
     fetchWanStatus(conn),
     conn.execute('/system resource print'),
     rosPrintSafe(conn, '/ip address'),
@@ -3552,7 +3619,9 @@ async function detectMultiWan(conn) {
     rosPrintSafe(conn, '/ip dhcp-client'),
     rosPrintSafe(conn, '/interface pppoe-client'),
     rosPrintSafe(conn, '/ip route', { where: { 'dst-address': '0.0.0.0/0' } }),
+    rosPrintWithIds(conn, '/ip firewall filter', { staticOnly: true }).catch(() => []),
   ]);
+  const fasttrack = filter.find(f => f.chain === 'forward' && f.action === 'fasttrack-connection');
   const version = parseVersion((String(res).match(/version:\s*(\S+)/) || [])[1]);
   const members = await rosPrintSafe(conn, '/interface list member');
   const wanList = new Set(members.filter(m => (m.list || '').toUpperCase() === 'WAN' && !m.disabled).map(m => m.interface));
@@ -3560,14 +3629,17 @@ async function detectMultiWan(conn) {
   return {
     rosMajor: version ? version[0] : 7,
     version: version ? version.join('.') : 'unknown',
-    wans: wans.map(w => ({ name: w.name, gateway: w.gateway, kind: w.kind, status: w.status })),
+    wans: wans.map(w => ({ name: w.name, gateway: w.gateway, kind: w.kind, status: w.status, detail: w.detail, ip: w.ip, comment: w.comment, routeActive: w.routeActive })),
+    fasttrackId: fasttrack ? fasttrack.id || fasttrack.numbers : null,
+    dhcpClients: dhcp,
+    addresses: addrs.filter(a => !a.disabled).map(a => ({ interface: a.interface, net: parseCidr(a.address)?.netCidr })).filter(a => a.net),
     connected,
     wanList,
     masqLists: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled).map(r => r.out_interface_list).filter(Boolean)),
-    masqIfaces: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled && !(r.comment || '').startsWith(LB_TAG)).map(r => r.out_interface).filter(Boolean)),
+    masqIfaces: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled && !/^xplobox-(lb|line)/.test(r.comment || '')).map(r => r.out_interface).filter(Boolean)),
     dhcpDistance: Object.fromEntries(dhcp.filter(d => !d.disabled).map(d => [d.interface, d.default_route_distance || '1'])),
     pppoeDistance: Object.fromEntries(pppoe.filter(p => !p.disabled).map(p => [p.name, p.default_route_distance || '1'])),
-    userDefaults: routes.filter(r => !r.dynamic && !(r.comment || '').startsWith(LB_TAG) && !r.disabled).map(r => r.gateway),
+    userDefaults: routes.filter(r => !r.dynamic && !/^xplobox-(lb|line)/.test(r.comment || '') && !r.disabled && !r.routing_mark && (!r.routing_table || r.routing_table === 'main')).map(r => r.gateway),
   };
 }
 
@@ -3577,6 +3649,7 @@ function buildMultiWanRemoval(det, { restoreDistances = null, distances = true }
   const cmds = [
     { cmd: `/tool netwatch remove [find ${t}]`, label: 'Remove health checks' },
     { cmd: `/ip firewall mangle remove [find ${t}]`, label: 'Remove traffic marking' },
+    { cmd: `/ip firewall filter remove [find ${t}]`, label: 'Remove FastTrack exceptions' },
     { cmd: `/ip firewall nat remove [find ${t}]`, label: 'Remove per-WAN masquerade' },
     { cmd: `/ip firewall address-list remove [find list="${LB_TAG}-local"]`, label: 'Remove local-address list' },
     { cmd: `/ip route remove [find ${t}]`, label: 'Remove load-balancing routes' },
@@ -3623,6 +3696,7 @@ function buildMultiWanPlan(input, det) {
   const plan = [];
   const add = (cmd, label) => plan.push({ cmd, label });
   const notes = [];
+  if (wans.some(w => w.kind === 'dhcp') && (method !== 'failover' || input.healthCheck)) notes.push('If a DHCP provider changes its gateway address, apply multi-WAN again.');
   if (!v7) notes.push('RouterOS 6 detected: routes use routing-mark= instead of routing tables.');
   if (det.userDefaults && det.userDefaults.length) notes.push(`Your own default route(s) via ${det.userDefaults.join(', ')} are left as they are; they may take priority over XploBox's routes.`);
 
@@ -3675,6 +3749,9 @@ function buildMultiWanPlan(input, det) {
         bucket++;
       }
     }
+    // FastTrack (on in MikroTik's default firewall) ignores route marks: balanced connections
+    // would jump back to the main line after their first packets. Keep them out of it.
+    if (det.fasttrackId) for (const w of wans) add(`/ip firewall filter add chain=forward action=accept connection-state=established,related connection-mark=${LB_TAG}-${w.name} comment="${LB_TAG}" place-before=${det.fasttrackId}`, `${w.name}'s connections stay out of FastTrack`);
     // 7. Route marked connections (LAN traffic and the router's own replies).
     for (const w of wans) {
       add(`/ip firewall mangle add chain=prerouting in-interface-list=LAN connection-mark=${LB_TAG}-${w.name} action=mark-routing new-routing-mark=${LB_TAG}-${w.name} passthrough=no comment="${LB_TAG}"`, `${w.name}'s connections use its route`);
@@ -3739,6 +3816,35 @@ app.post('/api/wan/remove-lb', setupGuard(async (req, res, conn) => {
   const { done, failed } = await runMultiWanCommands(conn, buildMultiWanRemoval(det));
   if (failed) return res.status(500).json({ error: `Could not finish removing multi-WAN: "${failed.label}" failed (${failed.error})`, removed: done.length });
   res.json({ success: true, message: 'Multi-WAN removed; DHCP/PPPoE route priorities set back to 1' });
+}));
+
+// ========== INTERNET LINE PER DEVICE AND VPN ==========
+// Which line (WAN) a PC or VPN uses and which one backs it up: lib/internet-lines.js.
+
+const internetLines = createInternetLines({
+  rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, rosToken, normMac, isIPv4: (s) => ipv4Re.test(String(s || '')),
+  isPrivateIp, ipToInt, intToIp, detectMultiWan, fetchDhcpClients, takeConfigSnapshot, badInput, conflict,
+});
+
+app.get('/api/internet-lines', setupGuard(async (req, res, conn) => {
+  res.json(await internetLines.overview(conn));
+}));
+
+// { target: { type: device | vpn-user | vpn-pool | wg-peer | tunnel, id }, primary: line or null, backup: line or null }
+app.post('/api/internet-lines/assign', setupGuard(async (req, res, conn, session, sessionId) => {
+  res.json(await internetLines.assign(conn, sessionId, { target: req.body.target, primary: req.body.primary, backup: req.body.backup }));
+}));
+
+app.post('/api/internet-lines/remove-all', setupGuard(async (req, res, conn) => {
+  res.json(await internetLines.removeAll(conn));
+}));
+
+// A name for a line ("Fiber", "4G"): the interface comment, so WinBox shows it too.
+app.post('/api/internet-lines/label', setupGuard(async (req, res, conn) => {
+  const name = V.name(req.body.name, 'Line');
+  if (!(await rosPrint(conn, '/interface', { where: { name } })).length) throw badInput(`No interface named "${name}"`);
+  await rosRun(conn, `/interface set [find name="${name}"] comment=${V.text(String(req.body.label ?? '').trim(), 'Name', 40)}`, 'Name the line');
+  res.json({ success: true });
 }));
 
 // ========== SCHEDULER / AUTOMATION ==========
@@ -4012,8 +4118,11 @@ app.post('/api/network/traceroute', async (req, res) => {
     if (rosError(out)) return res.status(500).json({ error: rosErrorLine(out) });
     const hops = [];
     for (const line of out.split('\n')) {
-      const m = line.match(/^\s*(\d+)\s+([\d.]+)\s+([.\d]+)ms/);
-      if (m) hops.push({ hop: parseInt(m[1]), address: m[2], rtt: parseFloat(m[3]) });
+      // " 1  10.0.0.1  0%  1  0.4ms  0.4 …" — the table is printed again on every refresh: keep the last.
+      const m = line.match(/^\s*(\d+)\s+(\d+\.\d+\.\d+\.\d+|[0-9a-f:]*:[0-9a-f:]*)\s+(?:.*?\s)?([\d.]+)ms/i);
+      if (!m) continue;
+      const hop = { hop: parseInt(m[1], 10), address: m[2], rtt: parseFloat(m[3]) }, at = hops.findIndex(h => h.hop === hop.hop);
+      if (at >= 0) hops[at] = hop; else hops.push(hop);
     }
     res.json({ host, hops, raw: out.trim() });
   } catch (err) { sendError(res, err); }
@@ -5298,7 +5407,7 @@ async function detectGuest(conn) {
   const [ifaces, bports, bridges, addrs, members, leases, hosts, filter] = await Promise.all([
     printRows(conn, '/interface'), printRows(conn, '/interface bridge port'), printRows(conn, '/interface bridge'),
     printRows(conn, '/ip address'), rosPrintSafe(conn, '/interface list member'), printRows(conn, '/ip dhcp-server lease'),
-    rosPrintSafe(conn, '/interface bridge host'), rosPrintSafe(conn, '/ip firewall filter'),
+    rosPrintSafe(conn, '/interface bridge host'), placeBefore(conn, '/ip firewall filter').catch(() => ''),
   ]);
   const guestAddr = addrs.find(a => a.comment === GUEST_TAG);
   const guestPorts = bports.filter(p => p.bridge === GUEST_BRIDGE).map(p => p.interface);
@@ -5319,7 +5428,7 @@ async function detectGuest(conn) {
   });
   return {
     enabled: !!guestAddr, network: guestAddr ? guestAddr.address : null, ports: guestPorts,
-    candidates: ports, lanBridge, wanReady: wanIfaces.size > 0, freeNet: free || null, filterCount: filter.length,
+    candidates: ports, lanBridge, wanReady: wanIfaces.size > 0, freeNet: free || null, filterTop: filter,
   };
 }
 
@@ -5342,15 +5451,15 @@ function buildGuestPlan(input, det) {
   const EXISTS = /already|exists|in use/i;
 
   // Firewall rules in the order they must end up. With an existing rule table they go to the top
-  // (place-before=0, added in reverse), so they apply before any "accept" rules already there.
+  // so they apply before any "accept" or "drop" already there. The position is the first rule's
+  // internal id: a number would mean FastTrack's built-in counter rule, which can't be moved.
   const rules = [
     `chain=input in-interface=${B} protocol=udp dst-port=53,67 action=accept comment="${T}"`,
     `chain=input in-interface=${B} protocol=tcp dst-port=53 action=accept comment="${T}"`,
     `chain=input in-interface=${B} action=drop comment="${T}"`,
     `chain=forward in-interface=${B} out-interface-list=!WAN action=drop comment="${T}"`,
   ];
-  const fw = det.filterCount ? [...rules].reverse().map(r => c(`/ip firewall filter add ${r} place-before=0`, { fallback: `/ip firewall filter add ${r}` }))
-                             : rules.map(r => c(`/ip firewall filter add ${r}`));
+  const fw = rules.map(r => c(`/ip firewall filter add ${r}${det.filterTop || ''}`));
   const steps = [
     { id: 'backup', title: 'Save a backup of the current settings', cmds: [
       safetyBackupItem('xplobox-before-guest'),
@@ -5374,7 +5483,7 @@ function buildGuestPlan(input, det) {
 
 app.get('/api/guest', setupGuard(async (req, res, conn) => {
   const det = await detectGuest(conn);
-  delete det.filterCount;
+  delete det.filterTop;
   res.json(det);
 }));
 

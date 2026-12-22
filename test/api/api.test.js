@@ -24,6 +24,8 @@ const login = async (extra = {}) => {
   if (r.status === 409 && r.body.hostKey && r.body.hostKey.status === 'unknown') return rawLogin({ ...extra, acceptFingerprint: r.body.hostKey.fingerprint });
   return r;
 };
+// The filter table without FastTrack's built-in counter rule, which RouterOS always shows first.
+const filterRules = () => router.config['/ip firewall filter'].filter(f => !/D/.test(f._flags || ''));
 const sent = (re) => router.log.filter(c => re.test(c));
 
 before(async () => {
@@ -212,7 +214,7 @@ test('items 3+7: service block uses full-domain L7, LAN-only DNS redirect, no op
   assert.match(l7, /youtube\\\\\.com/);
   assert.ok(!/\(youtube\|/.test(l7));
   const fwRules = router.config['/ip firewall filter'];
-  assert.equal(fwRules[0].comment, 'xplobox-dns-wan-drop', 'WAN DNS drop is first in the chain');
+  assert.equal(filterRules()[0].comment, 'xplobox-dns-wan-drop', 'WAN DNS drop is first in the chain');
   // second block reuses the foundation, doesn't duplicate it
   r = await j('/api/firewall/service/toggle', { method: 'POST', body: { serviceId: 'tiktok', block: true, blockMethod: 'dns' } });
   assert.equal(r.status, 200);
@@ -336,12 +338,15 @@ test('item 5: multi-WAN apply / preview / rollback / remove against the mock', a
   r = await j('/api/wan/apply-lb', { method: 'POST', body });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(tagged('/routing table').length, 2);
+  // FastTrack ignores route marks, so balanced connections must be accepted before it
+  const fr = cfg['/ip firewall filter'], ft = fr.findIndex(f => f.action === 'fasttrack-connection');
+  for (const w of ['ether1', 'sfp-sfpplus1']) { const at = fr.findIndex(f => f['connection-mark'] === `xplobox-lb-${w}`); assert.ok(at >= 0 && at < ft, w); }
   assert.equal(tagged('/tool netwatch').length, 2);
   assert.equal(cfg['/ip dhcp-client'].find(d => d.interface === 'sfp-sfpplus1')['default-route-distance'], '2');
   // remove
   r = await j('/api/wan/remove-lb', { method: 'POST', body: {} });
   assert.equal(r.status, 200);
-  for (const m of ['/ip route', '/ip firewall mangle', '/tool netwatch', '/routing table']) assert.equal(tagged(m).length, 0, m);
+  for (const m of ['/ip route', '/ip firewall mangle', '/ip firewall filter', '/tool netwatch', '/routing table']) assert.equal(tagged(m).length, 0, m);
   // RouterOS 6: no routing tables, routing-mark instead
   cfg._version = '6.49.10';
   r = await j('/api/wan/preview-lb', { method: 'POST', body });
@@ -520,7 +525,7 @@ test('QR code endpoint returns a PNG data URL', async () => {
 test('pause / resume a device: tagged rules placed first, then removed', async () => {
   let r = await j('/api/devices/pause', { method: 'POST', body: { mac: 'aa:bb:cc:00:00:01', ip: '192.168.88.20', paused: true } });
   assert.equal(r.status, 200);
-  const rules = router.config['/ip firewall filter'];
+  const rules = filterRules();
   assert.equal(rules[0].comment, 'xplobox-pause-AA:BB:CC:00:00:01');
   assert.equal((await j('/api/dhcp-clients')).body.find(c => c.mac === 'AA:BB:CC:00:00:01').paused, true);
   r = await j('/api/devices/pause', { method: 'POST', body: { mac: 'AA:BB:CC:00:00:01', paused: false } });
@@ -701,7 +706,7 @@ test('guest network: preview, apply, refuse twice, turn off cleanly', async () =
   assert.equal((await j('/api/guest/preview', { method: 'POST', body: { port: 'ether1' } })).body.errors.length, 1);
   const ap = await j('/api/guest/apply', { method: 'POST', body: { port: 'ether4' } });
   assert.equal(ap.status, 200, JSON.stringify(ap.body));
-  const filter = router.config['/ip firewall filter'];
+  const filter = filterRules();
   assert.deepEqual(filter.slice(0, 4).map(r => r.comment), Array(4).fill('xplobox-guest'));
   assert.equal(filter[0].action, 'accept'); // DNS/DHCP accept comes before the guest drop
   assert.equal((await j('/api/guest/apply', { method: 'POST', body: { port: 'ether5' } })).status, 400);
@@ -778,7 +783,7 @@ test('item 14: access control keeps XploBox reachable and puts rules first', asy
   for (const c of adds) assert.match(c, / place-before=\*[0-9A-F]+$/);
   assert.equal(sent(/numbers=/).length, 0);
   const ours = cfg('/ip firewall filter').filter(f => /^xplobox-(access|brute)/.test(f.comment || ''));
-  assert.equal(cfg('/ip firewall filter').indexOf(ours[0]), 0, 'rules are at the top of the filter table');
+  assert.equal(filterRules().indexOf(ours[0]), 0, 'rules are at the top of the filter table');
   assert.deepEqual(ours.slice(0, 2).map(f => f.comment), ['xplobox-access-allow-Winbox', 'xplobox-access-drop-Winbox']);
   // brute-force rules only on login ports that stay open (API, API-SSL), staged lists, never on allowed addresses
   assert.ok(ours.some(f => f.comment === 'xplobox-brute-stage1-API' && f['src-address-list'] === '!allowed_ips'));
@@ -1242,4 +1247,13 @@ test('item 18: sessions — absolute expiry, WebSocket closed on logout, passwor
   // error messages never contain the command (it can hold a password)
   const src = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
   assert.ok(!/Command timed out: \$\{command\}/.test(src));
+});
+
+test('traceroute: hops are read from the real table format, last refresh wins', async () => {
+  const table = (ms) => ` # ADDRESS                          LOSS SENT    LAST     AVG    BEST   WORST STD-DEV STATUS\n 1 192.168.88.1                       0%    1   ${ms}ms     0.4     0.4     0.4       0\n 2                                  100%    1 timeout\n 3 1.1.1.1                            0%    1  11.2ms    11.2    11.2    11.2       0\n`;
+  router.answers['/tool traceroute address=1.1.1.1 max-hops=20 count=1'] = table('0.9') + table('0.4');
+  const r = await j('/api/network/traceroute', { method: 'POST', body: { host: '1.1.1.1' } });
+  delete router.answers['/tool traceroute address=1.1.1.1 max-hops=20 count=1'];
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.hops, [{ hop: 1, address: '192.168.88.1', rtt: 0.4 }, { hop: 3, address: '1.1.1.1', rtt: 11.2 }]);
 });
