@@ -3469,7 +3469,8 @@ app.post('/api/vpn/wireguard/create', async (req, res) => {
     if (!(port >= 1 && port <= 65535)) return res.status(400).json({ error: 'Listen port must be 1–65535' });
     if (!(m >= 1280 && m <= 1500)) return res.status(400).json({ error: 'MTU must be 1280–1500' });
     const conn = getConnection(sessionId);
-    await rosRun(conn, `/interface wireguard add name="${safeName}" listen-port=${port} mtu=${m}`, 'Create interface');
+    try { await rosRun(conn, `/interface wireguard add name="${safeName}" listen-port=${port} mtu=${m}`, 'Create interface'); }
+    catch (e) { if (/bad command name|no such command/i.test(e.message)) throw conflict('WireGuard needs RouterOS 7. This router has an older version.'); throw e; }
     const iface = (await rosPrintSafe(conn, '/interface wireguard')).find(i => i.name === safeName);
     res.json({ success: true, message: `WireGuard interface "${safeName}" created`, publicKey: iface?.public_key || '' });
   } catch (err) { sendError(res, err); }

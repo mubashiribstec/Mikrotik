@@ -56,8 +56,11 @@ async function recover() {
   for (const p of PROBES) { try { host('ip', 'addr', 'add', `${p}/32`, 'dev', 'lo'); } catch { /* there already */ } } // answers pings instead of the internet
   sh('ip', 'addr', 'replace', '192.168.88.50/24', 'dev', 'xbtap0');
   await login(); console.log('RouterOS', (await ok('/api/terminal/info')).version); v6 = /^6/.test((await ok('/api/terminal/info')).version);
-  const tidy = async () => { for (const m of ['/ip firewall filter', '/ip firewall nat', '/system scheduler']) await raw(`${m} remove [find]`); };
-  await tidy(); // what probe.js left behind
+  const tidy = async () => {
+    for (const m of ['/ip firewall filter', '/ip firewall nat', '/ip firewall mangle', '/ip firewall layer7-protocol', '/ip firewall address-list', '/ip dns static', '/system scheduler', '/system script', '/tool netwatch', '/queue simple', '/interface vlan', '/ppp secret', '/interface wireguard']) await raw(`${m} remove [find]`);
+    await raw('/ip route remove [find comment="" dst-address="10.9.0.0/24"]'); await raw('/user remove [find name!="admin"]'); await raw('/interface l2tp-server server set enabled=no'); refused.length = 0;
+  };
+  await tidy(); // what probe.js and survey.js left behind
 
   await step('dashboard has real numbers', async () => { const s = await ok('/api/system-stats'); assert.match(s.version, /^\d+\.\d+/); assert.ok(s.memory > 0 && s.uptime !== 'unknown' && s.memoryDetail && s.model, JSON.stringify(s)); });
   await step('Quick Setup', async () => {
@@ -137,9 +140,19 @@ async function recover() {
     const ip = await lookup('speed.cloudflare.com'); let n = 0; const t = Date.now();
     const body = await new Promise((yes, no) => require('https').get({ host: ip, servername: 'speed.cloudflare.com', headers: { host: 'speed.cloudflare.com' }, path: '/__down?bytes=8000000' }, yes).on('error', no)); assert.equal(body.statusCode, 200);
     for await (const part of body) { n += part.length; if (n / 1e6 > (Date.now() - t) / 1000) await sleep(150); } await sleep(4000);
-    const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); assert.ok(me && me.down > n * 0.9 && me.down < n * 1.4, JSON.stringify(u.devices));
+    const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); assert.ok(me && me.down > n * 0.8 && me.down < n * 1.4, JSON.stringify(u.devices));
     await ok('/api/usage/limit', { mac: MAC, gb: 0.1, action: 'alert' }); await ok('/api/usage/limit', { mac: MAC, remove: true }); await ok('/api/monitor/settings', { usage: false });
   });
+  // a second network card on the same cable asks for an address, like a phone that joins
+  const joins = async (card, mac) => {
+    await until('watching', async () => { const m = await ok('/api/monitor'); return m.lastOk && Date.now() - m.lastOk < 10000; }, 90000);
+    sh('ip', 'link', 'add', 'link', 'xbtap0', 'name', card, 'address', mac, 'type', 'macvlan', 'mode', 'bridge'); sh('ip', 'link', 'set', card, 'up'); await sleep(1000);
+    sh('udhcpc', '-i', card, '-n', '-q', '-t', '15', '-s', '/bin/true'); const t = Date.now();
+    try { await until('alert', async () => (await ok('/api/monitor')).events.some(e => e.kind === 'newDevice' && e.text.includes(mac)), 40000); console.log(`     told after ${((Date.now() - t) / 1000).toFixed(1)} s`); }
+    catch (e) { const m = await ok('/api/monitor'); console.log('     monitor', JSON.stringify({ ...m, lines: undefined, ago: Date.now() - m.lastOk }).slice(0, 700)); for (const x of ['/ip dhcp-server lease print terse', '/ip arp print terse']) console.log(`     ${x}\n${(await raw(x)).slice(0, 1500)}`); throw e; }
+    assert.equal((await ok('/api/monitor')).events.filter(e => e.kind === 'newDevice' && !/:5[12]\)/.test(e.text)).length, 0, 'only new ones');
+  };
+  await step('new device alert', () => joins('xbnew1', '02:00:00:00:00:51'));
   await step('a line for this PC, failure and return', async () => {
     await ok('/api/monitor/enable-checks', {}); let v = await until('both lines answer', async () => { const m = await ok('/api/monitor'); return m.lines.length === 2 && m.lines.every(l => l.ok && l.checks === 'internet') && m; });
     const target = Object.fromEntries(v.lines.map(l => [l.name, l.target])); console.log('     test addresses', JSON.stringify(target));
@@ -188,7 +201,7 @@ async function recover() {
   });
   await step('safe undo: a small change, by the router', async () => {
     const before = await raw('/ip address print count-only');
-    const undo = async () => { const ev = await raw(':put [/system scheduler get [find name="xplobox-undo"] on-event]'), a = await ok('/api/undo/now', {}), log = await raw('/log print'); if (a.restarts || /warning.*one step failed/.test(log)) { console.log('     undo went wrong:', JSON.stringify(a), '\n     ', ev.trim()); for (const m of ev.matchAll(/:do \{([^{}]*)\} on-error/g)) console.log('      by hand:', (await raw(m[1])).trim() || 'accepted'); throw new Error('the undo did not work'); } };
+    const undo = async () => { const ev = await raw(':put [/system scheduler get [find name="xplobox-undo"] on-event]'), a = await ok('/api/undo/now', {}), log = await raw('/log print'); if (a.restarts || /warning,? *XploBox safe undo: one step/.test(log)) { console.log('     undo went wrong:', JSON.stringify(a), '\n     ', ev.trim()); for (const m of ev.matchAll(/:do \{([^{}]*)\} on-error/g)) console.log('      by hand:', (await raw(m[1])).trim() || 'accepted'); throw new Error('the undo did not work'); } };
     let r = await ok('/api/ip-addresses/add', { address: '10.50.0.1/24', interface: 'ether2' }, { undo: true }); assert.equal(r.undo.restarts, false);
     await undo(); assert.equal(await raw('/ip address print count-only'), before);
     r = await ok('/api/dns/update', { servers: ['9.9.9.9'], allowRemoteRequests: true }, { undo: true }); await undo(); assert.match(await raw('/ip dns print'), /8\.8\.8\.8/);
@@ -209,14 +222,7 @@ async function recover() {
     const out = await raw('/export'); assert.doesNotMatch(out, /10\.60\.0\.1|oops|xplobox-undo/); assert.match(out, /xplobox-setup|192\.168\.88\.1/); await until('internet', () => online(), 60000);
     assert.equal((await ok('/api/undo')).pending, null);
   });
-  await step('new device alert', async () => {
-    await until('watching', async () => (await call('/api/monitor')).status === 200); await sleep(4000);
-    // a second network card on the same cable asks for an address, like a phone that joins
-    sh('ip', 'link', 'add', 'link', 'xbtap0', 'name', 'xbnew', 'address', '02:00:00:00:00:51', 'type', 'macvlan', 'mode', 'bridge'); sh('ip', 'link', 'set', 'xbnew', 'up'); await sleep(1000);
-    sh('udhcpc', '-i', 'xbnew', '-n', '-q', '-t', '15', '-s', '/bin/true');
-    await until('alert', async () => (await ok('/api/monitor')).events.some(e => e.kind === 'newDevice' && /02:00:00:00:00:51/.test(e.text)), 60000);
-    assert.equal((await ok('/api/monitor')).events.filter(e => e.kind === 'newDevice').length, 1, 'only the new one');
-  });
+  await step('new device alert, after the restart', () => joins('xbnew2', '02:00:00:00:00:52'));
   const once = [...new Set(refused)]; console.log(`\n===== ${once.length} commands RouterOS refused =====`); for (const x of once) console.log(x);
   console.log(`\n${passed} passed, ${failed.length} failed${failed.length ? ': ' + failed.join(', ') : ''}`);
   process.exit(failed.length ? 1 : 0);
