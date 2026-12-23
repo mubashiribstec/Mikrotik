@@ -9,7 +9,8 @@ const path = require('path');
 
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-fuzz-'));
 process.env.XPLOBOX_API_RATE_LIMIT = '1000000';
-const { startMockRouter, startMockApi, officeRouter } = require('../mock-router.js');
+const { startMockRouter, startMockApi, officeRouter, vpnRouter } = require('../mock-router.js');
+const { buildScript } = require('../../lib/vpn-backup.js');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
 
 const SKIP = new Set(['/api/login', '/api/logout', '/api/terminal/exec', // no command, ends the session, or a terminal by design
@@ -23,6 +24,14 @@ const GOOD = {
 };
 
 let I, base, srv, router, sid, pristine;
+// A router with an office VPN, before XploBox looks after it and after.
+function officeVpn(done) {
+  const c = structuredClone(pristine), esc = (v) => String(v), tunnels = ['one', 'two'].map((peer, i) => ({ peer, line: ['ether1', 'ether3'][i], remote: ['192.0.2.11', '192.0.2.22'][i], kind: 'ip', gw: ['198.51.100.1', '203.0.113.1'][i], up: 'ping', prop: 'office' })); vpnRouter(c);
+  if (!done) return c;
+  const g = { v: 1, id: 1, name: 'x', checks: ['192.168.77.10'], every: 20, fails: 2, back: '', src: '192.168.88.1', tunnels, was: { on: ['one'], sched: [], watch: [], routes: [], pol: [{ src: '192.168.88.0/24', dst: '192.168.77.0/24', peer: 'one', prop: 'office', comment: '', off: false, keep: true }] } };
+  c['/ip ipsec policy'][1].comment = 'xplobox-vpn:1'; c['/system script'].push({ name: 'xplobox-vpn-1', source: buildScript(g, esc) }); c['/system scheduler'].push({ name: 'xplobox-vpn-1', interval: '20s' });
+  return c;
+}
 const routes = [];
 for (const m of SOURCE.matchAll(/^app\.(post|put|delete|patch)\('(\/api\/[^']+)'([\s\S]*?)(?=^app\.|^\/\/ =====|(?![\s\S]))/gm)) {
   const fields = new Set();
@@ -95,10 +104,17 @@ const VALID = {
   '/api/devices/rename': { mac: 'AA:BB:CC:00:00:01', name: 'Phone' },
   '/api/health-check/fix': [{ id: 'firewall' }, { id: 'services' }],
   '/api/guest/apply': { port: 'ether4' },
+  '/api/vpn-backup/apply': { office: 'new', tunnels: [{ peer: 'one', line: 'ether1' }, { peer: 'two', line: 'ether3' }], checks: ['192.168.77.10'] },
+  '/api/vpn-backup/add-tunnel': { office: 'new', like: 'one', name: 'four', remote: '192.0.2.22', line: 'ether4', secret: 'Str0ng-pass-123' },
+  '/api/vpn-backup/switch': { office: 'done', id: 1, peer: 'two' },
+  '/api/vpn-backup/test': { office: 'done', id: 1 },
+  '/api/vpn-backup/auto': { office: 'done', id: 1, on: true },
+  '/api/vpn-backup/settings': { office: 'done', id: 1, every: 30 },
+  '/api/vpn-backup/remove': { office: 'done', id: 1 },
   '/api/guest/disable': { row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest', comment: 'xplobox-guest' }], as: () => ({}) },
 };
 // Nothing on the router can refuse these: they only read, or only change XploBox itself.
-const NO_WRITE = new Set(['/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
+const NO_WRITE = new Set(['/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
 
 // The router refuses every change. A route that tried one and still answers "OK" is lying.
 test('13: no changing route reports success when the router refuses its change', async () => {
@@ -120,6 +136,9 @@ test('13: no changing route reports success when the router refuses its change',
       bodies.push({ seeded: copy, menu, as: one.as });
     }
     let last = '';
+    const other = bodies.find(b => b.office), keep = { ...c };
+    const use = (next) => { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, next); };
+    if (other) use(officeVpn(other.office === 'done'));
     for (let body of bodies) {
       if (body.seeded) { const row = body.seeded; body = { ...body.as(row), id: router.idOf(row) }; }
       const url = r.path.replace(/:(\w+)/g, (_, p) => encodeURIComponent(body[p] ?? '*1')), from = router.log.length;
@@ -135,6 +154,7 @@ test('13: no changing route reports success when the router refuses its change',
       if (!refused.length) continue;
       if (res.status < 300) lying.push(`${r.path} ${last} <- ${refused[0].slice(0, 120)}`); else honest.add(r.path);
     }
+    if (other) use(keep);
     if (!honest.has(r.path) && !lying.some(l => l.startsWith(r.path + ' '))) missed.push(`${r.path} [${r.fields}]: ${last}`);
   }
   router.failOn.length = 0;

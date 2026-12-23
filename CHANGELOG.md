@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.0 (23 Dec 2026)
+
+### New
+- **Office VPN with automatic backup**: an IPsec link between two offices gets one tunnel per internet line. The router checks the other office and moves to the next tunnel by itself, also while XploBox is closed. Set-up with a preview, a test of every tunnel, switching by hand, a return to the first line at night, and a history. **Remove** puts everything back.
+- It takes over from a switching script you made yourself (yours is switched off, not deleted) and says when such a script can never work, because its timer lacks the `policy` right.
+- **Add a tunnel**: one more IPsec tunnel with the settings of one that works.
+- Alerts when the VPN to another office fails, switches or works again.
+- **Tests with two real RouterOS routers** joined by three internet lines and an IPsec tunnel; the lines are really cut.
+
+### Fixed (on a router with an IPsec office VPN)
+- **Internet sharing (NAT) that XploBox added broke the VPN**: the sender address of VPN traffic was changed. This happened with Quick Setup, load balancing and Internet per PC. The home screen now also finds and repairs such a rule made by somebody else.
+- **The recommended protection blocked the other office** completely.
+- **Load balancing sent traffic for the other office to the internet** instead of into the tunnel.
+- **Choosing a line for a tunnel did nothing** when the router already had a route to the same address. Your route is now switched off while the choice is active, and comes back afterwards.
+- A tunnel that is tied to one internet line can't get another line any more; the page says why.
+- **Quick Setup stopped halfway** when the fixed internet address was already on the router.
+- Switching internet sharing on no longer switches on rules that you had switched off, when sharing is on already.
+- With an API login, scripts made by XploBox and log lines could not be looked up.
+
 ## 2.3.0 (23 Dec 2026)
 
 ### New

@@ -24,6 +24,8 @@ const DATA_DIR = process.env.XPLOBOX_DATA_DIR || (packaged ? userDataDir() : __d
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
 const { createInternetLines } = require('./lib/internet-lines.js');
+const { createVpnBackup } = require('./lib/vpn-backup.js');
+const { covers, officePolicies, officeNets, natProblems } = require('./lib/ipsec.js');
 const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
 const { MacConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
@@ -1187,7 +1189,8 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
     if (stats) words.push('=stats=');
     if (props) words.push(`=.proplist=${props}`);
     if (where) for (const [k, v] of Object.entries(where)) words.push(`?${k}=${v}`);
-    if (staticOnly || match) words.push('?dynamic=false'); // what XploBox matches on (its comments) is never dynamic
+    // "not dynamic" and never "dynamic=false": scripts, log lines and others don't have the property at all
+    if (staticOnly || match) words.push('?dynamic=true', '?#!');
     const rows = (await conn.send(words)).map(_apiRowToObject).map(legacyRenameRow);
     return match ? rows.filter(r => Object.entries(match).every(([k, re]) => new RegExp(re).test(String(r[_normKey(k)] ?? '')))) : rows;
   }
@@ -1670,8 +1673,14 @@ function parseLog(output) {
   return rows;
 }
 
+// about: a regular expression for the message
+async function readLog(conn, about = '') {
+  if (conn instanceof RouterAPIConnection) return rosPrint(conn, '/log', about ? { match: { message: about } } : {});
+  return parseLog(await conn.execute(`/log print${rosWhere(about ? { match: { message: about } } : {}, ' where ')}`));
+}
+
 async function fetchLogs(conn) {
-  const rows = conn instanceof RouterAPIConnection ? await rosPrint(conn, '/log') : parseLog(await conn.execute('/log print'));
+  const rows = await readLog(conn);
   return rows.slice(-50).reverse().map(r => {
     const topics = String(r.topics || 'system').split(/[,;]/).map(t => t.trim());
     return {
@@ -2298,7 +2307,7 @@ app.get('/api/masquerade', async (req, res) => {
     const conn = getConnection(sessionId);
     const rules = await printRows(conn, '/ip firewall nat');
 
-    const masq = rules.find(r => r.action === 'masquerade');
+    const all = rules.filter(r => r.action === 'masquerade'), masq = all.find(r => !truthy(r.disabled)) || all[0];
     if (masq) {
       res.json({
         enabled: !truthy(masq.disabled),
@@ -2315,10 +2324,15 @@ app.get('/api/masquerade', async (req, res) => {
 
 app.post('/api/masquerade/toggle', setupGuard(async (req, res, conn) => {
   const enabled = V.bool(req.body.enabled);
-  const count = await conn.execute(':put [:len [/ip firewall nat find action=masquerade]]');
-  if (rosError(count) || !(parseInt(count, 10) > 0)) throw conflict('There is no masquerade rule on this router. Add one with Quick Setup or NAT → Add.');
-  await rosRun(conn, `/ip firewall nat set [find action=masquerade] disabled=${enabled ? 'no' : 'yes'}`, 'Masquerade');
-  res.json({ success: true, message: `Masquerade ${enabled ? 'enabled' : 'disabled'}` });
+  const rules = (await rosPrintWithIds(conn, '/ip firewall nat', { where: { action: 'masquerade' } })).filter(r => !truthy(r.dynamic));
+  if (!rules.length) throw conflict('There is no masquerade rule on this router. Add one with Quick Setup or NAT → Add.');
+  const on = rules.filter(r => !truthy(r.disabled));
+  // Sharing already on: a rule that is off was switched off by the owner, and stays off.
+  const change = enabled ? (on.length ? [] : rules) : on;
+  if (change.some(r => !r.id)) throw new Error('The NAT rules changed while they were read. Try again.');
+  for (const r of change) await rosRun(conn, `/ip firewall nat set ${r.id} disabled=${enabled ? 'no' : 'yes'}`, 'Masquerade');
+  const n = change.length;
+  res.json({ success: true, changed: n, message: n ? `Internet sharing (masquerade) is ${enabled ? 'on' : 'off'}: ${n} rule${n === 1 ? '' : 's'} changed` : `Internet sharing (masquerade) was already ${enabled ? 'on' : 'off'}` });
 }));
 
 // ========== HOTSPOT ==========
@@ -3736,7 +3750,7 @@ const LB_PROBE_HOSTS = ['1.1.1.1', '9.9.9.9', '8.8.4.4', '208.67.222.222', '1.0.
 const LB_GATEWAY_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|[a-zA-Z0-9._@-]{1,64})$/;
 
 async function detectMultiWan(conn) {
-  const [wans, res, addrs, nat, dhcp, pppoe, routes, filter] = await Promise.all([
+  const [wans, res, addrs, nat, dhcp, pppoe, routes, filter, policies] = await Promise.all([
     fetchWanStatus(conn),
     conn.execute('/system resource print'),
     rosPrintSafe(conn, '/ip address'),
@@ -3745,6 +3759,7 @@ async function detectMultiWan(conn) {
     rosPrintSafe(conn, '/interface pppoe-client'),
     rosPrintSafe(conn, '/ip route', { where: { 'dst-address': '0.0.0.0/0' } }),
     rosPrintWithIds(conn, '/ip firewall filter', { staticOnly: true }).catch(() => []),
+    rosPrintSafe(conn, '/ip ipsec policy'),
   ]);
   const fasttrack = filter.find(f => f.chain === 'forward' && f.action === 'fasttrack-connection');
   const version = parseVersion((String(res).match(/version:\s*(\S+)/) || [])[1]);
@@ -3759,6 +3774,7 @@ async function detectMultiWan(conn) {
     dhcpClients: dhcp,
     addresses: addrs.filter(a => !a.disabled).map(a => ({ interface: a.interface, net: parseCidr(a.address)?.netCidr })).filter(a => a.net),
     connected,
+    officeNets: officeNets(policies),
     wanList,
     masqLists: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled).map(r => r.out_interface_list).filter(Boolean)),
     masqIfaces: new Set(nat.filter(r => r.chain === 'srcnat' && r.action === 'masquerade' && !r.disabled && !/^xplobox-(lb|line)/.test(r.comment || '')).map(r => r.out_interface).filter(Boolean)),
@@ -3841,7 +3857,7 @@ function buildMultiWanPlan(input, det) {
   // 2. Per-WAN masquerade where the existing NAT doesn't already cover the interface.
   for (const w of wans) {
     const covered = det.masqIfaces.has(w.name) || (det.wanList.has(w.name) && det.masqLists.has('WAN'));
-    if (!covered) add(`/ip firewall nat add chain=srcnat out-interface=${w.name} action=masquerade comment="${LB_TAG}-${w.name}-nat"`, `${w.name}: share the connection (masquerade)`);
+    if (!covered) add(`/ip firewall nat add chain=srcnat out-interface=${w.name} action=masquerade ipsec-policy=out,none comment="${LB_TAG}-${w.name}-nat"`, `${w.name}: share the connection (masquerade)`);
   }
 
   if (method !== 'failover') {
@@ -3857,7 +3873,7 @@ function buildMultiWanPlan(input, det) {
       }
     }
     // 4. Local / LAN destinations are never load-balanced.
-    for (const net of det.connected) add(`/ip firewall address-list add list=${LB_TAG}-local address=${net} comment="${LB_TAG}"`, `Keep ${net} local`);
+    for (const net of [...new Set([...det.connected, ...(det.officeNets || [])])]) add(`/ip firewall address-list add list=${LB_TAG}-local address=${net} comment="${LB_TAG}"`, det.connected.includes(net) ? `Keep ${net} local` : `${net} is reached through your office VPN`);
     add(`/ip firewall mangle add chain=prerouting dst-address-list=${LB_TAG}-local action=accept comment="${LB_TAG}"`, 'Local traffic is not load-balanced');
     // 5. Connections arriving on a WAN leave through the same WAN.
     for (const w of wans) add(`/ip firewall mangle add chain=prerouting in-interface=${w.name} connection-mark=no-mark action=mark-connection new-connection-mark=${LB_TAG}-${w.name} passthrough=yes comment="${LB_TAG}"`, `Replies to ${w.name} go back out ${w.name}`);
@@ -3953,6 +3969,14 @@ const internetLines = createInternetLines({
   isPrivateIp, ipToInt, intToIp, detectMultiWan, fetchDhcpClients, takeConfigSnapshot, badInput, conflict,
 });
 
+// The VPN to another office with a backup tunnel per internet line: lib/vpn-backup.js.
+const vpnBackup = createVpnBackup({
+  rosPrint, rosGet, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, isIPv4: (s) => ipv4Re.test(String(s || '')), isPrivateIp: (ip) => isPrivateIp(ipToInt(ip)),
+  fetchWanStatus, placeBefore, readLog, takeConfigSnapshot, badInput, conflict, isMac, ...vpnTiming(),
+});
+// The mock router needs no minute per tunnel.
+function vpnTiming() { const t = parseFloat(process.env.XPLOBOX_VPN_TEST_S); return t > 0 ? { testSeconds: t, switchSeconds: t, pollMs: 40 } : {}; }
+
 // The way back for risky changes: lib/safe-undo.js.
 safeUndo = createSafeUndo({
   rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, conflict, badInput,
@@ -3960,6 +3984,7 @@ safeUndo = createSafeUndo({
     const kv = parseRouterOSKeyValue(await conn.execute('/ip dns print'))[0];
     return kv ? { servers: (kv.servers || '').replace(/\s+/g, ''), allowRemote: truthy(kv.allow_remote_requests) } : null;
   },
+  vpnWayBack: (conn, body) => vpnBackup.wayBack(conn, body),
 });
 app.get('/api/undo', setupGuard(async (req, res, conn) => { res.json(await safeUndo.status(conn)); }));
 app.post('/api/undo/start', setupGuard(async (req, res, conn) => { res.json(await safeUndo.start(conn, req.body.minutes)); }));
@@ -4010,7 +4035,7 @@ monitor = process.env.XPLOBOX_MONITOR_MS === 'off' ? null : createMonitor({
   store: routerStore, rosPrint, rosPrintSafe, fetchWanStatus, fetchLanDevices, isLocalIp, routerSerial, normMac,
   isOpen: (id) => sessions.has(id),
   identity: async (conn) => (parseRouterOSKeyValue(await conn.execute('/system identity print'))[0] || {}).name || '',
-  choicesInUse: (conn) => internetLines.inUse(conn),
+  choicesInUse: (conn) => internetLines.inUse(conn), officeVpns: (conn) => vpnBackup.state(conn),
   limitDevice: (conn, mac, ip, off) => changeLog.run({ router: conn.config.host, user: '', path: '', screen: 'Usage', text: `Data limit: internet of ${mac} ${off ? 'paused' : 'allowed again'}` }, () => setDeviceInternet(conn, LIMIT_TAG, mac, ip, off)),
   // A connection of its own, with the same login, after the session has ended ("Keep watching").
   reopen: (conn) => new conn.constructor({ ...conn.config, acceptFingerprint: undefined, replacePin: false }),
@@ -4131,6 +4156,26 @@ app.post('/api/internet-lines/label', setupGuard(async (req, res, conn) => {
   if (!(await rosPrint(conn, '/interface', { where: { name } })).length) throw badInput(`No interface named "${name}"`);
   await rosRun(conn, `/interface set [find name="${name}"] comment=${V.text(String(req.body.label ?? '').trim(), 'Name', 40)}`, 'Name the line');
   res.json({ success: true });
+}));
+
+// ---------- Office VPN with automatic backup ----------
+app.get('/api/vpn-backup', setupGuard(async (req, res, conn, session, sessionId) => {
+  const w = monitor && monitor.of(sessionId);
+  res.json(await vpnBackup.overview(conn, { tests: w ? monitor.data(w).vpn : {} }));
+}));
+const forgetVpnTest = (sessionId, id) => { const w = monitor && monitor.of(sessionId); if (!w || !monitor.data(w).vpn[id]) return; delete monitor.data(w).vpn[id]; try { monitor.save(w); } catch { /* shown on the page as a save problem */ } };
+// { tunnels: [{ peer, line }], checks: ['192.0.2.1'], name, every, fails, back: '03:00' or '', allowIn, auto }
+app.post('/api/vpn-backup/preview', setupGuard(async (req, res, conn) => { res.json(await vpnBackup.preview(conn, req.body)); }));
+app.post('/api/vpn-backup/apply', setupGuard(async (req, res, conn, session, sessionId) => { const r = await vpnBackup.apply(conn, sessionId, req.body); forgetVpnTest(sessionId, r.id); res.json(r); }));
+app.post('/api/vpn-backup/switch', setupGuard(async (req, res, conn) => { res.json(await vpnBackup.switchTo(conn, req.body)); }));
+app.post('/api/vpn-backup/auto', setupGuard(async (req, res, conn) => { res.json(await vpnBackup.setAuto(conn, req.body)); }));
+app.post('/api/vpn-backup/settings', setupGuard(async (req, res, conn) => { res.json(await vpnBackup.saveSettings(conn, req.body)); }));
+app.post('/api/vpn-backup/remove', setupGuard(async (req, res, conn, session, sessionId) => { const r = await vpnBackup.remove(conn, req.body); forgetVpnTest(sessionId, req.body.id); res.json(r); }));
+app.post('/api/vpn-backup/add-tunnel', setupGuard(async (req, res, conn) => { res.json(await vpnBackup.addTunnel(conn, req.body)); }));
+app.post('/api/vpn-backup/test', setupGuard(async (req, res, conn, session, sessionId) => {
+  const w = monitor && monitor.of(sessionId);
+  // The result is kept, so the page can still say later which tunnels were seen working.
+  res.json(await vpnBackup.startTest(conn, req.body, (id, result) => { if (w) { monitor.data(w).vpn[id] = result; try { monitor.save(w); } catch { /* shown on the page as a save problem */ } } }));
 }));
 
 // ========== SCHEDULER / AUTOMATION ==========
@@ -5089,7 +5134,7 @@ async function requireRouterAdmin(conn, session, what = 'change notification set
 
 const maskWebhook = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}/…`; } catch { return ''; } };
 
-const NOTIF_EVENTS = ['wanDown', 'newDevice', 'dataLimit', 'cpuHigh', 'memHigh'];
+const NOTIF_EVENTS = ['wanDown', 'vpn', 'newDevice', 'dataLimit', 'cpuHigh', 'memHigh'];
 app.get('/api/notifications/settings', setupGuard(async (req, res, conn, session) => {
   const cfg = loadNotifConfig();
   let canEdit = true;
@@ -5192,11 +5237,11 @@ function describePort(name, isRB5009) {
 
 async function detectSetup(conn, session) {
   const safe = async (c) => { try { const o = await conn.execute(c); return rosError(o) ? '' : (o || ''); } catch { return ''; } };
-  const [resOut, rbOut, idOut, dnsOut, ifaces, addrs, dhcpc, pppoe, bports, bridges, wg] = await Promise.all([
+  const [resOut, rbOut, idOut, dnsOut, ifaces, addrs, dhcpc, pppoe, bports, bridges, wg, policies, defaults] = await Promise.all([
     safe('/system resource print'), safe('/system routerboard print'), safe('/system identity print'), safe('/ip dns print'),
     printRows(conn, '/interface'), printRows(conn, '/ip address'), printRows(conn, '/ip dhcp-client'),
     printRows(conn, '/interface pppoe-client'), printRows(conn, '/interface bridge port'), printRows(conn, '/interface bridge'),
-    printRows(conn, '/interface wireguard'),
+    printRows(conn, '/interface wireguard'), rosPrintSafe(conn, '/ip ipsec policy'), rosPrintSafe(conn, '/ip route', { where: { 'dst-address': '0.0.0.0/0' } }),
   ]);
   const res   = parseRouterOSKeyValue(resOut)[0] || {};
   const rb    = parseRouterOSKeyValue(rbOut)[0] || {};
@@ -5257,6 +5302,9 @@ async function detectSetup(conn, session) {
     ports, bridge, wan: { iface: wanIface, type: wanType },
     lan: { address: lanAddress, existing: lanAddrs, dhcpStart, dhcpEnd },
     wgPorts: wg.map(w => parseInt(w.listen_port, 10)).filter(n => n > 0 && n < 65536),
+    connectedNet: conn.localAddress ? officeNets(policies).find(n => covers(n, conn.localAddress)) || null : null,
+    defaultGateways: defaults.filter(r => !r.dynamic && !r.disabled && r.comment !== SETUP_TAG && // Quick Setup removes its own first
+       !r.routing_mark && (!r.routing_table || r.routing_table === 'main')).map(r => r.gateway),
     dnsServers: dns.servers || '', connectedVia, sessionHost: host, username: session.username,
     dnsPresets: Object.fromEntries(Object.entries(DNS_PRESETS).map(([k, v]) => [k, v.label])),
   };
@@ -5272,7 +5320,12 @@ function protectCmds(det) {
     c(`/ip firewall filter add chain=input connection-state=invalid action=drop comment="${T}"`),
     c(`/ip firewall filter add chain=input protocol=icmp action=accept comment="${T}"`),
     ...det.wgPorts.map(p => c(`/ip firewall filter add chain=input protocol=udp dst-port=${p} action=accept comment="${T}"`)),
+    // Whoever works from the other office would otherwise lock themselves out here.
+    ...(det.connectedNet ? [c(`/ip firewall filter add chain=input src-address=${det.connectedNet} ipsec-policy=in,ipsec action=accept comment="${T}"`)] : []),
     c(`/ip firewall filter add chain=input in-interface-list=WAN action=drop comment="${T}"`),
+    // Same as MikroTik's own default firewall: traffic of an office VPN is not "from the internet".
+    c(`/ip firewall filter add chain=forward ipsec-policy=in,ipsec action=accept comment="${T}"`),
+    c(`/ip firewall filter add chain=forward ipsec-policy=out,ipsec action=accept comment="${T}"`),
     c(`/ip firewall filter add chain=forward connection-state=established,related,untracked action=accept comment="${T}"`),
     c(`/ip firewall filter add chain=forward connection-state=invalid action=drop comment="${T}"`),
     c(`/ip firewall filter add chain=forward connection-state=new connection-nat-state=!dstnat in-interface-list=WAN action=drop comment="${T}"`),
@@ -5365,7 +5418,11 @@ function buildSetupPlan(input, det) {
   const routerIp = intToIp(lc.ip);
   const lanAddr = `${routerIp}/${lc.prefix}`;
   const sameAddr = det.lan.existing.includes(lanAddr);
-  if (!sameAddr) lanCmds.push(c(`/ip address add address=${lanAddr} interface="${rosEscape(bridge)}" comment="${T}-lan"`, { okIf: EXISTS }));
+  // A port that has this address itself: move it. With the address on both, removing one makes the router lose it completely.
+  const addrsOf = (p) => (det.ports.find(x => x.name === p) || {}).addresses || [];
+  const holder = sameAddr ? null : lanPorts.find(p => addrsOf(p).includes(lanAddr));
+  if (holder) lanCmds.push(c(`/ip address set [find address="${lanAddr}" interface="${rosEscape(holder)}"] interface="${rosEscape(bridge)}" comment="${T}-lan"`));
+  else if (!sameAddr) lanCmds.push(c(`/ip address add address=${lanAddr} interface="${rosEscape(bridge)}" comment="${T}-lan"`, { okIf: EXISTS }));
   lanCmds.push(
     c(`/ip dhcp-server remove [find interface="${rosEscape(bridge)}"]`),
     c('/ip dhcp-server remove [find name="lan-dhcp"]'),
@@ -5395,17 +5452,17 @@ function buildSetupPlan(input, det) {
       c(`/interface list member add list=WAN interface=pppoe-wan comment="${T}"`, { okIf: EXISTS }),
     );
   } else {
-    wanCmds.push(
-      c(`/ip address add address=${intToIp(wanStatic.ip)}/${wanStatic.prefix} interface="${rosEscape(wanIface)}" comment="${T}-wan"`),
-      c(`/ip route add dst-address=0.0.0.0/0 gateway=${wan.staticGateway} comment="${T}"`),
-    );
+    // The line may have been set up by hand already: the router refuses the same address twice.
+    const address = `${intToIp(wanStatic.ip)}/${wanStatic.prefix}`, has = det.ports.find(p => p.name === wanIface).addresses.includes(address);
+    wanCmds.push(c(`/ip address add address=${address} interface="${rosEscape(wanIface)}" comment="${T}-wan"`, has ? { okIf: EXISTS } : {}));
+    if (!(det.defaultGateways || []).includes(wan.staticGateway)) wanCmds.push(c(`/ip route add dst-address=0.0.0.0/0 gateway=${wan.staticGateway} comment="${T}"`));
   }
   const wanLabel = { dhcp: 'automatic (DHCP)', pppoe: 'username & password (PPPoE)', static: 'fixed IP' }[wanType];
   steps.push({ id: 'wan', title: `Connect to the internet on ${wanIface} — ${wanLabel}`, cmds: wanCmds });
 
   steps.push({ id: 'nat', title: 'Share the internet connection with all devices', cmds: [
     c(`/ip firewall nat remove [find comment="${T}"]`),
-    c(`/ip firewall nat add chain=srcnat out-interface-list=WAN action=masquerade comment="${T}"`),
+    c(`/ip firewall nat add chain=srcnat out-interface-list=WAN action=masquerade ipsec-policy=out,none comment="${T}"`), // "out,none": traffic for an office VPN keeps its address
   ]});
 
   const servers = DNS_PRESETS[dnsKey].servers;
@@ -5428,16 +5485,16 @@ function buildSetupPlan(input, det) {
   ]});
 
   // Remove the old home address last: if you're connected through it, this is where you'd lose the connection
+  // Another address of the same network on a port counts too: two places with one network would share its traffic.
   let reconnectAt = null;
-  if (!sameAddr) {
-    const old = det.lan.existing.filter(a => a !== lanAddr);
-    if (old.length) {
-      steps.push({ id: 'oldlan', title: 'Remove the old home network address', deferred: true, cmds:
-        old.map(a => c(`/ip address remove [find address="${a}" interface="${rosEscape(bridge)}"]`)) });
-      if (old.some(a => a.split('/')[0] === det.sessionHost)) {
-        reconnectAt = routerIp;
-        warnings.push(`The router's address changes from ${det.sessionHost} to ${routerIp}. Your devices will get new addresses within a minute; then log in again using ${routerIp}.`);
-      }
+  const onPort = (p) => addrsOf(p).filter(a => { const x = parseCidr(a); return x && a !== lanAddr && x.net <= lc.bcast && lc.net <= x.bcast; }).map(a => [p, a]);
+  const old = [...(sameAddr ? [] : det.lan.existing.map(a => [bridge, a])), ...lanPorts.flatMap(onPort)];
+  if (old.length) {
+    steps.push({ id: 'oldlan', title: 'Remove the old home network address', deferred: true, cmds:
+      old.map(([i, a]) => c(`/ip address remove [find address="${a}" interface="${rosEscape(i)}"]`)) });
+    if (routerIp !== det.sessionHost && old.some(([, a]) => a.split('/')[0] === det.sessionHost)) {
+      reconnectAt = routerIp;
+      warnings.push(`The router's address changes from ${det.sessionHost} to ${routerIp}. Your devices will get new addresses within a minute; then log in again using ${routerIp}.`);
     }
   }
   if (newPassword) warnings.push('After the password changes, use the new password next time you log in.');
@@ -5621,12 +5678,14 @@ app.post('/api/devices/rename', setupGuard(async (req, res, conn) => {
 async function runHealthChecks(conn, session) {
   const checks = [];
   const add = (c) => checks.push(c);
-  const [wan, filter, services, members, files] = await Promise.all([
+  const [wan, filter, services, members, files, nat, policies] = await Promise.all([
     fetchWanStatus(conn).catch(() => []),
     rosPrintSafe(conn, '/ip firewall filter'),
     rosPrintSafe(conn, '/ip service'),
     rosPrintSafe(conn, '/interface list member'),
     rosPrintSafe(conn, '/file'),
+    rosPrintSafe(conn, '/ip firewall nat'),
+    rosPrintSafe(conn, '/ip ipsec policy'),
   ]);
 
   // 1. Internet
@@ -5648,6 +5707,18 @@ async function runHealthChecks(conn, session) {
     fixLabel: 'Turn on protection',
     warning: wanListSet && session && ipv4Re.test(session.host) && !isPrivateIp(ipToInt(session.host)) ? 'You seem to be connected from the internet. After this, you\'ll need to be at home (or on a VPN) to log in.' : undefined,
   });
+
+  // An office VPN needs its traffic left alone by internet sharing
+  const offices = officePolicies(policies).filter(p => !p.disabled);
+  if (offices.length) {
+    const bad = natProblems(nat, offices, new Set((wan || []).map(w => w.name)));
+    if (bad.length) add({
+      id: 'vpn-nat', status: 'warn', title: 'Internet sharing can break your office VPN',
+      detail: `${bad.length === 1 ? 'A masquerade rule changes' : `${bad.length} masquerade rules change`} the sender address of traffic to ${[...new Set(offices.map(p => p.dst))].join(', ')}, so it can miss the VPN. The fix adds "ipsec-policy=out,none" to ${bad.length === 1 ? 'that rule' : 'those rules'}; internet sharing stays on.`,
+      fix: 'vpn-nat', fixLabel: 'Leave VPN traffic alone',
+    });
+    else add({ id: 'vpn-nat', status: 'ok', title: 'Internet sharing leaves your office VPN alone', detail: `Traffic to ${[...new Set(offices.map(p => p.dst))].join(', ')} keeps its own address.` });
+  }
 
   // 3. Services that send passwords unencrypted
   const usingApi = session && session.connectionType === 'api';
@@ -5695,6 +5766,11 @@ app.post('/api/health-check/fix', setupGuard(async (req, res, conn, session, ses
   } else if (id === 'services') {
     const usingApi = session.connectionType === 'api';
     cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}` }));
+  } else if (id === 'vpn-nat') {
+    const [wan, nat, policies] = await Promise.all([fetchWanStatus(conn), rosPrintWithIds(conn, '/ip firewall nat'), rosPrintSafe(conn, '/ip ipsec policy')]);
+    const bad = natProblems(nat, officePolicies(policies), new Set(wan.map(w => w.name)));
+    if (bad.some(r => !r.id)) throw conflict('The NAT rules changed while XploBox was reading them. Try again.');
+    cmds = bad.map(r => ({ cmd: `/ip firewall nat set ${r.id} ipsec-policy=out,none`, show: `/ip firewall nat set ${r.id} ipsec-policy=out,none` }));
   } else if (id === 'backup') {
     cmds = [safetyBackupItem(`xplobox-${backupStamp()}`, isMac(conn))];
   } else {

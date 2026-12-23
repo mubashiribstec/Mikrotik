@@ -92,6 +92,29 @@ The biggest step so far: XploBox now runs against **real RouterOS** (MikroTik's 
 
 All of these are tests now. The Urdu texts were written by an AI and not read by a native speaker.
 
+## Round 7: a router with an office VPN, 2.4.0 (23 Dec 2026)
+
+Two real RouterOS routers joined by three internet lines and an IPsec tunnel (`test/chr/vpn-lab.sh`), on RouterOS 7 (newest, 7.16.2) and 6.49.18. Every button that can touch the VPN was pressed while a PC downloaded through the tunnel.
+
+| Tried | Found |
+|---|---|
+| Quick Setup, load balancing and Internet per PC with a tunnel on | XploBox's own internet sharing rule changed the sender address, and the VPN stopped. All rules now leave IPsec alone; the home screen finds and repairs hand-made ones |
+| The recommended protection | The other office could no longer reach anything here |
+| Load balancing | Part of the traffic for the other office went to the internet |
+| Another line for a tunnel, with a route of the owner to the same address | The choice did nothing: RouterOS kept using the owner's route (RouterOS 6) or both (RouterOS 7) |
+| Quick Setup when the fixed address is already set | Stopped halfway |
+| Quick Setup when the port of the PC already has the home address itself | A mistake made in this round and found by the older lab: the address was added to the bridge and then removed from the port, and RouterOS lost it completely. Nobody could reach the router any more. It was never in a release. The address is now moved in one step |
+| FastTrack together with the VPN | Works, but downloads took 13 seconds instead of 2 on RouterOS 7.16.2. The new feature puts accept rules before FastTrack |
+| Two suspected faults: removing old rules hits the tunnel; a restart loses the choice | Not true |
+| A switching script made by hand, with a timer without the right `policy` | It never switches by itself: RouterOS forgets its `:global` counters after every run, on all three versions. With the right it works |
+| The new feature over the API | Set-up failed and was taken back: a real router has no `dynamic` property on scripts and log lines, so the question "not dynamic" found nothing. The mock router was too friendly and is now as strict |
+| History on RouterOS 7 | Empty: the log can't be printed in the short form. And RouterOS logs the script itself, which looked like messages of the script |
+| Removing it in the browser | Asked twice |
+| The first second after setting up | "Does not answer", while the tunnel was still connecting. Setting up now waits for the first answer, and says so when there is none |
+| A cut line, seen from the other office | On RouterOS 7 it refuses the new tunnel until it has dropped the old one. The VPN then needed up to 82 seconds. The script now starts the tunnel again itself: back after about 25 seconds on all three versions, with a check every 10 seconds and DPD at 10 seconds × 3 in the other office |
+| A second set-up after a removal | Still showed the test results of the first |
+| Internet sharing off and on (only possible through the API) | Also switched on rules that the owner had switched off |
+
 ## Windows build
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.

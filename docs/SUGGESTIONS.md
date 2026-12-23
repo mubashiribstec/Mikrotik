@@ -63,6 +63,8 @@ Ranked by impact against effort. **In scope** items are being done in this round
 
 Since 2.3.0 GitHub runs XploBox against MikroTik's virtual router (CHR) with a PC behind it, on RouterOS 7.25.3, 7.16.2 and 6.49.18 (`test/chr/`). Proven there: login by SSH, API and **MAC address**; Quick Setup on a blank router; every screen; pause; bedtime at its real start time; website and service blocking; line failure, backup line, return and the alerts; load balancing on and off; guest network; data use (compared with a known download); speed test; safe undo, also when locked out; and RouterOS accepting every other change.
 
+Since 2.4.0 a second lab has **two** routers with three lines and a real IPsec tunnel (IKEv1 with a shared key) between them. Proven there, on the same three versions: every other feature leaves the tunnel working; the router moves the VPN to the next line when a line is cut, when the other office can't be reached and when all lines were gone; switching by hand and in WinBox; the return at night; the test of all tunnels; taking over from a hand-made script; and removal without a trace.
+
 A virtual router has no Wi-Fi, no LTE and no MikroTik hardware. Not proven yet:
 
 ### UNVERIFIED-NEEDS-ROUTER
@@ -85,6 +87,9 @@ A virtual router has no Wi-Fi, no LTE and no MikroTik hardware. Not proven yet:
 | 21 | How well small free models follow the plan format. A wrong format is refused, never guessed |
 | 21 | Windows key protection (DPAPI) runs only on Windows: covered by the Windows CI job, not by a local run |
 | 21 | `/export hide-sensitive` on RouterOS 6 and plain `/export` on 7 leave out every password (Wi-Fi, PPP, WireGuard) |
+| Office VPN | IKEv2, certificates, and another make of router in the other office. The lab uses RouterOS on both sides, IKEv1 and a shared key |
+| Office VPN | Lines that get their address by DHCP or PPPoE (the script reads the current gateway of a DHCP line; the lab has fixed addresses) |
+| Office VPN | Lines behind the provider's NAT (tunnel through UDP 4500), and speed with IPsec on real hardware |
 | Lines | How failover behaves with a real provider's slow or half-working line (a line that stops completely is proven) |
 | Lines | The DHCP client script (`$bound`, `$"gateway-address"`) moving the probe route when the provider changes its gateway |
 | Lines | Accept rules before FastTrack really keep marked connections out of it, for LAN devices and VPN users; speed on an RB5009 with FastTrack bypassed for those devices |

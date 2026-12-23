@@ -50,7 +50,7 @@ test('every request from the page matches a route and the fields it reads', () =
 // A translation whose English text changed in the page would silently stop working.
 test('languages: every translated text still exists in the program, with the same numbers', () => {
   const root = path.join(__dirname, '../..'), plain = (t) => t.replace(/\\(['"`])/g, '$1').replace(/&amp;/g, '&');
-  const source = plain(['xplobox-api-integrated.html', 'server-enhanced.js', 'lib/monitor.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'));
+  const source = plain(['xplobox-api-integrated.html', 'server-enhanced.js', 'lib/monitor.js', 'lib/vpn-backup.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'));
   const flat = source.replace(/\s+/g, ' ').replace(/\d+(?:[.,:]\d+)*/g, '#');
   const count = (t) => (t.match(/#/g) || []).length, bad = [];
   for (const file of fs.readdirSync(path.join(root, 'languages'))) {

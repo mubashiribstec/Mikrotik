@@ -176,7 +176,7 @@ test('item 5: multi-WAN plan for RouterOS 7 (PCC)', () => {
   // DHCP default route handled by distance, static WAN gets its own route; ether3 not in WAN list → masquerade
   assert.ok(c.includes('/ip dhcp-client set [find interface="ether1"] default-route-distance=1'));
   assert.ok(c.includes('/ip route add dst-address=0.0.0.0/0 gateway=203.0.113.1 distance=2 check-gateway=ping comment="xplobox-lb-ether3-default"'));
-  assert.ok(c.includes('/ip firewall nat add chain=srcnat out-interface=ether3 action=masquerade comment="xplobox-lb-ether3-nat"'));
+  assert.ok(c.includes('/ip firewall nat add chain=srcnat out-interface=ether3 action=masquerade ipsec-policy=out,none comment="xplobox-lb-ether3-nat"'));
   assert.ok(!c.some(x => /out-interface=ether1 action=masquerade/.test(x)), 'ether1 already covered by WAN-list masquerade');
   // netwatch has real actions
   const nw = c.find(x => x.startsWith('/tool netwatch add host=1.1.1.1'));
@@ -256,4 +256,23 @@ test('parseTerse: a comment that looks like properties', () => {
   ].join('\n'));
   assert.deepEqual(rows.map(r => [r.comment, r.name]), [['old name=pppoe gateway=1.2.3.4 line', 'ether1'], ["Mum's PC", 'ether2'], ['ping', 'n1'], ['only text', undefined]]);
   assert.equal(rows[0].gateway, '10.0.0.1'); assert.equal(rows[2].up_script, ':log info name=x');
+});
+
+test('office VPN: which sharing rules would change tunnel traffic', () => {
+  const { officePolicies, officeNets, natProblems, covers } = require('../../lib/ipsec.js');
+  const I = require('../../server-enhanced.js')._internals;
+  // exactly as RouterOS 6.49, 7.16 and 7.25 print them
+  const v6 = ' 0 T  * group=default src-address=::/0 dst-address=::/0 protocol=all proposal=default template=yes \n 1   A  peer=one tunnel=yes src-address=192.168.88.0/24 src-port=any dst-address=192.168.77.0/24 dst-port=any protocol=all action=encrypt level=require ipsec-protocols=esp sa-src-address=198.51.100.2 sa-dst-address=192.0.2.11 proposal=LAB-VPN ph2-count=1 \n';
+  const v7 = '0 T * group=default src-address=::/0 dst-address=::/0 protocol=all proposal=default template=yes\n1  A  peer=one tunnel=yes group=default src-address=192.168.88.0/24 src-port=any dst-address=192.168.77.0/24 dst-port=any protocol=all action=encrypt level=require ipsec-protocols=esp sa-src-address=198.51.100.2 sa-dst-address=192.0.2.11 proposal=LAB-VPN ph2-count=1 ph2-state=established\n2  D  peer=phone tunnel=yes src-address=0.0.0.0/0 dst-address=10.9.0.7/32 ph2-count=1 ph2-state=established\n';
+  for (const out of [v6, v7]) assert.deepEqual(officeNets(I.parseTerse(out)), ['192.168.77.0/24']);
+  const p = officePolicies(I.parseTerse(v7)), wan = new Set(['ether2']);
+  const bad = (...rules) => natProblems(rules.map((r, id) => ({ id, chain: 'srcnat', ...r })), p, wan).map(r => r.id);
+  const masq = { action: 'masquerade', out_interface_list: 'WAN' };
+  assert.deepEqual(bad(masq), [0]); assert.deepEqual(bad({ ...masq, ipsec_policy: 'out,none' }), []);
+  assert.deepEqual(bad({ action: 'accept', src_address: '192.168.88.0/24', dst_address: '192.168.0.0/16' }, masq), []); // an exception in front of it
+  assert.deepEqual(bad(masq, { action: 'accept', dst_address: '192.168.77.0/24' }), [0]); // behind it: too late
+  assert.deepEqual(bad({ action: 'accept', dst_address: '192.168.77.128/25' }, masq), [1]); // only half of the network
+  assert.deepEqual(bad({ action: 'masquerade', out_interface: 'bridge' }), []); assert.deepEqual(bad({ action: 'masquerade', out_interface: 'ether2', src_address: '10.0.0.0/8' }), []);
+  assert.deepEqual(bad({ ...masq, disabled: true }, { action: 'src-nat', out_interface: 'ether2' }), [1]);
+  assert.equal(covers('0.0.0.0/0', '1.1.1.1'), false); assert.equal(covers('192.168.0.0/16', '192.168.77.9'), true); assert.equal(covers('999.1.1.1', '1.1.1.1'), false);
 });

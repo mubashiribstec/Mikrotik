@@ -27,6 +27,8 @@ First time for the browser test: `npx playwright install chromium`.
 
 `test/chr/boot.sh <version> <folder>` starts MikroTik's virtual router (CHR, free licence, 1 Mbit/s limit per port) in QEMU with two internet lines, a home port and a free port. A "PC" in its own network namespace gets its address from it. `chr.test.js` then uses XploBox as a person would: Quick Setup on a blank router, pause, bedtime, blocking, line failure and return, load balancing, safe undo with a real restore. `probe.js` prints how RouterOS words its answers; `survey.js` calls the screens over the API and lists refused commands.
 
+`test/chr/vpn-lab.sh` starts **two** routers joined by three internet lines, for the office VPN: `vpn.test.js` checks that everything else in XploBox leaves an IPsec tunnel alone, and `vpn-backup.test.js` really cuts lines and waits until the router has moved the VPN. Only example addresses are used there; keep it that way, this repository is public.
+
 The workflow runs the newest stable RouterOS, 7.16.2 and 6.49.18 on every push that changes code. It needs Linux with KVM, `sudo` and access to `download.mikrotik.com`.
 
 ## The Windows program

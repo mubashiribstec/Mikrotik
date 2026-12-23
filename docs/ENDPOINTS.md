@@ -95,6 +95,11 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/devices/schedule` | mac → mac, from/to → HH:MM, days → known names, remove → bool | all or nothing: rules are removed when a step fails |
 | `POST /api/access-repair/remove-rule` | none | removes only `xplobox-repair` firewall rules |
 | `POST /api/internet-lines/remove-all` | none | removes only `xplobox-line` items |
+| `POST /api/vpn-backup/preview`, `/apply` | tunnels[].peer → must be a tunnel the router has now, .line → one of the router's own lines, checks[] → IPv4 inside the VPN's networks (1–4), every/fails → oneOf, back → HH:MM or empty, name → ≤40, printable; allowIn/auto → only `true` counts | preview changes nothing; apply undoes every step when one fails |
+| `POST /api/vpn-backup/switch`, `/auto`, `/test` | id → must exist on the router, peer → one of its tunnels, on → boolean | switch says whether the other office answered; 409 while a test runs |
+| `POST /api/vpn-backup/settings` | like preview | the old script is put back when a step fails |
+| `POST /api/vpn-backup/remove` | id → must exist on the router | puts everything back as it was |
+| `POST /api/vpn-backup/add-tunnel` | like → existing tunnel, name → `[A-Za-z0-9._-]`, remote → IPv4, line → one of the router's own lines, secret → 8–128, no control characters | the tunnel is removed again when its key is refused |
 | `POST /api/internet-lines/label` | name → name (existing interface), label → text (≤40) | |
 | `POST /api/wan/apply-lb` etc. | names and weights only | plan with rollback (item 5) |
 | `POST /api/devices/pause`, `/rename` | mac → mac, ip → ipv4, name → text (≤60) | |

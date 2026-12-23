@@ -240,6 +240,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   };
 
   function printRows(menu, rows, rest) {
+    if (menu === '/log' && rest.includes('terse')) return 'expected end of command (line 1 column 12)\n'; // a real log can't be printed that way
     let list = rows.map((r, i) => ({ r, i }));
     const w = rest.indexOf('where');
     if (w !== -1) {
@@ -298,6 +299,20 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     for (const r of list) r._flags = best.get(key(r)) === r ? 'As' : 's';
   }
 
+  // "Use this tunnel now" (lib/vpn-backup.js): what the script on a real router does with it.
+  // config._vpnDead = ['two'] → the other office doesn't answer through that tunnel.
+  function vpnOrder(name) {
+    const timer = config['/system scheduler'].find(r => r.name === name); if (!timer) return;
+    config['/system scheduler'] = config['/system scheduler'].filter(r => r !== timer);
+    const [, id, n] = /:global xbv(\d+)W (\d+);/.exec(timer['on-event']), script = config['/system script'].find(r => r.name === `xplobox-vpn-${id}`); if (!script) return;
+    const t = JSON.parse(script.source.split('\n')[0].replace('# xplobox-vpn ', '')).tunnels, to = t[n - 1];
+    for (const p of config['/ip ipsec peer']) if (t.some(x => x.peer === p.name)) p._flags = p.name === to.peer ? '' : 'X';
+    for (const r of config['/ip route']) if (r.comment === `xplobox-vpn:${id}:rt:${to.remote}`) r.gateway = to.gw;
+    for (const p of config['/ip ipsec policy']) if (p.comment === `xplobox-vpn:${id}`) Object.assign(p, { peer: to.peer, proposal: to.prop });
+    config['/log'].push({ time: '10:10:10', topics: 'script,warning', message: `XploBox office VPN ${id}: now through ${to.peer} on ${to.line}` });
+  }
+  const vpnSilent = (ip) => (config['/ip ipsec policy'] || []).some(p => /^192\.168\.77\./.test(ip) && String(p['dst-address']).startsWith('192.168.77.') && !/X/.test(p._flags || '') && (config._vpnDead || []).includes(p.peer));
+
   // What a scheduler does when its time comes. A backup it loads puts every setting back and restarts the router.
   let reboot = () => {};
   function fire(name) {
@@ -345,7 +360,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     }
     if (/^\/system backup save/.test(c)) return 'failure: mock does not know these backup options\n';
     const ping = c.match(/^\/ping address=(\S+)/);
-    if (ping && (config._dead || []).includes(ping[1])) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 ' + ping[1] + '                                                        timeout\n    sent=3 received=0 packet-loss=100%\n';
+    if (ping && ((config._dead || []).includes(ping[1]) || vpnSilent(ping[1]))) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 ' + ping[1] + '                                                        timeout\n    sent=3 received=0 packet-loss=100%\n';
     if (ping) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
     const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
     if (res) {
@@ -419,7 +434,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
           row['listen-port'] = row['listen-port'] || '51820';
         }
         if (menu === '/interface wireguard peers' && rows.some(r => r['public-key'] === props['public-key'])) return 'failure: peer with such public key already exists\n';
-        if (props.disabled === 'yes') { row._flags = 'X'; delete row.disabled; }
+        if (props.disabled === 'yes') row._flags = 'X';
+        delete row.disabled; // shown as a flag, never as a value
         if ('place-before' in props) {
           const pb = String(props['place-before']);
           const at = /^\*/.test(pb) ? rows.findIndex(r => idOf(r) === pb.toUpperCase()) : parseInt(pb, 10);
@@ -428,6 +444,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
           if ((rows[at]._flags || '').includes('D')) return 'failure: can not place before a builtin rule\n';
           rows.splice(at, 0, row);
         } else rows.push(row);
+        if (menu === '/system scheduler' && /^xplobox-vpn-\d+-now$/.test(row.name)) setTimeout(() => vpnOrder(row.name), 60);
         return '';
       }
       case 'set': case 'enable': case 'disable': case 'unset': {
@@ -544,10 +561,15 @@ function apiAnswer(router, words) {
   if (action === 'print') {
     if (!router.config[menu]) { const t = router.run(`${menu} print`); return { rows: t ? [Object.fromEntries(t.split('\n').filter(l => l.includes(':')).map(l => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]))] : [] }; }
     router.run(`${menu} print`);
-    const flags = { disabled: 'X', dynamic: 'D', running: 'R', active: 'A' };
+    // Like the real API: some menus have no such property, and then no comparison with it is true.
+    const flags = { disabled: 'X', ...(/^\/(system|log|file|user|tool netwatch|ppp secret)/.test(menu) ? {} : { dynamic: 'D' }), running: 'R', active: 'A' };
     const rows = router.config[menu].map(r => ({ '.id': router.idOf(r), ...Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith('_'))), ...Object.fromEntries((r._bare || []).map(b => [b, ''])), ...Object.fromEntries(Object.entries(flags).map(([k, f]) => [k, String((r._flags || '').includes(f))])) }));
-    const q = words.slice(1).filter(w => w.startsWith('?')).map(w => w.slice(1).replace(/^=/, '')).map(w => [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)]);
-    return { rows: rows.filter(r => q.every(([k, v]) => String(r[k] ?? '') === v)) };
+    const q = words.slice(1).filter(w => w.startsWith('?')).map(w => w.slice(1).replace(/^=/, '')), matches = (r) => {
+      const stack = [];
+      for (const w of q) { if (w === '#!') { stack.push(!stack.pop()); continue; } const eq = w.indexOf('='), k = w.slice(0, eq); stack.push(r[k] !== undefined && r[k] !== '' && String(r[k]) === w.slice(eq + 1)); }
+      return stack.every(Boolean);
+    };
+    return { rows: rows.filter(matches) };
   }
   const cmd = [menu, action, ...args.map(([k, v]) => k === '.id' ? v : BARE.includes(k) && v === '' ? k : `${k}="${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)].join(' ');
   const out = router.run(cmd);
@@ -622,7 +644,30 @@ function officeRouter(c) {
   c['/interface l2tp-client'] = [{ name: 'l2tp-hq', 'connect-to': 'vpn.example.com' }];
 }
 
-module.exports = { startMockRouter, startMockApi, officeRouter, tokenize };
+// An office with three lines (fixed addresses) and three IPsec tunnels to another office, the
+// first one in use. Tunnels one and three end at the same address. Example addresses only.
+const VPN_LINES = [['ether1', '198.51.100.2', '198.51.100.1', 'Fiber'], ['ether3', '203.0.113.2', '203.0.113.1', 'Cable'], ['ether4', '198.51.100.66', '198.51.100.65', 'Radio']];
+function vpnRouter(c) {
+  const wan = VPN_LINES.map(l => l[0]);
+  c['/interface bridge port'] = c['/interface bridge port'].filter(p => !wan.includes(p.interface));
+  c['/ip dhcp-client'] = []; c['/interface pppoe-client'] = [];
+  c['/ip address'] = [{ address: '192.168.88.1/24', network: '192.168.88.0', interface: 'bridge' }, ...VPN_LINES.map(([i, ip]) => ({ address: `${ip}/29`, network: ip.replace(/\d+$/, n => String(n & 248)), interface: i }))];
+  c['/ip route'] = [...VPN_LINES.map(([i, , gw], n) => ({ 'dst-address': '0.0.0.0/0', gateway: gw, 'immediate-gw': `${gw}%${i}`, distance: String(n + 1), 'check-gateway': 'ping' })), { 'dst-address': '192.0.2.11/32', gateway: '198.51.100.1', distance: '1', comment: 'old route A' }];
+  c['/interface list member'] = [{ list: 'LAN', interface: 'bridge' }, ...wan.map(i => ({ list: 'WAN', interface: i }))];
+  for (const [i, , , comment] of VPN_LINES) Object.assign(c['/interface'].find(x => x.name === i), { _flags: 'R', comment });
+  c['/ip firewall nat'] = [{ chain: 'srcnat', action: 'masquerade', 'out-interface-list': 'WAN', 'ipsec-policy': 'out,none' }];
+  const peer = (name, address, n, x) => ({ ...(x ? { _flags: 'X' } : {}), name, address: `${address}/32`, 'local-address': VPN_LINES[n][1], profile: 'office', 'exchange-mode': 'aggressive', 'send-initial-contact': 'yes' });
+  c['/ip ipsec peer'] = [peer('one', '192.0.2.11', 0), peer('two', '192.0.2.22', 1, true), peer('three', '192.0.2.11', 2, true)];
+  c['/ip ipsec identity'] = ['one', 'two', 'three'].map(p => ({ peer: p, 'auth-method': 'pre-shared-key', secret: `Mock-key-of-${p}`, 'generate-policy': 'no' }));
+  c['/ip ipsec profile'] = [{ _flags: '*', name: 'default' }, { name: 'office', 'hash-algorithm': 'sha256', 'enc-algorithm': 'aes-256', 'dh-group': 'modp2048', 'dpd-interval': '10s', 'dpd-maximum-failures': '3' }];
+  c['/ip ipsec proposal'] = [{ _flags: '*', name: 'default' }, { name: 'office', 'auth-algorithms': 'sha256', 'enc-algorithms': 'aes-256-cbc', 'pfs-group': 'modp2048' }];
+  c['/ip ipsec policy'] = [{ _flags: 'T*', group: 'default', 'src-address': '::/0', 'dst-address': '::/0', protocol: 'all', proposal: 'default', template: 'yes' },
+    { _flags: 'A', peer: 'one', tunnel: 'yes', 'src-address': '192.168.88.0/24', 'src-port': 'any', 'dst-address': '192.168.77.0/24', 'dst-port': 'any', protocol: 'all', action: 'encrypt', level: 'require', 'ipsec-protocols': 'esp', proposal: 'office', 'ph2-count': '1', 'ph2-state': 'established' }];
+  c['/ip ipsec active-peers'] = [{ 'local-address': '198.51.100.2', 'remote-address': '192.0.2.11', state: 'established', side: 'initiator', uptime: '2h3m', 'ph2-total': '1' }];
+  c['/ip ipsec installed-sa'] = []; c['/system script'] = []; c['/system script environment'] = [];
+}
+
+module.exports = { startMockRouter, startMockApi, officeRouter, vpnRouter, tokenize };
 
 if (require.main === module) {
   const port = parseInt(process.argv[2], 10) || 2222;

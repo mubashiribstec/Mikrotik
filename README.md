@@ -14,7 +14,8 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**.
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
 - **Internet per PC**: with two or more internet lines, choose for every PC which line it uses and which one takes over when that line fails. One click switches a PC to another line. The same works for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds, such as IPsec. [How it works](#internet-per-pc-details).
-- **Internet quality and alerts**: see how well each internet line worked in the last day, week or month, test its speed, and get a Telegram message (or webhook) when a line fails, switches to the backup or comes back, or when an unknown device joins. [How it works](#alerts-quality-and-data-use-details).
+- **Office VPN with automatic backup**: when two offices are linked by IPsec and this office has two or more internet lines, the router checks the other office and moves the VPN to the next line by itself. Set it up with a preview, test every tunnel, and switch by hand with one click. [How it works](#office-vpn-details).
+- **Internet quality and alerts**: see how well each internet line worked in the last day, week or month, test its speed, and get a Telegram message (or webhook) when a line or an office VPN fails, switches to the backup or comes back, or when an unknown device joins. [How it works](#alerts-quality-and-data-use-details).
 - **Data use**: how much internet each device used today and this month, with an optional monthly limit that tells you or pauses the device.
 - **Bedtime**: no internet for one device between two times, on the days you choose. The router does it, so it also works when XploBox is closed.
 - **Safe undo**: after a risky change you have 5 minutes to press **Keep the change**. If you don't, or if the change locked you out, the router puts the old settings back by itself. [How it works](#safe-undo-details).
@@ -156,6 +157,24 @@ Open **Internet per PC** (Expert mode: **Internet Lines**). Every internet line 
 - **Port forwards** are answered through the line they came in on.
 - The ping addresses are public DNS servers (Cloudflare, Quad9, AdGuard, OpenDNS and similar). While the feature is on, each one is reached only through its own line.
 
+## Office VPN: details
+
+Open **Office VPN**. It is for an IPsec tunnel between this office and another one, with one tunnel ("peer") per internet line. Only one tunnel is on at a time.
+
+1. **Set up the backup** lists the tunnels XploBox found that go to the same office. Put them in the order you want, and give one or two devices in the other office that are always on.
+2. **Show what will change** lists every command first. Nothing is changed before you agree, and **Safe undo** can take it back.
+3. **Test all tunnels** uses every tunnel for a moment and tells which ones work. Do it when nobody needs the VPN.
+4. Switch **Switch automatically** on. The router checks the other office every 10 to 60 seconds. After 2 to 5 failed checks it uses the next tunnel whose internet line answers. It can go back to the first tunnel at night.
+
+The checking is done by a script and a timer on the router, so it also works while XploBox is closed. You can still switch in WinBox: the script notices and follows. **Remove** puts the VPN back exactly as it was.
+
+Good to know:
+
+- The other office's router needs every tunnel too: your address on each line, the key and the networks. **Add a tunnel** copies the settings of a tunnel that works, on this side only.
+- After a cut line, the other office also has to notice that the old tunnel is dead. In its IPsec **profile**, set DPD to 10 seconds and 3 failures; with long times there, the change can take minutes.
+- A switching script of your own is found and explained. If you let XploBox take over, yours is switched off, not deleted. A common mistake in such scripts: the timer has no `policy` right, so the router forgets the script's counters after every run and it never switches by itself.
+- Setting up needs a normal login (SSH or API). Switching also works over a MAC address connection.
+
 ## Safe undo: details
 
 It is on unless you switch it off in **Settings → General**.
@@ -257,6 +276,10 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 <tr>
 <td><img src="screenshots/26-internet-per-pc.png" width="420"/><br><sub>Internet per PC: line and backup</sub></td>
 <td><img src="screenshots/06-wan.png" width="420"/><br><sub>WAN and load balancing</sub></td>
+</tr>
+<tr>
+<td><img src="screenshots/27-office-vpn.png" width="420"/><br><sub>Office VPN: a backup tunnel per internet line</sub></td>
+<td></td>
 </tr>
 <tr>
 <td><img src="screenshots/25-guest-network.png" width="420"/><br><sub>Guest network</sub></td>

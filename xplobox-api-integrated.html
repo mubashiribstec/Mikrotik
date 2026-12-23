@@ -319,6 +319,7 @@ const DialogHost = () => {
 const CONFIRM_RULES = [
   { re: /\/interfaces\/reset-mac$/, title: 'Reset MAC address?', msg: 'The interface gets its factory MAC address back. Devices that rely on the current MAC (for example your ISP) may need to relearn it.', ok: 'Reset' },
   { re: /\/access\/remove$/,        title: 'Remove all access rules?', msg: 'All router services become reachable from every address that the firewall allows.', ok: 'Remove all' },
+  { re: /\/vpn-backup\/remove$/,     title: 'Remove the backup?', msg: 'Automatic switching stops, and the VPN is set up again as it was before XploBox. The tunnels themselves stay.', ok: 'Remove' },
   { re: /\/remove(-recipe)?$/,      title: 'Remove from the router?', msg: 'This deletes it from your MikroTik. A backup can bring it back.', ok: 'Remove' },
 ];
 
@@ -760,6 +761,8 @@ const API = {
   getBedtimes(sessionId) { return this.call(sessionId, '/api/devices/schedules'); },
   setBedtime(sessionId, body) { return this.call(sessionId, '/api/devices/schedule', { method: 'POST', body: JSON.stringify(body) }); },
   getSummary(sessionId) { return this.call(sessionId, '/api/summary'); },
+  getOfficeVpn(sessionId) { return this.call(sessionId, '/api/vpn-backup'); },
+  officeVpn(sessionId, what, body) { return this.call(sessionId, `/api/vpn-backup/${what}`, { method: 'POST', body: JSON.stringify(body) }); },
   labelInternetLine(sessionId, name, label) { return this.call(sessionId, '/api/internet-lines/label', { method: 'POST', body: JSON.stringify({ name, label }) }); },
 
   async reserveDhcpIp(sessionId, mac, ip) {
@@ -1294,6 +1297,7 @@ const NAV_ITEMS = [
   { label: 'VLANs',            page: 'VLANs',        sub: 'virtual · 802.1q',      icon: 'M2 4h12M2 8h12M2 12h12M5 2v12M9 2v12M13 2v12' },
   { label: 'WAN & Load Balance',page: 'WAN',          sub: 'pcc · nth · failover',  icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c-2 3-2 7 0 12' },
   { label: 'Internet Lines',    page: 'Lines',        sub: 'wan per device · vpn',  icon: 'M2 4h4c3 0 3 8 6 8h2M2 12h4c1.200 0 1.900-1.200 2.500-2.700M9.500 6.500C10 5 10.800 4 12 4h2M12 2l2 2-2 2M12 10l2 2-2 2', simple: ['Internet per PC', 'pick line and backup'] },
+  { label: 'Office VPN',        page: 'OfficeVpn',    sub: 'ipsec · backup line',   icon: 'M1 14V6h5v8M10 14V6h5v8M1 14h14M3.500 3h9M10.500 1l2 2-2 2M5.500 1l-2 2 2 2', simple: ['Office VPN', 'backup for the link to another office'] },
   { label: 'Internet Quality',  page: 'Quality',      sub: 'history · speed · alerts', icon: 'M1 14h14M3 11V8M6.500 11V5M10 11V7M13.500 11V2', simple: ['Internet quality', 'failures · speed · alerts'] },
   { label: 'Data Use',          page: 'Usage',        sub: 'per device · limits',   icon: 'M8 2v8M5 7l3 3 3-3M2 13h12', simple: ['Data use', 'who uses how much'] },
   { label: 'Firewall',          page: 'Firewall',     sub: 'rules · L7 · NAT',      icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z', simple: ['Block websites', 'parental controls'] },
@@ -7186,7 +7190,7 @@ const SETTINGS_NAV = [
 // ========== NOTIFICATIONS PANEL ==========
 
 const NotificationsPanel = ({ sessionId }) => {
-  const [cfg, setCfg] = React.useState({ type:'none', telegram:{token:'',chatId:''}, webhook:{url:''}, thresholds:{cpu:90,memory:95}, events:{wanDown:true,newDevice:true,dataLimit:true,cpuHigh:true,memHigh:true} });
+  const [cfg, setCfg] = React.useState({ type:'none', telegram:{token:'',chatId:''}, webhook:{url:''}, thresholds:{cpu:90,memory:95}, events:{wanDown:true,vpn:true,newDevice:true,dataLimit:true,cpuHigh:true,memHigh:true} });
   const [saving, setSaving] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
   const [msg, setMsg] = React.useState('');
@@ -7262,7 +7266,7 @@ const NotificationsPanel = ({ sessionId }) => {
           </div>
           <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16, marginBottom: 14 }}>
             <div style={{ fontSize: 11, color: C.textMuted, fontWeight: 600, marginBottom: 10 }}>EVENTS</div>
-            {[['wanDown','Internet line fails, switches or comes back'],['newDevice','A new device joins the network'],['dataLimit','A device reaches its data limit'],['cpuHigh','Processor is very busy'],['memHigh','Memory is almost full']].map(([k,l]) => (
+            {[['wanDown','Internet line fails, switches or comes back'],['vpn','The VPN to another office fails, switches or works again'],['newDevice','A new device joins the network'],['dataLimit','A device reaches its data limit'],['cpuHigh','Processor is very busy'],['memHigh','Memory is almost full']].map(([k,l]) => (
               <label key={k} style={{ display:'flex', alignItems:'center', gap:10, marginBottom:8, cursor:'pointer', fontSize:13 }}>
                 <input type="checkbox" checked={!!cfg.events[k]} onChange={e => setCfg(c => ({...c, events:{...c.events, [k]:e.target.checked}}))} />
                 {l}
@@ -7513,6 +7517,278 @@ const AModal = ({ title, sub, onClose, onSubmit, children, footer, width = 380 }
   );
 };
 const ASubmit = ({ children, disabled }) => <button type="submit" disabled={disabled} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: A.accent, color: '#fff', fontWeight: 600, fontSize: 13, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 }}>{children}</button>;
+
+// ========== OFFICE VPN ==========
+// The link to another office, with one tunnel per internet line. The router checks it and moves
+// to the next tunnel by itself (lib/vpn-backup.js); this page sets that up and shows it.
+const VPN_LOG = /^(now through|works through|no answer from the other office through|could not switch completely to) (.+)$/;
+const OfficeVpnScreen = ({ sessionId, onNavigate }) => {
+  const mobile = useIsMobile();
+  const [data, setData]   = React.useState(null);
+  const [error, setError] = React.useState('');
+  const [busy, setBusy]   = React.useState('');
+  const [form, setForm]   = React.useState(null); // a new set-up being filled in
+  const [plan, setPlan]   = React.useState(null); // what it would change
+  const [edit, setEdit]   = React.useState(null); // settings of an existing one
+  const [add, setAdd]     = React.useState(null); // one more tunnel
+
+  const load = React.useCallback(async () => {
+    try { setData(await API.getOfficeVpn(sessionId)); setError(''); }
+    catch (e) { setError(e.message); }
+  }, [sessionId]);
+  const testing = !!(data && data.groups.some(g => g.test && g.test.running));
+  React.useEffect(() => { load(); const iv = setInterval(load, testing ? 3000 : 12000); return () => clearInterval(iv); }, [load, testing]);
+
+  if (!data) return <div style={{ flex: 1, padding: 20 }}>{error ? <AAlert tone="error">{error}</AAlert> : <><ASkeleton height={70} /><div style={{ height: 10 }} /><ASkeleton height={220} /></>}</div>;
+
+  const title = (name) => { const l = data.lines.find(x => x.name === name); return l && l.label ? l.label : name; };
+  const run = async (key, fn, after) => {
+    setBusy(key);
+    try { const r = await fn(); UI.toast(r.message, r.ok === false ? 'warn' : 'good'); if (after) after(r); await load(); }
+    catch (e) { UI.toast(e.message, 'bad'); }
+    setBusy('');
+  };
+  const hint = { fontSize: 12, color: A.textFaint, lineHeight: 1.5 };
+  const names = (list) => <span translate="no">{list.join(', ')}</span>;
+
+  // ----- one office VPN that is looked after -----
+  const Group = (g) => {
+    const cur = g.tunnels.find(t => t.peer === g.active), test = g.test, done = test && !test.running, tested = done && test.results.some(r => r.state === 'ok' && r.peer !== g.active);
+    const setAuto = async (on) => {
+      if (on && !tested && !(await UI.confirm('The tunnels have not been tested yet. If a backup tunnel does not work, the router tries it anyway when the first one fails. Testing takes a few minutes and interrupts the VPN for a moment.', { title: 'Switch on without a test?', okLabel: 'Switch on' }))) return;
+      run('auto', () => API.officeVpn(sessionId, 'auto', { id: g.id, on }));
+    };
+    const startTest = async () => {
+      if (!(await UI.confirm('The router uses every tunnel for a moment, one after the other, and then goes back. The VPN is interrupted at every switch, so do this when nobody needs it.', { title: 'Test all tunnels?', okLabel: 'Start the test' }))) return;
+      run('test', () => API.officeVpn(sessionId, 'test', { id: g.id }));
+    };
+    const use = async (t) => {
+      if (!(await UI.confirm('The VPN is interrupted for a few seconds.', { title: 'Use this tunnel now?', okLabel: 'Use it' }))) return;
+      run(`use:${t.peer}`, () => API.officeVpn(sessionId, 'switch', { id: g.id, peer: t.peer }));
+    };
+    const remove = () => run('remove', () => API.officeVpn(sessionId, 'remove', { id: g.id })); // API.call asks first
+    const locked = !!busy || !!(test && test.running);
+    return (
+      <div key={g.id} data-office-vpn={g.id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <ACard pad={mobile ? 14 : 18}>
+          <div style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span translate="no" style={{ fontSize: 16, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{g.name}</span>
+                <APill tone={g.working ? 'good' : 'bad'}>{g.working ? 'VPN works' : 'No answer'}</APill>
+                {cur && cur !== g.tunnels[0] && <APill tone="warn">On backup</APill>}
+              </div>
+              <div style={{ ...hint, marginTop: 5 }}><span>Now through</span> <b translate="no" style={{ color: A.text }}>{cur ? cur.label : g.active || '—'}</b> <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{cur && cur.label !== cur.peer ? `(${cur.peer})` : ''}</span></div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <ABtn kind={tested ? 'secondary' : 'primary'} disabled={locked} onClick={startTest}>{test && test.running ? 'Testing…' : 'Test all tunnels'}</ABtn>
+              <ABtn kind="secondary" disabled={locked} onClick={() => setEdit({ id: g.id, name: g.name, checks: g.checks.join(', '), every: g.every, fails: g.fails, back: g.back })}>Settings</ABtn>
+              <ABtn kind="danger" disabled={locked} onClick={remove}>Remove</ABtn>
+            </div>
+          </div>
+          <div style={{ marginTop: 14 }}>
+            <AToggleRow label="Switch automatically" sub={g.auto ? 'The router checks the other office and uses the next tunnel when it stops answering. This also works while XploBox is closed.' : 'Off: the VPN stays on the tunnel you choose, also when it fails.'} on={g.auto} onChange={(v) => !locked && setAuto(v)} />
+          </div>
+        </ACard>
+        {g.problem && <AAlert tone="warn">{g.problem}</AAlert>}
+        {!g.auto && !g.problem && <AAlert tone="info">{tested ? 'The test found a working backup. Now switch automatic on.' : done ? 'The test found no working backup yet.' : 'Next step: test all tunnels. Then switch automatic on.'}</AAlert>}
+
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${mobile ? 220 : 230}px, 1fr))`, gap: 10 }}>
+          {g.tunnels.map((t, i) => {
+            const on = t.peer === g.active, r = test && test.results.find(x => x.peer === t.peer);
+            return (
+              <ACard key={t.peer} pad={14} style={{ border: `1px solid ${on ? A.accent : A.border}` }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, color: A.textFaint }}>{i ? `Backup ${i}` : 'First choice'}</span>
+                  {on ? <APill tone="accent">In use</APill> : <APill tone={t.lineUp ? 'dim' : 'bad'}>{t.lineUp ? 'Ready' : 'Line down'}</APill>}
+                </div>
+                <div translate="no" style={{ fontSize: 15, fontWeight: 600, color: A.text, marginTop: 6, overflowWrap: 'anywhere' }}>{t.label}</div>
+                <div translate="no" style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono, marginTop: 3, overflowWrap: 'anywhere' }}>{t.peer} → {t.remote}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 10, minHeight: 32 }}>
+                  <span style={{ fontSize: 12, color: r && r.state === 'ok' ? 'var(--good-text)' : r && r.state === 'failed' ? 'var(--bad-text)' : A.textFaint }}>{!r ? 'Not tested yet' : r.state === 'ok' ? `Works (${r.seconds} s)` : r.state === 'failed' ? 'Did not work' : r.state === 'testing' ? 'Testing…' : r.state === 'waiting' ? 'Waiting' : 'Not known'}</span>
+                  {!on && <ABtn kind="secondary" disabled={locked} onClick={() => use(t)}>{busy === `use:${t.peer}` ? 'Changing…' : 'Use now'}</ABtn>}
+                </div>
+              </ACard>
+            );
+          })}
+        </div>
+        {test && !test.running && test.results.some(r => r.state === 'failed') && <AAlert tone="warn">A tunnel that did not work needs the same settings on the other office's router: your address on that line, the key and the networks.</AAlert>}
+
+        <ACard pad={0}>
+          <div style={{ padding: '12px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 13, fontWeight: 600, color: A.text }}>What the router did</div>
+          {g.history.length ? g.history.map((h, i) => { const m = VPN_LOG.exec(h.text); return (
+            <div key={i} style={{ display: 'flex', gap: 14, padding: '9px 16px', borderTop: i ? `1px solid ${A.border}` : 'none', fontSize: 12.5, color: A.textDim }}>
+              <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5, color: A.textFaint, flexShrink: 0 }}>{h.time}</span>
+              {m ? <span><span>{m[1]}</span> <b translate="no">{m[2]}</b></span> : <span>{h.text}</span>}
+            </div>); }) : <div style={{ padding: 18, ...hint }}>Nothing yet: the VPN has not been switched.</div>}
+        </ACard>
+        <div style={hint}>
+          <span>Checked in the other office:</span> {names(g.checks)}. <span>{`Every ${g.every} s, and after ${g.fails} failed checks the next tunnel is used.`}</span> {g.back && <><span>Back to the first tunnel at night from</span> {names([g.back])}. </>}
+          {g.turnedOff.length > 0 && <><span>Switched off, not deleted:</span> {names(g.turnedOff)}.</>}
+        </div>
+      </div>
+    );
+  };
+
+  // ----- a new set-up -----
+  const s = data.suggestion, usable = data.tunnels.filter(t => !t.problem && !t.managed), broken = data.tunnels.filter(t => t.problem);
+  const start = () => setForm({ tunnels: s.tunnels, checks: s.checks.join(', '), name: '', every: 20, fails: 2, back: '', allowIn: false, auto: false });
+  const list = (text) => text.split(/[\s,;]+/).filter(Boolean);
+  const body = () => ({ ...form, checks: list(form.checks) });
+  const showPlan = async () => { setBusy('plan'); try { setPlan(await API.officeVpn(sessionId, 'preview', body())); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(''); };
+  const apply = () => run('apply', () => API.officeVpn(sessionId, 'apply', body()), () => { setPlan(null); setForm(null); });
+  const row = (i, next) => setForm({ ...form, tunnels: form.tunnels.map((t, n) => (n === i ? { ...t, ...next } : t)) });
+  const swap = (i, k) => { const t = [...form.tunnels]; [t[i], t[k]] = [t[k], t[i]]; setForm({ ...form, tunnels: t }); };
+  const small = (text, label, onClick, disabled) => <button type="button" aria-label={label} disabled={disabled} onClick={onClick} style={{ width: 34, height: 34, borderRadius: 8, border: `1px solid ${A.border}`, background: 'transparent', color: A.textDim, fontSize: 14, cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.35 : 1 }}>{text}</button>;
+  const Options = (v, set) => (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${mobile ? 200 : 210}px, 1fr))`, gap: 12 }}>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: A.textDim }}><span>Check every</span>
+        <ASelect value={String(v.every)} onChange={e => set({ ...v, every: Number(e.target.value) })}>{[10, 20, 30, 60].map(n => <option key={n} value={String(n)}>{`${n} seconds`}</option>)}</ASelect></label>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: A.textDim }}><span>Switch after</span>
+        <ASelect value={String(v.fails)} onChange={e => set({ ...v, fails: Number(e.target.value) })}>{[2, 3, 4, 5].map(n => <option key={n} value={String(n)}>{`${n} failed checks`}</option>)}</ASelect></label>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: A.textDim }}><span>Back to the first tunnel</span>
+        <ASelect value={v.back} onChange={e => set({ ...v, back: e.target.value })}><option value="">Only when the backup fails</option>{['01:00', '02:00', '03:00', '04:00', '05:00', ...(v.back && !/^0[1-5]:00$/.test(v.back) ? [v.back] : [])].map(t => <option key={t} value={t}>{`Every night at ${t}`}</option>)}</ASelect></label>
+    </div>
+  );
+
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div>
+          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Office VPN</div>
+          <div style={{ ...hint, marginTop: 2 }}>The link between this office and another one. When its internet line fails, the router moves it to the next line by itself.</div>
+        </div>
+        {data.tunnels.some(t => !t.problem) && <ABtn kind="secondary" disabled={!!busy} onClick={() => setAdd({ like: data.tunnels.find(t => !t.problem).name, name: '', remote: data.tunnels.find(t => !t.problem).remote, line: '', secret: '' })}>Add a tunnel</ABtn>}
+      </div>
+      {error && <AAlert tone="error">{error}</AAlert>}
+
+      {data.groups.map(Group)}
+
+      {!data.tunnels.length && (
+        <ACard pad={22}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: A.text }}>No VPN to another office on this router</div>
+          <div style={{ ...hint, marginTop: 6 }}>This page looks after IPsec tunnels between two offices. Make the first tunnel in WinBox under IP → IPsec. For people who connect from home, use Remote access.</div>
+          <div style={{ marginTop: 12 }}><ABtn kind="secondary" onClick={() => onNavigate('VPN')}>Open Remote access</ABtn></div>
+        </ACard>
+      )}
+
+      {data.others.sched.filter(x => x.on || !data.groups.length).map(x => (
+        <AAlert key={x.name} tone={x.forgets ? 'warn' : 'info'}>
+          <span>This router has its own switching:</span> <b translate="no">{x.name}</b>. {!x.on && <span>It is switched off. </span>}
+          {x.forgets ? <span>It can never switch by itself: it lacks the right "policy", and without that the router forgets its counters after every run.</span> : <span>XploBox can take over from it. Yours is then switched off, not deleted.</span>}
+        </AAlert>
+      ))}
+
+      {s && !form && (
+        <ACard pad={mobile ? 16 : 20}>
+          <div style={{ fontSize: 15, fontWeight: 600, color: A.text }}>Let the router switch by itself</div>
+          <div style={{ ...hint, margin: '6px 0 14px' }}>XploBox found tunnels that go to the same office. One is used, the others wait as backup. You see every change before it is made.</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+            {usable.map(t => (
+              <div key={t.name} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+                <b translate="no" style={{ color: A.text }}>{t.name}</b><span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5, color: A.textFaint }}>{[t.line && title(t.line), t.remote].filter(Boolean).join(' → ')}</span>
+                <APill tone={t.on && t.state ? 'good' : 'dim'}>{t.on ? (t.state ? 'Connected' : 'On') : 'Off'}</APill>
+              </div>
+            ))}
+          </div>
+          <ABtn kind="primary" onClick={start}>Set up the backup</ABtn>
+        </ACard>
+      )}
+      {!s && !data.groups.length && data.tunnels.length > 0 && <AAlert tone="info">For a backup the router needs a second tunnel to the same office, over another internet line. Press "Add a tunnel", and add the same tunnel on the other office's router.</AAlert>}
+
+      {form && (
+        <ACard pad={mobile ? 16 : 20}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: A.text }}>1. The order of the tunnels</div>
+              <div style={{ ...hint, margin: '3px 0 10px' }}>The first one is used. When it fails, the next one takes over.</div>
+              {form.tunnels.map((t, i) => { const p = data.tunnels.find(x => x.name === t.peer) || {}; return (
+                <div key={t.peer} data-tunnel={t.peer} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '9px 0', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+                  <span translate="no" style={{ width: 20, color: A.textFaint, fontSize: 13 }}>{i + 1}</span>
+                  <div style={{ flex: '1 1 150px', minWidth: 0 }}><b translate="no" style={{ fontSize: 13.5, color: A.text, overflowWrap: 'anywhere' }}>{t.peer}</b><div translate="no" style={{ fontFamily: A.mono, fontSize: 11.5, color: A.textFaint }}>{p.remote}</div></div>
+                  <div style={{ width: mobile ? '100%' : 190, order: mobile ? 5 : 0 }}>
+                    {p.line ? <span translate="no" style={{ fontSize: 13, color: A.textDim }}>{title(p.line)}</span>
+                      : <ASelect value={t.line || ''} aria-label={`Internet line for ${t.peer}`} onChange={e => row(i, { line: e.target.value })}><option value="">Choose a line</option>{data.lines.filter(l => l.gateway).map(l => <option key={l.name} translate="no" value={l.name}>{title(l.name)}</option>)}</ASelect>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {small('↑', `Move ${t.peer} up`, () => swap(i, i - 1), !i)}{small('↓', `Move ${t.peer} down`, () => swap(i, i + 1), i === form.tunnels.length - 1)}
+                    {small('×', `Leave out ${t.peer}`, () => setForm({ ...form, tunnels: form.tunnels.filter((x, n) => n !== i) }), form.tunnels.length < 3)}
+                  </div>
+                </div>); })}
+              {usable.filter(t => !form.tunnels.some(x => x.peer === t.name)).length > 0 && form.tunnels.length < 4 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>{usable.filter(t => !form.tunnels.some(x => x.peer === t.name)).map(t => <ABtn key={t.name} kind="secondary" onClick={() => setForm({ ...form, tunnels: [...form.tunnels, { peer: t.name, line: t.line }] })}><span translate="no">+ {t.name}</span></ABtn>)}</div>}
+            </div>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: A.text }}>2. How the router knows that the VPN works</div>
+              <div style={{ ...hint, margin: '3px 0 10px' }}>Devices in the other office that are always on and answer a ping, such as its router and its server. Two are better than one.</div>
+              <ALabeledField label="IP addresses in the other office" mono value={form.checks} placeholder={((data.networks[0] || {}).dst || '192.168.1.0/24').replace(/\d+\/\d+$/, '1')} onChange={e => setForm({ ...form, checks: e.target.value })} />
+            </div>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: A.text, marginBottom: 10 }}>3. Details</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <ALabeledField label="Name of the other office" value={form.name} placeholder="Head office" onChange={e => setForm({ ...form, name: e.target.value })} />
+                {Options(form, setForm)}
+                {data.closed && <AToggleRow label="The other office may reach devices here" sub="Now the firewall only lets answers in. Switch this on if they use a server, printer or camera in this office." on={form.allowIn} onChange={v => setForm({ ...form, allowIn: v })} />}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <ABtn kind="primary" disabled={!!busy || !form.checks.trim()} onClick={showPlan}>{busy === 'plan' ? 'Checking…' : 'Show what will change'}</ABtn>
+              <ABtn kind="ghost" onClick={() => setForm(null)}>Cancel</ABtn>
+            </div>
+          </div>
+        </ACard>
+      )}
+
+      {broken.length > 0 && (
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 6 }}>Not used here</div>
+          {broken.map(t => <div key={t.name} style={{ ...hint, marginBottom: 4 }}><b translate="no">{t.name}</b>: <span>{t.problem}</span></div>)}
+        </div>
+      )}
+
+      {plan && (
+        <AModal title="What will change" sub="Nothing has been changed yet." width={620} onClose={() => setPlan(null)} onSubmit={apply}
+          footer={<><ABtn kind="ghost" onClick={(e) => { e.preventDefault(); setPlan(null); }}>Cancel</ABtn><ASubmit disabled={!!busy}>{busy === 'apply' ? 'Setting up…' : 'Set it up'}</ASubmit></>}>
+          {plan.warnings.map(w => <AAlert key={w} tone="warn">{w}</AAlert>)}
+          <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {plan.steps.map((st, i) => (
+              <li key={i}><details style={{ border: `1px solid ${A.border}`, borderRadius: 9, padding: '9px 12px' }}>
+                <summary style={{ cursor: 'pointer', fontSize: 13, color: A.text }}>{st.title}</summary>
+                <pre style={{ margin: '9px 0 0', maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: A.mono, fontSize: 11, lineHeight: 1.6, color: A.textDim, direction: 'ltr', textAlign: 'left' }}>{st.cmds.join('\n')}</pre>
+              </details></li>
+            ))}
+          </ol>
+          <div style={{ ...hint, marginTop: 12 }}>The VPN stays on the tunnel it uses now. Automatic switching starts after you test the tunnels and switch it on.</div>
+        </AModal>
+      )}
+
+      {edit && (
+        <AModal title="Settings" width={520} onClose={() => setEdit(null)} onSubmit={() => run('save', () => API.officeVpn(sessionId, 'settings', { ...edit, checks: list(edit.checks) }), () => setEdit(null))}
+          footer={<><ABtn kind="ghost" onClick={(e) => { e.preventDefault(); setEdit(null); }}>Cancel</ABtn><ASubmit disabled={!!busy}>Save</ASubmit></>}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <ALabeledField label="Name of the other office" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} />
+            <ALabeledField label="IP addresses in the other office" mono value={edit.checks} onChange={e => setEdit({ ...edit, checks: e.target.value })} />
+            {Options(edit, setEdit)}
+          </div>
+        </AModal>
+      )}
+
+      {add && (
+        <AModal title="Add a tunnel" sub="It gets the same settings as a tunnel that works, and stays off until you use it." width={460} onClose={() => setAdd(null)} onSubmit={() => run('add', () => API.officeVpn(sessionId, 'add-tunnel', add), () => setAdd(null))}
+          footer={<><ABtn kind="ghost" onClick={(e) => { e.preventDefault(); setAdd(null); }}>Cancel</ABtn><ASubmit disabled={!!busy || !add.name || !add.line || add.secret.length < 8}>Add</ASubmit></>}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: A.textDim }}><span>Same settings as</span>
+              <ASelect value={add.like} onChange={e => setAdd({ ...add, like: e.target.value })}>{data.tunnels.filter(t => !t.problem).map(t => <option key={t.name} translate="no" value={t.name}>{t.name}</option>)}</ASelect></label>
+            <ALabeledField label="Name" value={add.name} placeholder="office-line2" onChange={e => setAdd({ ...add, name: e.target.value })} />
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: A.textDim }}><span>Internet line</span>
+              <ASelect value={add.line} onChange={e => setAdd({ ...add, line: e.target.value })}><option value="">Choose a line</option>{data.lines.map(l => <option key={l.name} translate="no" value={l.name}>{title(l.name)}</option>)}</ASelect></label>
+            <ALabeledField label="Public address of the other office" mono value={add.remote} onChange={e => setAdd({ ...add, remote: e.target.value })} />
+            <ALabeledField label="Key (the same on both routers)" type="password" value={add.secret} onChange={e => setAdd({ ...add, secret: e.target.value })} />
+          </div>
+        </AModal>
+      )}
+    </div>
+  );
+};
 
 // ========== INTERNET QUALITY ==========
 // What XploBox saw while watching: failures, response time, speed tests, and what happened when.
@@ -9527,6 +9803,7 @@ const App = () => {
       case 'NAT':         return <NatScreen sessionId={sessionId} />;
       case 'WAN':         return <WANScreen sessionId={sessionId} />;
       case 'Lines':       return <LinesScreen sessionId={sessionId} />;
+      case 'OfficeVpn':   return <OfficeVpnScreen key={sessionId} sessionId={sessionId} onNavigate={navigate} />;
       case 'Quality':     return <QualityScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'Usage':       return <UsageScreen sessionId={sessionId} />;
       case 'Changes':     return <ChangesScreen key={sessionId} sessionId={sessionId} />;

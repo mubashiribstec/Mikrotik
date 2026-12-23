@@ -13,6 +13,7 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `server-enhanced.js` | Express 5 server: login/sessions, REST API, WebSocket push, RouterOS command building |
 | `xplobox-api-integrated.html` | The whole web app (React 18 JSX in one file) |
 | `lib/internet-lines.js` | Main and backup internet line per device and VPN |
+| `lib/vpn-backup.js`, `lib/ipsec.js` | Office VPN with one tunnel per internet line, switched by a script on the router; which NAT rules disturb IPsec |
 | `lib/mac-telnet.js` | Connection by MAC address: packets, login (EC-SRP5), console |
 | `lib/access-repair.js` | "Fix access": address, SSH and firewall, from a MAC connection |
 | `lib/safe-undo.js` | Timer on the router that takes a risky change back unless it is kept |
@@ -85,6 +86,16 @@ The page is written in English. `applyLanguage` wraps `React.createElement` and 
 6. DHCP lines get a lease script that keeps the probe route on the current gateway. An owner's own script is never overwritten.
 
 RouterOS 6 uses `routing-mark=` and `type=blackhole` instead of routing tables. Every change has an undo list, and changes on one router run one after the other. FastTrack shows a built-in counter rule at the top of the filter and mangle lists; nothing can be placed before it, so "first" means the first rule that isn't dynamic (`placeBefore`).
+
+## Office VPN with automatic backup
+
+`lib/vpn-backup.js`, tag `xplobox-vpn`. The router does the work; XploBox only sets it up, shows it and can ask for a switch. Nothing is stored in XploBox except the result of the last test.
+
+- **On the router**: script and scheduler `xplobox-vpn-<id>`. The first line of the script is a comment with the settings and with how everything was before, as JSON; "Remove" reads it. One IPsec policy per network carries the comment `xplobox-vpn:<id>` and is pointed at the tunnel in use. There is one route per address of the other office, NAT exceptions, and accept rules before FastTrack. An owner's items are switched off and marked, never deleted.
+- **A run of the script**: ping the devices in the other office from the router's own address there. After enough failed runs, take the next tunnel whose line answers, switch the others off, move the route and the policy, switch the new one on. Then it gives the tunnel a minute, and starts it again at every second check without an answer: RouterOS 7 in the other office can refuse a new tunnel until it has dropped the old one. After as many tries as there are tunnels it waits 5 minutes.
+- **Switching by hand** creates a one-time scheduler (`-now`) that sets the wanted tunnel and starts the script, so there is one piece of code that switches. During a test a second one (`-back`) returns to the first tunnel if XploBox disappears.
+- Script and scheduler have the right `policy`. Without it RouterOS forgets `:global` variables after every run.
+- RouterOS 7 writes added scripts into its own log, so log lines are only taken when they begin like the script's messages.
 
 ## The web page
 
