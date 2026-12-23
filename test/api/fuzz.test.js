@@ -223,7 +223,7 @@ test('every screen shows the same over an SSH and an API login', async () => {
   const OTHER = /discover|system-stats|\/ai\/|\/app\/|terminal\/info|config\/|setup\/detect|health-check|\/api\/health$|audit|\/api\/undo/;
   const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !OTHER.test(p));
   assert.ok(paths.length > 35);
-  const ids = (x) => JSON.stringify(x, (k, v) => (k === 'id' && /^(\d+|\*[0-9A-F]+)$/.test(v) ? '' : v));
+  const ids = (x) => JSON.stringify(x, (k, v) => (k === 'id' && /^(\d+|\*[0-9A-F]+)$/.test(v) ? '' : k === 'clock' && v ? { ...v, time: '' } : v)); // the router's clock goes on between two questions
   for (const p of paths) { const a = await get(sid, p), b = await get(sessionId, p); assert.equal(b.status, a.status, p); assert.equal(ids(b.body), ids(a.body), p); }
 
   for (const s of [sid, sessionId]) {
