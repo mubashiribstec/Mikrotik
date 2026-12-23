@@ -398,6 +398,10 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         const props = kv(rest);
         if (menu === '/ip dns static' && props.address === '0.0.0.0') return 'failure: bad A data: IPv4 address expected\n';
         if (menu === '/ip dns static' && rows.some(r => r.name && r.name === props.name)) return 'failure: entry already exists\n';
+        // An interface that does not exist (yet) is refused, like on a real router.
+        const exists = (n) => Object.entries(config).some(([m, list]) => /^\/interface( (bridge|vlan|wireguard|pppoe-client|bonding|[a-z0-9]+-(client|server)))?$/.test(m) && list.some(r => r.name === n));
+        const nameOf = menu === '/interface bridge port' ? ['interface', 'bridge'] : /^\/(interface (list member|vlan|pppoe-client|wireguard peers)|ip (address|dhcp-server|dhcp-client))$/.test(menu) ? ['interface'] : [];
+        for (const k of nameOf) if (props[k] && !exists(props[k])) return `input does not match any value of ${k}\n`;
         if (menu === '/interface list' && rows.some(r => r.name === props.name)) return 'failure: entry already exists\n';
         if (menu === '/interface bridge' && rows.some(r => r.name === props.name)) return 'failure: already have interface with such name\n';
         if (menu === '/interface bridge port' && rows.some(r => r.interface === props.interface)) return 'failure: device already added as bridge port\n';

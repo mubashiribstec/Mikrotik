@@ -46,3 +46,24 @@ test('every request from the page matches a route and the fields it reads', () =
   }
   assert.deepEqual(problems, []);
 });
+
+// A translation whose English text changed in the page would silently stop working.
+test('languages: every translated text still exists in the program, with the same numbers', () => {
+  const root = path.join(__dirname, '../..'), plain = (t) => t.replace(/\\(['"`])/g, '$1').replace(/&amp;/g, '&');
+  const source = plain(['xplobox-api-integrated.html', 'server-enhanced.js', 'lib/monitor.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'));
+  const flat = source.replace(/\s+/g, ' ').replace(/\d+(?:[.,:]\d+)*/g, '#');
+  const count = (t) => (t.match(/#/g) || []).length, bad = [];
+  for (const file of fs.readdirSync(path.join(root, 'languages'))) {
+    const words = JSON.parse(fs.readFileSync(path.join(root, 'languages', file), 'utf8'));
+    // Texts the page puts together from parts.
+    const built = /^(The change is kept|# things? to look at|# chosen · automatic|Automatic means the router decides)/;
+    for (const [text, local] of Object.entries(words)) {
+      const en = text.replace(/\d+(?:[.,:]\d+)*/g, '#');
+      if (typeof local !== 'string' || !local.trim()) bad.push(`${file}: "${en}" has no translation`);
+      else if (count(text) !== count(local)) bad.push(`${file}: "${en}" and its translation do not have the same numbers`);
+      const month = /^(# )?[A-Z][a-z]+( #)?$/.test(en) && !Number.isNaN(Date.parse(en.replace('#', '1') + ' 2020')); // months come from the browser
+      if (!month && !built.test(en) && !flat.includes(en) && !en.split('#').every(p => p.trim().length < 2 || flat.includes(p.trim()))) bad.push(`${file}: "${en}" is not in the program any more`);
+    }
+  }
+  assert.equal(bad.join("\n"), "");
+});

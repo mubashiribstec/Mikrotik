@@ -34,7 +34,7 @@ const dhcp = () => sh('udhcpc', '-i', 'xbtap0', '-n', '-q', '-t', '15', '-s', pa
 const online = (ms = 3000, ip = '104.16.132.229') => new Promise(r => { const s = net.connect({ host: ip, port: 443, timeout: ms }); const end = (v) => { s.destroy(); r(v); }; s.on('connect', () => end(true)); s.on('timeout', () => end(false)); s.on('error', () => end(false)); });
 const resolver = new dns.promises.Resolver({ timeout: 3000, tries: 2 });
 const lookup = async (name) => { resolver.setServers(['192.168.88.1']); try { return (await resolver.resolve4(name))[0]; } catch (e) { return e.code; } };
-const step = async (name, fn) => { at = name; const t = Date.now(); try { await fn(); passed++; console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`); } catch (e) { failed.push(name); console.log(`FAIL ${name}\n     ${String(e.stack || e).split('\n').slice(0, 6).join('\n     ')}`); } };
+const step = async (name, fn) => { at = name; const t = Date.now(); try { let timer; await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('took longer than 150 seconds')), 150000); })]).finally(() => clearTimeout(timer)); passed++; console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`); } catch (e) { failed.push(name); console.log(`FAIL ${name}\n     ${String(e.stack || e).split('\n').slice(0, 6).join('\n     ')}`); } };
 
 (async () => {
   const srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
@@ -54,7 +54,7 @@ const step = async (name, fn) => { at = name; const t = Date.now(); try { await 
     await raw('/interface list member add list=WAN interface=ether2'); await raw('/ip firewall nat add chain=srcnat out-interface=ether2 action=masquerade');
     if (v6) await raw('/ip dhcp-client add interface=ether2 disabled=no default-route-distance=2');
   });
-  if (!sid) throw new Error('no login');
+  if (!sid || failed.includes('Quick Setup')) throw new Error('nothing else can work without Quick Setup');
   await step('every page answers', async () => {
     const src = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8'), bad = [];
     for (const p of new Set([...src.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(x => !/discover|download|access-repair/.test(x)))) { const r = await call(p + (p.endsWith('test-domain') ? '?domain=example.com' : p.endsWith('/qr') ? '?text=x' : '')); if (r.status !== 200) bad.push(`${p} ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`); }
@@ -144,6 +144,10 @@ const step = async (name, fn) => { at = name; const t = Date.now(); try { await 
     await ok('/api/config/snapshot', {}); const b = await ok('/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' }); assert.ok(b);
     await ok('/api/access/allowed-ip/add', { address: '192.168.88.0/24' }); await ok('/api/access/apply', { ports: [22, 8291], bruteForce: true, confirm: 'RESTRICT' }); await ok('/api/access/remove', {});
     await ok('/api/health-check'); await ok('/api/health-check/fix', { id: 'services' });
+  });
+  await step('guest network', async () => {
+    const g = await ok('/api/guest'); console.log('     free ports', JSON.stringify(g.candidates.filter(p => p.usable).map(p => p.name)).slice(0, 200)); await ok('/api/guest/apply', { port: 'ether4' });
+    assert.equal((await ok('/api/guest')).enabled, true); await until('internet', () => online()); await ok('/api/guest/disable', {}); assert.equal((await ok('/api/guest')).enabled, false); assert.doesNotMatch(await raw('/export'), /xplobox-guest/);
   });
   await step('safe undo: a small change, by the router', async () => {
     const before = await raw('/ip address print count-only');

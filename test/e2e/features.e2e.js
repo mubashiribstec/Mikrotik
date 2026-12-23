@@ -1,4 +1,5 @@
 // Browser test: safe undo, bedtime, internet quality, data use, several routers, Urdu.
+/* global API */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');

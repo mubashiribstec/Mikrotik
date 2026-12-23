@@ -143,6 +143,10 @@ test('data use: counted per device, limit pauses the device until it is lifted',
   const one = u.devices.find(d => d.mac === mac), two = u.devices.find(d => d.mac !== mac);
   assert.deepEqual([one.up, one.down], [2000, 1000000]); assert.deepEqual([two.up, two.down], [7000, 500], 'a port forward counts for the device inside'); assert.equal(u.down, 1000500);
   assert.equal((await call(`/api/usage?period=${u.today}`)).body.down, 1000500); assert.equal((await call('/api/usage?period=x')).status, 400);
+  // A second day used to break the page: these records have no prototype, so comparing them as text throws.
+  const w = [...I.monitor.watchers.values()].find(x => I.monitor.data(x).days[u.today]), d = I.monitor.data(w);
+  d.days['2020-01-01'] = Object.assign(Object.create(null), { [mac]: [1, 2] });
+  const twoDays = await call('/api/usage'); assert.equal(twoDays.status, 200); assert.deepEqual(twoDays.body.days[0], { day: '2020-01-01', up: 1, down: 2 }); delete d.days['2020-01-01'];
   assert.equal((await call('/api/usage/limit', { mac, gb: 0.1, action: 'pause' })).status, 200);
   conn['repl-bytes'] = String(200 * 1024 ** 2);
   const paused = () => rows('/ip firewall filter').filter(r => r.comment === `xplobox-limit-${mac}`);
@@ -197,4 +201,15 @@ test('several routers: each login stands alone, with one small summary', async (
   const [a, b] = await Promise.all([call('/api/summary'), call('/api/summary', null, { id: other })]);
   assert.equal(a.body.model, 'RB5009UG+S+'); assert.equal(b.body.version, a.body.version); assert.ok(a.body.lines.some(l => l.isDefault && l.up)); assert.equal(a.body.devices, b.body.devices);
   I.endSession(other); assert.equal((await call('/api/summary')).status, 200); assert.equal((await call('/api/summary', null, { id: other })).status, 401); api.close();
+});
+
+test('Quick Setup works on a blank router: no bridge, no lists, no addresses', async () => {
+  const blank = await startMockRouter({ port: 0 }), c = blank.config;
+  for (const m of ['/interface bridge', '/interface bridge port', '/interface list', '/interface list member', '/ip address', '/ip dhcp-server', '/ip dhcp-server network', '/ip dhcp-client', '/ip pool', '/ip route', '/ip firewall filter', '/ip firewall nat']) c[m] = [];
+  c['/interface'] = c['/interface'].filter(i => i.type !== 'bridge');
+  const id = await login({ port: blank.port });
+  const r = await call('/api/setup/apply', { wan: { iface: 'ether1', type: 'dhcp' }, lan: { ports: ['ether2', 'ether3'], address: '192.168.88.1/24', dhcpStart: '192.168.88.10', dhcpEnd: '192.168.88.200' }, dns: 'google', protect: true }, { id });
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 500)); assert.deepEqual(r.body.steps.filter(s => !s.ok), []);
+  assert.deepEqual(c['/interface list member'].map(m => [m.list, m.interface]).sort(), [['LAN', 'bridge'], ['WAN', 'ether1']]);
+  I.endSession(id); blank.close();
 });

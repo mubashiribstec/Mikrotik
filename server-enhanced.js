@@ -5274,6 +5274,7 @@ function buildSetupPlan(input, det) {
   steps.push({ id: 'lists', title: 'Mark which side is internet and which is home', cmds: [
     c('/interface list add name=WAN', { okIf: EXISTS }),
     c('/interface list add name=LAN', { okIf: EXISTS }),
+    c(`/interface bridge add name="${rosEscape(bridge)}" comment="${T}"`, { okIf: EXISTS }), // a blank router has none, and the list below needs it
     c(`/interface list member remove [find comment="${T}"]`),
     // pppoe-wan doesn't exist yet when the list member is added, so add it after the PPPoE step instead
     ...[wanIface].map(i => c(`/interface list member add list=WAN interface="${rosEscape(i)}" comment="${T}"`, { okIf: EXISTS })),
@@ -5281,7 +5282,6 @@ function buildSetupPlan(input, det) {
   ]});
 
   const lanCmds = [
-    c(`/interface bridge add name="${rosEscape(bridge)}" comment="${T}"`, { okIf: EXISTS }),
     c(`/interface bridge port remove [find interface="${rosEscape(wanIface)}"]`),
     ...lanPorts.map(p => c(`/interface bridge port add bridge="${rosEscape(bridge)}" interface="${rosEscape(p)}"`, { okIf: EXISTS })),
   ];
