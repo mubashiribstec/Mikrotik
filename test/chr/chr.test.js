@@ -73,6 +73,19 @@ async function recover() {
     assert.deepEqual(bad, []);
     const d = (await ok('/api/dhcp-clients')).find(x => x.mac === MAC); assert.equal(d && d.ip, lan);
   });
+  await step('login by MAC address', async () => {
+    const seen = await ok('/api/discover'); console.log('     found', JSON.stringify(seen).slice(0, 300));
+    const mac = /mac-address=([0-9A-F:]{17})/.exec(await raw('/interface print terse where type=bridge'))[1];
+    await ok('/api/users/add', { name: 'bymac', group: 'full', password: 'Str0ng-pass-4' });
+    for (const [username, password] of [['bymac', 'Str0ng-pass-4'], ['admin', '']]) {
+      const t = Date.now(), r = await call('/api/login', { host: mac, username, password, connectionType: 'mac' }); assert.equal(r.status, 200, `${username}: ${JSON.stringify(r.body)}`);
+      const mine = sid, get = async (p) => { sid = r.body.sessionId; try { return await ok(p); } finally { sid = mine; } };
+      const [a, b] = [await get('/api/interfaces'), await ok('/api/interfaces')]; assert.deepEqual(a.map(x => x.name), b.map(x => x.name)); const s = await get('/api/system-stats'); assert.ok(s.memory > 0, JSON.stringify(s)); await get('/api/firewall'); await get('/api/logs');
+      console.log(`     ${username}: login and 4 screens in ${Date.now() - t} ms`); mod._internals.endSession(r.body.sessionId);
+    }
+    const no = await call('/api/login', { host: mac, username: 'bymac', password: 'wrong', connectionType: 'mac' }); assert.equal(no.status, 401, JSON.stringify(no.body));
+    await raw('/user remove [find name=bymac]');
+  });
   await step('pause and resume', async () => {
     const hold = net.connect(443, '104.16.132.229'); hold.on('error', () => {}); await new Promise(r => hold.on('connect', r));
     const mine = async (when) => { const o = (await raw('/ip firewall connection print terse')).split('\n').filter(l => l.includes('104.16.132.229')); console.log(`     ${when}: ${o.map(l => l.slice(0, 210)).join('\n       ') || 'none'}`); return o; };

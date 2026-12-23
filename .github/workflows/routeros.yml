@@ -42,12 +42,11 @@ jobs:
       - name: Ask RouterOS how it behaves # only when started by hand: prints answers to read
         if: github.event_name == 'workflow_dispatch'
         run: node test/chr/probe.js
+      - name: Every screen over the API # before Quick Setup, which closes this port to the internet side
+        run: timeout 120 node test/chr/survey.js api
       - name: XploBox with a PC behind the virtual router
         if: always()
-        run: sudo ip netns exec pc env "PATH=$PATH" timeout 600 node test/chr/chr.test.js
-      - name: Every screen over the API
-        if: always()
-        run: timeout 120 node test/chr/survey.js api
+        run: sudo ip netns exec pc env "PATH=$PATH" timeout 780 node test/chr/chr.test.js
       - name: Console of the virtual router
         if: failure()
         run: sudo tail -c 4000 "$RUNNER_TEMP/chr/serial.log" || true

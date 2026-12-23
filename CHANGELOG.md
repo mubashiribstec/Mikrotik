@@ -26,6 +26,8 @@
 ### Fixed
 - One broken screen no longer blanks the whole window.
 - Untrue texts about a schedule under "Devices → Pause".
+- The menu said "full access" for every user, also one who may only read. It now shows the router's address.
+- Only the login that started a script can read its output.
 
 ## 2.2.0 (22 Dec 2026)
 

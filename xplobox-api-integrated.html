@@ -1392,12 +1392,12 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
 
     {/* User card */}
     <div style={{ padding: '8px 10px', borderTop: `1px solid ${A.border}`, display: 'flex', alignItems: 'center', gap: 9, flexShrink: 0 }}>
-      <div style={{ width: 26, height: 26, borderRadius: 999, background: '#374151', display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 600, flexShrink: 0 }}>
+      <div style={{ width: 26, height: 26, borderRadius: 999, background: '#374151', color: '#fff', display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 600, flexShrink: 0 }}>
         {(router?.username || 'A')[0].toUpperCase()}
       </div>
       <div style={{ flex: 1, minWidth: 0, lineHeight: 1.15 }}>
         <div style={{ fontSize: 12, fontWeight: 500 }}>{router?.username || 'admin'}</div>
-        <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>full access</div>
+        <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono, overflow: 'hidden', textOverflow: 'ellipsis' }} translate="no">{router?.host}</div>
       </div>
       <div style={{ display: 'flex', gap: 4 }}>
         {alertCount > 0 && (
