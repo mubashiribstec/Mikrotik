@@ -575,5 +575,14 @@
  "WAN & load balance": "انٹرنیٹ لائنیں",
  "Until the next month, or until you change the limit. XploBox must be running to switch it on again.": "اگلے مہینے تک، یا جب تک آپ حد نہ بدلیں۔ انٹرنیٹ دوبارہ چالو کرنے کے لیے XploBox کا چلتا ہونا ضروری ہے۔",
  "Log out now?": "ابھی لاگ آؤٹ کریں؟",
- "A change is still waiting. If you log out without pressing “Keep the change”, the router takes it back by itself.": "ایک تبدیلی ابھی منتظر ہے۔ اگر آپ “تبدیلی رہنے دیں” دبائے بغیر لاگ آؤٹ کریں گے تو راؤٹر اسے خود واپس کر دے گا۔"
+ "A change is still waiting. If you log out without pressing “Keep the change”, the router takes it back by itself.": "ایک تبدیلی ابھی منتظر ہے۔ اگر آپ “تبدیلی رہنے دیں” دبائے بغیر لاگ آؤٹ کریں گے تو راؤٹر اسے خود واپس کر دے گا۔",
+  "What changed": "کیا بدلا",
+  "commands behind buttons": "بٹنوں کے پیچھے کی کمانڈز",
+  "The exact RouterOS commands behind every button you press. Passwords and keys are shown as ***.": "ہر بٹن دبانے پر راؤٹر کو بھیجی گئی اصل RouterOS کمانڈز۔ پاس ورڈ اور کیز کی جگہ *** دکھایا جاتا ہے۔",
+  "Show the commands after every button": "ہر بٹن کے بعد کمانڈز دکھائیں",
+  "A small window opens on every screen when a button changes the router.": "جب کوئی بٹن راؤٹر میں تبدیلی کرے تو ہر اسکرین پر ایک چھوٹی ونڈو کھلتی ہے۔",
+  "All changes": "تمام تبدیلیاں",
+  "Show the safe undo timer": "محفوظ واپسی کا ٹائمر دکھائیں",
+  "Hide the safe undo timer": "محفوظ واپسی کا ٹائمر چھپائیں",
+  "Nothing matches your search.": "آپ کی تلاش سے کچھ نہیں ملا۔"
 }

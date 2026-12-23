@@ -477,6 +477,7 @@ class WebSocketManagerClass {
 }
 
 // ========== API HELPER ==========
+let currentScreen = ''; // the page that is open, sent along with changes
 const API = {
   baseUrl: window.location.origin,
   wsManager: null,
@@ -527,6 +528,7 @@ const API = {
     }
     // The router gets a timer that takes a risky change back unless it is kept (see UndoBanner).
     if (method !== 'GET' && Prefs.get('safeUndo', true)) headers['X-Safe-Undo'] = '1';
+    if (method !== 'GET' && currentScreen) headers['X-Screen'] = currentScreen; // for "What changed"
 
     let response;
     try {
@@ -539,6 +541,7 @@ const API = {
     window.dispatchEvent(new CustomEvent('xplobox:online'));
 
     if (response.headers.get('X-Undo')) window.dispatchEvent(new CustomEvent('xplobox:undo'));
+    if (response.headers.get('X-Commands')) window.dispatchEvent(new CustomEvent('xplobox:commands', { detail: sessionId }));
 
     if (response.status === 401 && sessionId) {
       window.dispatchEvent(new CustomEvent('xplobox:session-expired', { detail: sessionId }));
@@ -1301,6 +1304,7 @@ const NAV_ITEMS = [
   { label: 'Wireless',          page: 'Wireless',     sub: 'capsman · wifi',        icon: 'M8 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM5 10a4 4 0 0 1 6 0M3 7.5a6.5 6.5 0 0 1 10 0M1 5a9 9 0 0 1 14 0' },
   { label: 'VPN',               page: 'VPN',          sub: 'wg · l2tp · ovpn',     icon: 'M8 1l2 3h3l-2 2.5 1 3L8 8 4 9.5l1-3L3 4h3z', simple: ['Remote access', 'reach home from anywhere'] },
   { label: 'Logs',              page: 'Logs',         sub: 'system · firewall',     icon: 'M3 4h10M3 8h10M3 12h6' },
+  { label: 'What changed',      page: 'Changes',      sub: 'commands behind buttons', icon: 'M5 4L1.500 8 5 12M11 4l3.500 4L11 12M9 2.500L7 13.500', simple: ['What changed', 'commands behind buttons'] },
   { label: 'Scripts',           page: 'Scripts',      sub: 'scheduler',             icon: 'M2 2h12v12H2zM5 6h6M5 9h4' },
   { label: 'Backup',            page: 'Backup',       sub: 'export · restore',      icon: 'M13 8v5H3V8M8 1v8M5 6l3 3 3-3', simple: ['Backup & restore', 'save your settings'] },
   { label: 'Users',             page: 'Users',        sub: '/ip user · access',     icon: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14c0-3 2.7-6 6-6s6 3 6 6' },
@@ -6632,6 +6636,100 @@ const TermPanel = ({ tab, setTab, mobile, sessionId, info, snippets, onRemoveSni
   );
 };
 
+// ========== WHAT CHANGED ==========
+// The RouterOS commands behind every button (server: lib/change-log.js).
+const screenName = (page) => (NAV_ITEMS.find(i => i.page === page) || {}).label || page || '';
+const changeTitle = (e) => e.text || String(e.path || '').replace(/^\/api\//, '').replace(/[/-]/g, ' ');
+const changeText = (e) => [`# ${changeTitle(e)}`, `# ${[screenName(e.screen), e.path && `POST ${e.path}`, new Date(e.time).toLocaleString()].filter(Boolean).join(' · ')}`, ...(e.commands || []).map(c => c.cmd + (c.error ? `\n# refused: ${c.error}` : ''))].join('\n');
+
+const ChangeCommands = ({ entry }) => {
+  const [timer, setTimer] = React.useState(false);
+  // Safe undo puts a timer on the router first: not what the button is for, so it is folded away.
+  const own = (c) => /name="?xplobox-undo/.test(c.cmd), main = entry.commands.filter(c => !own(c)), undo = entry.commands.length - main.length;
+  return (
+    <div>
+      <div dir="ltr" className="notranslate" style={{ background: 'var(--sunken)', borderRadius: 8, padding: 10, fontFamily: A.mono, fontSize: 11.5, lineHeight: 1.6, color: A.text, textAlign: 'left' }}>
+        {(timer ? entry.commands : main).map((c, i) => (
+          <div key={i} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', paddingLeft: 14, textIndent: -14, opacity: own(c) ? 0.65 : 1 }}>{c.cmd}{c.error && <div style={{ color: 'var(--bad-text)' }}># refused: {c.error}</div>}</div>
+        ))}
+        {!main.length && !timer && <div style={{ color: A.textDim }}># only the safe undo timer</div>}
+        {entry.more > 0 && <div style={{ color: A.textDim }}># and {entry.more} more</div>}
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+        <ABtn kind="secondary" onClick={() => { navigator.clipboard?.writeText(changeText(entry)).then(() => UI.toast('Copied', 'good'), () => {}); }}>Copy</ABtn>
+        {undo > 0 && <ABtn kind="secondary" onClick={() => setTimer(!timer)}>{timer ? 'Hide the safe undo timer' : 'Show the safe undo timer'}</ABtn>}
+        {entry.path && <span dir="ltr" style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim, overflowWrap: 'anywhere' }}>POST {entry.path}</span>}
+      </div>
+    </div>
+  );
+};
+
+const ChangesScreen = ({ sessionId }) => {
+  const mobile = useIsMobile();
+  const [list, setList] = React.useState(null);
+  const [error, setError] = React.useState('');
+  const [find, setFind] = React.useState('');
+  const [open, setOpen] = React.useState({});
+  const [peek, setPeek] = React.useState(() => Prefs.get('showCommands', false));
+  React.useEffect(() => {
+    let on = true;
+    const load = () => API.call(sessionId, '/api/changes?limit=200').then(r => { if (on) { setList(r.entries); setError(''); } }).catch(e => { if (on) setError(e.message); });
+    load(); const iv = setInterval(load, 5000); window.addEventListener('focus', load);
+    return () => { on = false; clearInterval(iv); window.removeEventListener('focus', load); };
+  }, [sessionId]);
+  const words = find.trim().toLowerCase(), shown = (list || []).filter(e => !words || `${changeText(e)} ${e.user}`.toLowerCase().includes(words));
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div>
+        <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>What changed</div>
+        <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 2, lineHeight: 1.5 }}>The exact RouterOS commands behind every button you press. Passwords and keys are shown as ***.</div>
+      </div>
+      <AToggleRow label="Show the commands after every button" sub="A small window opens on every screen when a button changes the router." on={peek} onChange={v => { setPeek(v); Prefs.set('showCommands', v); }} />
+      <input aria-label="Search the changes" placeholder="Search, for example: mangle" value={find} onChange={e => setFind(e.target.value)} style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${A.border}`, background: A.input, color: A.text, fontSize: 13 }} />
+      {error && <AAlert tone="warn">{error}</AAlert>}
+      {!list && !error && <ASkeleton height={160} />}
+      {list && !shown.length && <ACard pad={28}><div style={{ textAlign: 'center', color: A.textDim, fontSize: 13 }}>{list.length ? 'Nothing matches your search.' : 'Nothing yet. Press a button that changes the router, for example on Internet Lines, and come back.'}</div></ACard>}
+      {shown.map((e, i) => {
+        const isOpen = open[e.id] ?? (i === 0 && !words);
+        return (
+          <ACard key={e.id} pad={0}>
+            <button aria-expanded={isOpen} onClick={() => setOpen({ ...open, [e.id]: !isOpen })} style={{ display: 'flex', width: '100%', gap: 12, alignItems: 'center', justifyContent: 'space-between', textAlign: 'start', padding: '12px 14px', background: 'none', border: 'none', cursor: 'pointer', color: A.text }}>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600, overflowWrap: 'anywhere' }}>{changeTitle(e)}</span>
+                <span style={{ display: 'block', fontSize: 11.5, color: A.textDim, marginTop: 3 }}>{[screenName(e.screen), e.user || 'XploBox itself', new Date(e.time).toLocaleString()].filter(Boolean).join(' · ')}</span>
+              </span>
+              <span style={{ flexShrink: 0 }}><APill tone={e.result === 'failed' ? 'bad' : 'dim'}>{e.result === 'failed' ? 'Failed' : `${e.commands.length + (e.more || 0)} ${e.commands.length === 1 ? 'command' : 'commands'}`}</APill></span>
+            </button>
+            {isOpen && <div style={{ padding: '0 14px 14px' }}><ChangeCommands entry={e} /></div>}
+          </ACard>
+        );
+      })}
+      <div style={{ fontSize: 11.5, color: A.textDim, lineHeight: 1.5 }}>Kept on the computer where XploBox runs (changes.log). What you type in the terminal is under Terminal → Activity.</div>
+    </div>
+  );
+};
+
+// The small window with the commands of the button that was just pressed (switched on in "What changed").
+const CommandsPeek = ({ sessionId, onOpen }) => {
+  const [entry, setEntry] = React.useState(null);
+  React.useEffect(() => {
+    setEntry(null);
+    const show = (e) => { if (e.detail === sessionId && Prefs.get('showCommands', false)) API.call(sessionId, '/api/changes?limit=1').then(r => setEntry(r.entries[0] || null)).catch(() => {}); };
+    window.addEventListener('xplobox:commands', show);
+    return () => window.removeEventListener('xplobox:commands', show);
+  }, [sessionId]);
+  if (!entry) return null;
+  return (
+    <div role="region" aria-label="Commands of the last button" style={{ position: 'fixed', insetInlineEnd: 14, bottom: 14, width: 'min(520px, calc(100vw - 28px))', maxHeight: '45vh', overflow: 'auto', zIndex: 900, background: 'var(--modal)', border: `1px solid ${A.border}`, borderRadius: 12, padding: 14, boxShadow: '0 12px 36px rgba(0,0,0,0.35)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start', marginBottom: 10 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{changeTitle(entry)}</div>
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}><ABtn kind="secondary" onClick={() => { setEntry(null); onOpen(); }}>All changes</ABtn><ABtn kind="secondary" onClick={() => setEntry(null)}>Close</ABtn></div>
+      </div>
+      <ChangeCommands key={entry.id} entry={entry} />
+    </div>
+  );
+};
+
 // ========== USERS SCREEN ==========
 
 const UsersScreen = ({ sessionId }) => {
@@ -9314,6 +9412,7 @@ const App = () => {
     return () => clearInterval(t);
   }, [serverDown]);
   const navigate = (p) => { setPage(p); setDrawerOpen(false); };
+  React.useEffect(() => { currentScreen = page === 'Login' ? '' : page; }, [page]);
   const cycleTheme = () => Theme.set(Theme.resolve(themePref) === 'dark' ? 'light' : 'dark');
 
   const [alerts, setAlerts] = React.useState([]);
@@ -9430,6 +9529,7 @@ const App = () => {
       case 'Lines':       return <LinesScreen sessionId={sessionId} />;
       case 'Quality':     return <QualityScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'Usage':       return <UsageScreen sessionId={sessionId} />;
+      case 'Changes':     return <ChangesScreen key={sessionId} sessionId={sessionId} />;
       case 'Routers':     return <RoutersScreen sessionId={sessionId} onOpen={openRouter} onAdd={() => setPage('Login')} onClose={closeRouter} />;
       case 'Firewall':    return <FirewallScreen sessionId={sessionId} />;
       case 'Bandwidth':   return <BandwidthScreen sessionId={sessionId} />;
@@ -9524,6 +9624,7 @@ const App = () => {
               </div>
             )}
             <UndoBanner key={`undo-${sessionId}`} sessionId={sessionId} />
+            <CommandsPeek sessionId={sessionId} onOpen={() => navigate('Changes')} />
             <ScreenGuard key={`${sessionId}|${page}`}>{renderScreen()}</ScreenGuard>
           </main>
         </div>

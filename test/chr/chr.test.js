@@ -143,8 +143,12 @@ async function recover() {
     // slowly enough for a sample to see it, like a video
     const ip = await lookup('speed.cloudflare.com'); let n = 0; const t = Date.now();
     const body = await new Promise((yes, no) => require('https').get({ host: ip, servername: 'speed.cloudflare.com', headers: { host: 'speed.cloudflare.com' }, path: '/__down?bytes=8000000' }, yes).on('error', no)); assert.equal(body.statusCode, 200);
+    const port = body.socket.localPort, seen = [], look = setInterval(async () => { // the router's own numbers, printed when the total is wrong
+      const l = (await raw('/ip firewall connection print detail without-paging')).replace(/\r?\n {4,}/g, ' ').split('\n').find(x => new RegExp(`[:=]${port}\\b`).test(x)); seen.push(l ? (l.match(/(tcp-state|timeout|[a-z-]*bytes|[a-z-]*rate)=\S+/g) || [l.slice(0, 300)]).join(' ') : 'not listed');
+    }, 2000);
     for await (const part of body) { n += part.length; if (n / 1e6 > (Date.now() - t) / 1000) await sleep(150); } await sleep(13000); // the next sample can be 10 s away
-    const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); assert.ok(me && me.down > n * 0.8 && me.down < n * 1.4, JSON.stringify(u.devices));
+    clearInterval(look);
+    const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); if (!(me && me.down > n * 0.9 && me.down < n * 1.2)) console.log('     ' + seen.join('\n     ')); assert.ok(me && me.down > n * 0.8 && me.down < n * 1.4, JSON.stringify(u.devices));
     await ok('/api/usage/limit', { mac: MAC, gb: 0.1, action: 'alert' }); await ok('/api/usage/limit', { mac: MAC, remove: true }); await ok('/api/monitor/settings', { usage: false });
   });
   // a second network card on the same cable asks for an address, like a phone that joins

@@ -112,6 +112,18 @@ test('several routers in one window', async () => {
   assert.deepEqual(errors, []); await ctx.close();
 });
 
+test('what changed: the commands behind a real button', async () => {
+  const { ctx, page, errors, main, go, login } = await open({ viewport: { width: 1280, height: 860 } }); await login(one);
+  const peek = page.getByRole('region', { name: 'Commands of the last button' });
+  await go('Lines'); const auto = main.getByRole('group', { name: /^Internet line for/ }).first(), line = auto.getByRole('button').nth(1); await line.click(); await page.waitForFunction(() => document.querySelector('[role=group][aria-label^="Internet line for"] button:nth-child(2)').getAttribute('aria-pressed') === 'true');
+  assert.equal(await peek.count(), 0, 'off until it is switched on');
+  await go('Changes'); const first = main.locator('button[aria-expanded]').first(); await first.waitFor(); assert.match(await first.innerText(), /Internet Lines · admin/); await main.getByText('/ip firewall mangle add').first().waitFor();
+  await main.getByRole('switch').click(); await go('Lines'); await auto.getByRole('button', { name: 'Automatic' }).click(); await peek.waitFor(); assert.match(await peek.innerText(), /remove/);
+  await peek.getByRole('button', { name: 'All changes' }).click(); await peek.waitFor({ state: 'detached' });
+  await main.getByPlaceholder(/^Search, for/).fill('no such thing'); await main.getByText('Nothing matches your search.').waitFor();
+  assert.deepEqual(errors, []); await ctx.close();
+});
+
 for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 860 } }], ['phone', devices['iPhone 13']]]) {
   test(`every everyday screen in Urdu (${label})`, async () => {
     const { ctx, page, errors, main, go, login } = await open(options, 'ur'); await login(one);

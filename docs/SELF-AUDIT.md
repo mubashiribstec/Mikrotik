@@ -79,6 +79,13 @@ The biggest step so far: XploBox now runs against **real RouterOS** (MikroTik's 
 | Logging out while a change waits | The router would have undone it without a word; now XploBox asks |
 | Every address of the server without a login | All refuse, except those needed before login. The output of a script needed only its long random number; now also the login that started it |
 | A second day of data use | The page failed |
+| Changing a device's line after line checks were switched on | Refused: XploBox read its own DHCP script as the line's gateway |
+| A comment that contains ` name=x` | Read as the item's name |
+| A connection opened less than a second before a pause | Went on; the router's list of connections is about a second old |
+| Undoing a change by the router's own timer | Reported as done just before its last command |
+| Two connected lines: balancing, and one as backup for the other | Works: 10 connections left by both lines; a dead line is replaced after 10–28 seconds |
+| The exported settings and the saved backup | No passwords in the export; the backup downloads complete |
+| The new record of commands behind the buttons | No passwords, also not with quotes or `$` in them |
 
 All of these are tests now. The Urdu texts were written by an AI and not read by a native speaker.
 

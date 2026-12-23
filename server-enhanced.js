@@ -13,6 +13,7 @@ const { StringDecoder } = require('string_decoder');
 const rosCommands = require('./lib/ros-commands.js');
 const rosSafety = require('./lib/ros-safety.js');
 const { createAuditLog } = require('./lib/audit-log.js');
+const { createChangeLog } = require('./lib/change-log.js');
 
 // ========== NOTIFICATION CONFIG ==========
 
@@ -32,6 +33,7 @@ const { createSpeedTest } = require('./lib/speed-test.js');
 const { createRouterStore } = require('./lib/router-store.js');
 const { createMonitor } = require('./lib/monitor.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
+const changeLog = createChangeLog(DATA_DIR, { rosError: (o) => rosError(o), rosErrorLine: (o) => rosErrorLine(o), rosEscape: (v) => rosEscape(v) }); // the commands behind every button
 let notifConfigCache = null;
 
 function loadNotifConfig() {
@@ -498,7 +500,7 @@ class RouterConnection {
   }
 
   // Run a command that asks for confirmation on the console (e.g. /system backup load).
-  async executeConfirmed(command) { return this._executeRaw(command, { answer: 'y\n' }); }
+  async executeConfirmed(command) { return changeLog.watch(command, () => this._executeRaw(command, { answer: 'y\n' })); }
 
   // Read a file from the router over SFTP (part of RouterOS's SSH service).
   async readFile(remotePath, maxBytes = 64 * 1024 * 1024) {
@@ -838,7 +840,7 @@ class RouterAPIConnection {
   }
 
   async execute(cmd) { return legacyAwareExecute(this, cmd); }
-  async executeConfirmed(cmd) { return this._executeRaw(cmd); }
+  async executeConfirmed(cmd) { return changeLog.watch(cmd, () => this._executeRaw(cmd)); }
   async readFile() { throw badInput('Downloading a file needs an SSH connection. Log in with SSH to download backups.'); }
 
   async _executeRaw(cmd) {
@@ -976,7 +978,7 @@ class RouterMacConnection {
     if (read) { this._reads.set(cmd, run); run.catch(() => {}).finally(() => this._reads.delete(cmd)); }
     return run;
   }
-  async executeConfirmed(cmd) { return this._executeRaw(cmd, { answer: 'y' }); }
+  async executeConfirmed(cmd) { return changeLog.watch(cmd, () => this._executeRaw(cmd, { answer: 'y' })); }
   async startStream(cmd, { answer, onData, onClose }) {
     // On its own connection: a long ping would keep every other screen waiting.
     const con = this._newConsole();
@@ -1064,7 +1066,7 @@ function legacyRenameRow(row) {
 }
 
 async function legacyAwareExecute(conn, cmd) {
-  const out = await conn._executeRaw(cmd);
+  const out = await changeLog.watch(cmd, () => conn._executeRaw(cmd));
   const c = String(cmd);
   if (/\sprint(\s|$)/.test(c)) return legacyRenameText(out);
   // Only when the command's OWN action is set/remove/... on a [find] — not when such text
@@ -2001,6 +2003,8 @@ app.post('/api/logout', (req, res) => {
 let safeUndo = null; // set further down
 
 app.use('/api/', apiLimiter);
+// Keeps the RouterOS commands behind every button (lib/change-log.js). Before safe undo, to see its timer too.
+app.use(changeLog.middleware({ sessionOf: (r) => { const s = sessions.get(r.headers['x-session-id']); return s && !sessionExpired(s) ? s : null; } }));
 // Risky changes get a way back on the router first (lib/safe-undo.js).
 app.use((req, res, next) => (safeUndo ? safeUndo.middleware({ connectionOf: (r) => getConnection(r.headers['x-session-id']) })(req, res, next) : next()));
 
@@ -4006,7 +4010,7 @@ monitor = process.env.XPLOBOX_MONITOR_MS === 'off' ? null : createMonitor({
   isOpen: (id) => sessions.has(id),
   identity: async (conn) => (parseRouterOSKeyValue(await conn.execute('/system identity print'))[0] || {}).name || '',
   choicesInUse: (conn) => internetLines.inUse(conn),
-  limitDevice: (conn, mac, ip, off) => setDeviceInternet(conn, LIMIT_TAG, mac, ip, off),
+  limitDevice: (conn, mac, ip, off) => changeLog.run({ router: conn.config.host, user: '', path: '', screen: 'Usage', text: `Data limit: internet of ${mac} ${off ? 'paused' : 'allowed again'}` }, () => setDeviceInternet(conn, LIMIT_TAG, mac, ip, off)),
   // A connection of its own, with the same login, after the session has ended ("Keep watching").
   reopen: (conn) => new conn.constructor({ ...conn.config, acceptFingerprint: undefined, replacePin: false }),
   notify: sendNotification, notifySettings: loadNotifConfig,
@@ -4805,6 +4809,12 @@ app.post('/api/terminal/exec', setupGuard(async (req, res, conn, session) => {
 app.get('/api/audit', setupGuard(async (req, res, conn, session) => {
   const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
   res.json({ entries: auditLog.list({ router: session.host, limit }) });
+}));
+
+// The RouterOS commands behind the buttons, newest first.
+app.get('/api/changes', setupGuard(async (req, res, conn, session) => {
+  const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+  res.json({ entries: changeLog.list({ router: session.host, limit }) });
 }));
 
 // WebSocket side: {action:'terminal-run', id, command, confirm} and {action:'terminal-stop', id}.

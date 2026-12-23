@@ -267,3 +267,32 @@ test('a menu this router does not have is asked for once, not every few seconds'
     assert.equal(router.log.slice(from).filter(x => /interface (wireless|wifi) print/.test(x)).length, 2);
   } finally { delete router.config._answers; I.endSession(id); }
 });
+
+test('what changed: the commands behind a button, without secrets', async () => {
+  const top = async (n = 0) => (await call('/api/changes')).body.entries[n], file = path.join(process.env.XPLOBOX_DATA_DIR, 'changes.log');
+  let r = await fetch(`${base}/api/internet-lines/set`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': sid, 'x-screen': 'Lines' }, body: '{}' });
+  assert.ok(r.status >= 400); assert.equal(r.headers.get('x-commands'), null, 'nothing was sent to the router');
+  r = await fetch(`${base}/api/devices/pause`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': sid, 'x-screen': 'Clients' }, body: JSON.stringify({ mac: 'AA:BB:CC:00:00:77', paused: true }) });
+  assert.equal(r.status, 200); assert.ok(Number(r.headers.get('x-commands')) > 0);
+  let e = await top(); assert.deepEqual([e.path, e.screen, e.result, e.user], ['/api/devices/pause', 'Clients', 'done', 'admin']);
+  assert.ok(e.commands.some(c => /^\/ip firewall filter add .*AA:BB:CC:00:00:77/i.test(c.cmd)), JSON.stringify(e.commands)); assert.ok(!e.commands.some(c => / print/.test(c.cmd)));
+  await call('/api/devices/pause', { mac: 'AA:BB:CC:00:00:77', paused: false }); e = await top(); assert.ok(e.commands.some(c => /remove/.test(c.cmd)));
+  // questions and previews leave nothing; the timer of safe undo is there
+  const id = e.id; await call('/api/network/ping', { host: '1.1.1.1', count: 1 }); assert.equal((await top()).id, id);
+  await call('/api/ip-addresses/add', { address: '10.52.0.1/24', interface: 'ether3' }, { undo: true }); e = await top();
+  assert.ok(e.commands.some(c => /xplobox-undo/.test(c.cmd)) && e.commands.some(c => /ip address add/.test(c.cmd)), JSON.stringify(e.commands)); await call('/api/undo/now', {});
+  // secrets, also with characters that are escaped on the way
+  const secret = 'S3cret "x" $y-9'; await call('/api/users/add', { name: 'eve', group: 'read', password: secret }); e = await top();
+  assert.ok(e.commands.some(c => /user add .*password=\*\*\*/.test(c.cmd)), JSON.stringify(e.commands)); await call('/api/vpn/l2tp/toggle', { enabled: true, ipsecSecret: 'Shared-key-77' });
+  // the router says no
+  router.failOn.push(/^\/ip dns set/);
+  try { assert.ok((await call('/api/dns/update', { servers: ['8.8.4.4'], allowRemoteRequests: true })).status >= 400); } finally { router.failOn.pop(); }
+  e = await top(); assert.equal(e.result, 'failed'); assert.match(e.commands.find(c => /^\/ip dns set/.test(c.cmd)).error, /injected/);
+  // two at the same moment are not mixed up, and a login does not collect what the monitor does
+  await Promise.all([call('/api/dns/static/add', { name: 'a.lan', address: '192.168.88.5' }), call('/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether3' })]);
+  const two = (await call('/api/changes?limit=2')).body.entries; for (const x of two) assert.equal(x.commands.length, 1, JSON.stringify(x.commands)); assert.notEqual(two[0].path, two[1].path);
+  assert.ok(!(await call('/api/changes?limit=500')).body.entries.some(x => /login|logout/.test(x.path)));
+  const text = fs.readFileSync(file, 'utf8'); for (const s of ['S3cret', 'Shared-key-77', 'y-9', sid]) assert.ok(!text.includes(s), s);
+  assert.equal((await call('/api/changes', null, { id: 'nobody' })).status, 401);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o77, 0);
+});

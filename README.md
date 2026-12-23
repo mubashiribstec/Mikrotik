@@ -29,6 +29,8 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 
 **The AI assistant** (optional) answers questions about your router and prepares changes from a sentence like "Block TikTok on office network". It shows every command first, and nothing runs until you approve. You bring your own key: Google Gemini has a free tier, and Ollama runs on your own computer. What is sent, what is never sent, and what it can't do: [docs/AI.md](docs/AI.md).
 
+**What changed** shows the exact RouterOS commands behind every button: what was sent, from which screen, and what the router refused. Switch on "Show the commands after every button" to see them in a small window as you work.
+
 **The terminal** completes commands with Tab, explains them with `?`, and has a searchable guide. It starts in **read-only mode**: only commands that show information run, until you turn the mode off for that session. Dangerous commands (restart, reset, users, routes, firewall, services…) and pasted scripts are listed with their effect and run only after you confirm. This guards against mistakes, not against someone with your router password: what a login may do is decided by its RouterOS group. It is not the RouterOS *Safe Mode*. Everything run in the terminal is recorded in `audit.log` in the data folder, with passwords and keys replaced by `***`.
 
 ## Install
@@ -213,6 +215,7 @@ Everything is in one folder on this computer: `%APPDATA%\XploBox` (Windows progr
 | `routers/` | Per router: names and MAC addresses of known devices, data use (62 days, 24 months), line quality (31 days), speed tests and recent events |
 | `snapshots/` | Copies of router settings saved before an AI change, without passwords |
 | `audit.log` | What was run in the terminal and by the AI assistant, with passwords replaced by `***` |
+| `changes.log` | The RouterOS commands behind every button (screen "What changed"), with passwords replaced by `***` |
 | `config.json`, `running.json` | Windows program only: chosen port, and the copy that is running now |
 
 Router passwords, Wi-Fi passwords and VPN keys are not stored.

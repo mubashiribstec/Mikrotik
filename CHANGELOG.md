@@ -10,6 +10,7 @@
 - **Bedtime** per device: no internet between two times on the days you choose, done by the router itself.
 - **Several routers** in one window.
 - **Urdu** for the everyday screens, right to left. More languages can be added as one file.
+- **What changed**: the exact RouterOS commands behind every button, with passwords hidden. They can also open in a small window after every button.
 - **Find a screen** (Ctrl+K) in the menu.
 - **Tests on real RouterOS**: every change is now also tested on MikroTik's virtual router, with RouterOS 7 (newest and 7.16.2) and 6.49.18.
 
@@ -24,6 +25,9 @@
 - **Load balancing and changing a device's line** failed after line checks were switched on: XploBox read its own script as the line's gateway.
 - **Pause** also ends a connection that was opened a moment before.
 - On a router without Wi-Fi, XploBox filled the router's log with error lines.
+- A comment on the router that looks like a setting (for example ` name=x`) was read as one.
+- The speed test failed on a very slow line.
+- Creating WireGuard on RouterOS 6 now says that it needs RouterOS 7.
 - Logging in to a router that is still starting waited 30 seconds; it now says so at once.
 
 ### Fixed
@@ -35,7 +39,7 @@
 ## 2.2.0 (22 Dec 2026)
 
 ### New
-- **Connect by MAC address**, like WinBox: for a MikroTik without an IP address, or one that blocks you. All screens work. The session is not encrypted, and XploBox says so. Not tried on a real router yet.
+- **Connect by MAC address**, like WinBox: for a MikroTik without an IP address, or one that blocks you. All screens work. The session is not encrypted, and XploBox says so. Tried on MikroTik's virtual router since 2.3.0.
 - **Fix access**: shows why the normal login fails and repairs it (IP address, SSH, firewall), with every command shown first.
 - **Find my MikroTik** searches on all network cards and also lists routers without an IP address.
 
