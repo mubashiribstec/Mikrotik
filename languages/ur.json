@@ -269,7 +269,6 @@
  "Only tell me": "صرف مجھے بتائیں",
  "A line in “What happened”, and a message if you set it up": "“کیا ہوا” میں ایک سطر، اور اگر سیٹ ہو تو پیغام",
  "Pause the internet": "انٹرنیٹ روک دیں",
- "Until the next month, or until you change the limit": "اگلے مہینے تک، یا جب تک آپ حد نہ بدلیں",
  "Devices": "ڈیوائسز",
  "Everything that got an address from your router": "ہر ڈیوائس جسے آپ کے راؤٹر نے ایڈریس دیا",
  "connected": "جڑی ہوئی",
@@ -574,5 +573,6 @@
  "default #": "عام طور پر #",
  "up": "چالو",
  "down": "بند",
- "WAN & load balance": "انٹرنیٹ لائنیں"
+ "WAN & load balance": "انٹرنیٹ لائنیں",
+ "Until the next month, or until you change the limit. XploBox must be running to switch it on again.": "اگلے مہینے تک، یا جب تک آپ حد نہ بدلیں۔ انٹرنیٹ دوبارہ چالو کرنے کے لیے XploBox کا چلتا ہونا ضروری ہے۔"
 }

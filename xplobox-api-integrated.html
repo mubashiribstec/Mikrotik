@@ -7624,7 +7624,7 @@ const UsageScreen = ({ sessionId }) => {
           <ABtn kind="secondary" onClick={(e) => { e.preventDefault(); setEdit(null); }}>Cancel</ABtn><ASubmit disabled={busy || !(Number(edit.gb) >= 0.1)}>{busy ? 'Saving…' : 'Save'}</ASubmit></>}>
           <ALabeledField label="GB per month" type="number" value={edit.gb} onChange={e => setEdit({ ...edit, gb: e.target.value })} />
           <div style={{ fontSize: 12, fontWeight: 500, margin: '16px 0 8px' }}>When the limit is reached</div>
-          <ChoiceList value={edit.action} onChange={v => setEdit({ ...edit, action: v })} options={[{ id: 'alert', label: 'Only tell me', sub: 'A line in “What happened”, and a message if you set it up' }, { id: 'pause', label: 'Pause the internet', sub: 'Until the next month, or until you change the limit' }]} />
+          <ChoiceList value={edit.action} onChange={v => setEdit({ ...edit, action: v })} options={[{ id: 'alert', label: 'Only tell me', sub: 'A line in “What happened”, and a message if you set it up' }, { id: 'pause', label: 'Pause the internet', sub: 'Until the next month, or until you change the limit. XploBox must be running to switch it on again.' }]} />
         </AModal>
       )}
     </div>

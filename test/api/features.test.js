@@ -21,7 +21,7 @@ const login = async (extra = {}) => {
 };
 const rows = (m) => router.config[m];
 const timer = () => rows('/system scheduler').find(r => r.name === 'xplobox-undo');
-const clean = (c) => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([k]) => !/^_|^\/(file|log|ip route)$/.test(k)).sort((a, b) => (a[0] < b[0] ? -1 : 1))), (k, v) => (k === '_flags' ? undefined : v));
+const clean = (c) => JSON.stringify(Object.fromEntries(Object.entries(c).filter(([k]) => !/^_|^\/(file|log|ip route|ip firewall connection)$/.test(k)).sort((a, b) => (a[0] < b[0] ? -1 : 1))), (k, v) => (k === '_flags' ? undefined : v));
 
 before(async () => {
   const mod = require('../../server-enhanced.js'); I = mod._internals;
@@ -148,8 +148,11 @@ test('data use: counted per device, limit pauses the device until it is lifted',
   d.days['2020-01-01'] = Object.assign(Object.create(null), { [mac]: [1, 2] });
   const twoDays = await call('/api/usage'); assert.equal(twoDays.status, 200); assert.deepEqual(twoDays.body.days[0], { day: '2020-01-01', up: 1, down: 2 }); delete d.days['2020-01-01'];
   assert.equal((await call('/api/usage/limit', { mac, gb: 0.1, action: 'pause' })).status, 200);
+  router.failOn.push(/firewall filter add .*xplobox-limit-/); // a login that may only read
   conn['repl-bytes'] = String(200 * 1024 ** 2);
   const paused = () => rows('/ip firewall filter').filter(r => r.comment === `xplobox-limit-${mac}`);
+  await until('the problem is shown', async () => /could not be switched/.test((await call('/api/monitor')).body.problem)); await sleep(400);
+  assert.ok(!(await call('/api/monitor')).body.events.some(e => /cannot reach the router/.test(e.text)), 'a refused pause is not a lost router'); router.failOn.length = 0;
   await until('paused', async () => paused().length === 2);
   await until('told', async () => (await call('/api/monitor')).body.events.find(e => e.kind === 'dataLimit' && /used its 0\.1 GB/.test(e.text)));
   assert.equal((await call('/api/dhcp-clients')).body.find(d => d.mac === mac).limited, true);
@@ -208,8 +211,23 @@ test('Quick Setup works on a blank router: no bridge, no lists, no addresses', a
   for (const m of ['/interface bridge', '/interface bridge port', '/interface list', '/interface list member', '/ip address', '/ip dhcp-server', '/ip dhcp-server network', '/ip dhcp-client', '/ip pool', '/ip route', '/ip firewall filter', '/ip firewall nat']) c[m] = [];
   c['/interface'] = c['/interface'].filter(i => i.type !== 'bridge');
   const id = await login({ port: blank.port });
-  const r = await call('/api/setup/apply', { wan: { iface: 'ether1', type: 'dhcp' }, lan: { ports: ['ether2', 'ether3'], address: '192.168.88.1/24', dhcpStart: '192.168.88.10', dhcpEnd: '192.168.88.200' }, dns: 'google', protect: true }, { id });
-  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 500)); assert.deepEqual(r.body.steps.filter(s => !s.ok), []);
-  assert.deepEqual(c['/interface list member'].map(m => [m.list, m.interface]).sort(), [['LAN', 'bridge'], ['WAN', 'ether1']]);
-  I.endSession(id); blank.close();
+  try {
+    const r = await call('/api/setup/apply', { wan: { iface: 'ether1', type: 'dhcp' }, lan: { ports: ['ether2', 'ether3'], address: '192.168.88.1/24', dhcpStart: '192.168.88.10', dhcpEnd: '192.168.88.200' }, dns: 'google', protect: true }, { id });
+    assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 500)); assert.deepEqual(r.body.steps.filter(s => !s.ok), []);
+    assert.deepEqual(c['/interface list member'].map(m => [m.list, m.interface]).sort(), [['LAN', 'bridge'], ['WAN', 'ether1']]);
+  } finally { I.endSession(id); blank.close(); }
+});
+
+test('bedtime set during its own hours ends open connections; a forgotten undo backup is removed', async () => {
+  const other = await startMockRouter({ port: 0 }), c = other.config, mac = 'AA:BB:CC:00:00:01';
+  c['/file'].push({ name: 'xplobox-undo.backup', type: 'backup', size: '1' }, { name: 'mine.backup', type: 'backup', size: '1' });
+  const id = await login({ port: other.port });
+  try {
+    c['/ip firewall connection'].push({ protocol: 'tcp', 'src-address': '192.168.88.20:5000', 'dst-address': '142.250.1.1:443' });
+    if (!c['/ip arp'].some(a => a['mac-address'] === mac)) c['/ip arp'].push({ address: '192.168.88.20', 'mac-address': mac, interface: 'bridge' });
+    assert.equal((await call('/api/devices/schedule', { mac, from: '00:00', to: '23:59', days: ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] }, { id })).status, 200);
+    assert.ok(!c['/ip firewall connection'].some(x => /^192\.168\.88\.20:/.test(x['src-address'])));
+    assert.equal((await call('/api/undo', null, { id })).body.pending, null);
+    assert.deepEqual(c['/file'].map(f => f.name).filter(n => /\.backup$/.test(n)), ['mine.backup']);
+  } finally { I.endSession(id); other.close(); }
 });

@@ -3948,7 +3948,7 @@ monitor = process.env.XPLOBOX_MONITOR_MS === 'off' ? null : createMonitor({
 process.once('exit', () => { if (monitor) monitor.stopAll(); });
 
 const speedTest = createSpeedTest({ rosRun, rosError, rosErrorLine, rosToken, resolveName, fetchWanStatus, badInput, conflict });
-const bedtime = createBedtime({ rosPrint, rosPrintSafe, rosRun, rosEscape, normMac, placeBefore, hasIpv6, routerClock, badInput });
+const bedtime = createBedtime({ rosPrint, rosPrintSafe, rosRun, rosEscape, normMac, placeBefore, hasIpv6, routerClock, badInput, endConnections });
 
 // Runs a handler with this session's watcher.
 const watched = (handler) => setupGuard(async (req, res, conn, session, sessionId) => {
@@ -5491,11 +5491,12 @@ async function setDeviceInternet(conn, tag, mac, ip, off) {
   if (ip) await add('/ip firewall filter', `dst-address=${ip}`);
   if (await hasIpv6(conn)) await add('/ipv6 firewall filter', `src-mac-address=${mac}`);
   // Existing connections (a video that's already playing) would otherwise keep going.
-  if (ip) {
-    const re = rosEscape(connectionRegex(ip));
-    try { await conn.execute(`/ip firewall connection remove [find src-address~"${re}"]`); } catch {}
-    try { await conn.execute(`/ip firewall connection remove [find dst-address~"${re}"]`); } catch {}
-  }
+  if (ip) await endConnections(conn, ip);
+}
+async function endConnections(conn, ip) {
+  if (!ipv4Re.test(ip || '')) return;
+  const re = rosEscape(connectionRegex(ip));
+  for (const side of ['src', 'dst']) { try { await conn.execute(`/ip firewall connection remove [find ${side}-address~"${re}"]`); } catch { /* it may have ended by itself */ } }
 }
 
 app.post('/api/devices/pause', setupGuard(async (req, res, conn, session, sessionId) => {
