@@ -14,6 +14,12 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**.
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
 - **Internet per PC**: with two or more internet lines, choose for every PC which line it uses and which one takes over when that line fails. One click switches a PC to another line. The same works for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds, such as IPsec. [How it works](#internet-per-pc-details).
+- **Internet quality and alerts**: see how well each internet line worked in the last day, week or month, test its speed, and get a Telegram message (or webhook) when a line fails, switches to the backup or comes back, or when an unknown device joins. [How it works](#alerts-quality-and-data-use-details).
+- **Data use**: how much internet each device used today and this month, with an optional monthly limit that tells you or pauses the device.
+- **Bedtime**: no internet for one device between two times, on the days you choose. The router does it, so it also works when XploBox is closed.
+- **Safe undo**: after a risky change you have 5 minutes to press **Keep the change**. If you don't, or if the change locked you out, the router puts the old settings back by itself. [How it works](#safe-undo-details).
+- **Several routers in one window**: stay logged in to all your MikroTiks and switch with one click.
+- **English and Urdu** (Urdu for the everyday screens; not yet checked by a professional translator). Choose it on the login page or in Settings.
 - **Connect by MAC address**: reach a MikroTik that has no IP address or that blocks you, like WinBox can, and get the normal login back with **Fix access**. [How it works](#connect-by-mac-address).
 - **Guest network**: turn one port into a separate network for visitors (plug a Wi-Fi access point into it). Guests get internet but can't see your devices or the router settings. Turning it off puts everything back.
 - **Block sites and apps**: 9 ready-made services (YouTube, Facebook, TikTok, Netflix, Snapchat, adult sites, torrents, gambling, crypto mining) or any domain, and test whether a site is really blocked. Blocks apply to every device on the network.
@@ -148,6 +154,25 @@ Open **Internet per PC** (Expert mode: **Internet Lines**). Every internet line 
 - **Port forwards** are answered through the line they came in on.
 - The ping addresses are public DNS servers (Cloudflare, Quad9, AdGuard, OpenDNS and similar). While the feature is on, each one is reached only through its own line.
 
+## Safe undo: details
+
+It is on unless you switch it off in **Settings → General**.
+
+- Before a risky change (addresses, routes, ports, DNS servers, NAT, VLANs, load balancing, Quick Setup, guest network, firewall fixes) XploBox puts a 5-minute timer on the **router**. **Keep the change** removes it. So it also works when the change cuts XploBox off.
+- Small changes are taken back at once. For big ones the router loads a backup made just before the change and **restarts** (about 2 minutes without internet).
+- Before your own commands in the Terminal or work in WinBox, press **Start safe undo** in Settings yourself (5, 10 or 30 minutes).
+- The backup for this stays on the router only until you press Keep or the undo has run. It has no password, because the router must be able to load it alone.
+- Not covered: things that can't lock you out (scripts, users, port forwards, blocked sites…), changes by the AI assistant (they have their own *Go back*) and Access control (it has its own check and timer).
+
+## Alerts, quality and data use: details
+
+- XploBox looks at the router every 20 seconds while you are logged in. Turn on **Keep watching after I log out** (Internet quality) to go on until XploBox is closed; your login then stays in memory, never on disk.
+- XploBox must be running. If this computer is off, nothing is watched, counted or sent. If every line is down, the message is sent when the internet is back, with its time.
+- Some lines are first only checked up to the provider's box. **Turn on full checks** adds one small route per line, so a failure behind the box is seen too.
+- A speed test downloads up to 50 MB from Cloudflare's public speed test over the chosen line. It only runs when you press the button.
+- Data use is added up from the router's list of open connections. Very short connections are missed, and only the time XploBox runs is counted, so your provider's number is higher. A device paused by its limit stays paused until XploBox runs in the next month, or you press **Resume**.
+- Set up messages in **Settings → Notifications**.
+
 ## Settings
 
 For an install from source: the installers write these to `~/.xplobox/xplobox.env` (Windows: `%USERPROFILE%\.xplobox\xplobox.env`). Change them, then stop and start XploBox. The Windows program uses its own options (`XploBox.exe --help`); the `XPLOBOX_…` settings also work there as Windows environment variables.
@@ -185,6 +210,7 @@ Everything is in one folder on this computer: `%APPDATA%\XploBox` (Windows progr
 | `known-routers.json` | Fingerprints of routers you trusted |
 | `notif-config.json` | Alert settings, with the Telegram bot token or webhook address **in plain text** |
 | `ai-config.json`, `ai-secret.key` | AI service and your key, encrypted ([how, and its limits](docs/AI.md#where-things-are-stored)) |
+| `routers/` | Per router: names and MAC addresses of known devices, data use (62 days, 24 months), line quality (31 days), speed tests and recent events |
 | `snapshots/` | Copies of router settings saved before an AI change, without passwords |
 | `audit.log` | What was run in the terminal and by the AI assistant, with passwords replaced by `***` |
 | `config.json`, `running.json` | Windows program only: chosen port, and the copy that is running now |
@@ -195,8 +221,9 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 
 - **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728) or a MAC connection (UDP port 20561, local network only), both not encrypted.
 - **To Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): the page loads the Inter and JetBrains Mono fonts if this computer is online, which tells Google your IP address. Offline, the page uses system fonts and works the same.
-- **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet down). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
+- **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet lines, names and addresses of new devices, data limits). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
 - **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. [Details](docs/AI.md#what-is-sent-and-what-is-not).
+- **Your MikroTik to Cloudflare** (`speed.cloudflare.com`), only when you press **Test speed**.
 - Nothing else: no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
 
 ## Troubleshooting

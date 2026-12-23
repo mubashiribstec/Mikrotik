@@ -15,6 +15,10 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `lib/internet-lines.js` | Main and backup internet line per device and VPN |
 | `lib/mac-telnet.js` | Connection by MAC address: packets, login (EC-SRP5), console |
 | `lib/access-repair.js` | "Fix access": address, SSH and firewall, from a MAC connection |
+| `lib/safe-undo.js` | Timer on the router that takes a risky change back unless it is kept |
+| `lib/monitor.js`, `lib/router-store.js` | Watches lines, devices and data use in the background; what is remembered per router |
+| `lib/usage.js`, `lib/speed-test.js`, `lib/bedtime.js` | Data per device from the connection list; speed of one line; internet off at fixed hours |
+| `languages/*.json` | English text → other language. Numbers are written `#` |
 | `build.js` | Compiles the JSX ahead of time into `dist/` (no CDN, no in-browser Babel) |
 | `test/mock-router.js` | A fake RB5009 over SSH used by all tests |
 | `install.sh`, `start.sh`, `stop.sh`, `uninstall.sh` | Linux/macOS install and run |
@@ -56,6 +60,18 @@ All values put into commands are either validated (`rosToken`, `normMac`, IP reg
 Larger changes (Quick Setup, health fixes, guest network) are built as **plans**: a list of steps, each with commands. The same plan is shown to the user as a preview and then run by `runSetupCmd`, which understands `okIf` (an "already exists" message is fine), `fallback` (try another syntax) and `optional`. Everything XploBox creates carries a comment tag (`xplobox-setup`, `xplobox-guest`, `xplobox-pause-<MAC>`, `xplobox-svc-…`) so it can be found and removed again. A text export is saved as a snapshot before big changes (Backup → Config diff).
 
 Items created by older NetForge versions (`netforge-…` tags) are shown and removed as if they had the new tag (`legacyAwareExecute`).
+
+### Safe undo
+
+The page sends `X-Safe-Undo: 1` with every change. For the routes in `RULES` (`lib/safe-undo.js`) a middleware first puts a scheduler `xplobox-undo` on the router, then lets the route run; a refused change takes the timer away again. The timer either runs the exact opposite commands or loads a backup saved just before. A second change joins the first: undo goes back to before both. The router's own scheduler is the truth: if it is gone, the undo has run. Other API callers do not send the header, and AI plans have their own undo.
+
+## Watching
+
+`createMonitor` keeps one watcher per router (by serial number), shared by its sessions. Every 20 s: ping each line, compare the default route and the chosen lines, read the device list. Data use reads the connection table every 10 s, or less often when that takes long. Two equal answers in a row are needed before something counts as changed. A login the router refuses is not tried again. Messages that can't be sent wait up to 24 hours.
+
+## Languages
+
+The page is written in English. `applyLanguage` wraps `React.createElement` and looks up each whole text (and `title`, `placeholder`, `aria-label`, `alt`) in the chosen file; a text without translation stays English. `translate="no"`, `code`, `pre` and `textarea` are left alone: names and router output. A test fails when a translated English text no longer exists.
 
 ## Internet line per device and VPN
 

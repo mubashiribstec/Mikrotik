@@ -18,9 +18,16 @@ Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try eve
 | (part of `npm test`) `test/unit/contract.test.js` | Every request the page makes has a server route that reads every field it sends |
 | (part of `npm test`) `mac.test.js` (unit, api) | The MAC connection against `test/mock-mac.js`: keys compared with Node's own X25519, lost and repeated packets, every screen's data equal to SSH |
 | `npm run test:e2e` | Playwright logs in through the login page and opens every screen in Simple and Expert mode on a desktop and a phone. Any page or console error fails. External hosts are blocked |
+| `test/chr/` (GitHub Actions, `routeros.yml`) | The same server against **real RouterOS** in MikroTik's free virtual router (CHR), see below |
 | `npm run lint` | ESLint over the server, scripts, tests and the compiled `dist/app.js` (catches undefined variables in the page) |
 
 First time for the browser test: `npx playwright install chromium`.
+
+## Tests on real RouterOS
+
+`test/chr/boot.sh <version> <folder>` starts MikroTik's virtual router (CHR, free licence, 1 Mbit/s limit per port) in QEMU with two internet lines, a home port and a free port. A "PC" in its own network namespace gets its address from it. `chr.test.js` then uses XploBox as a person would: Quick Setup on a blank router, pause, bedtime, blocking, line failure and return, load balancing, safe undo with a real restore. `probe.js` prints how RouterOS words its answers; `survey.js` calls the screens over the API and lists refused commands.
+
+The workflow runs the newest stable RouterOS, 7.16.2 and 6.49.18 on every push that changes code. It needs Linux with KVM, `sudo` and access to `download.mikrotik.com`.
 
 ## The Windows program
 

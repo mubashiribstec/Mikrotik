@@ -86,6 +86,13 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
 | `POST /api/internet-lines/assign` | target.type → oneOf, target.id → must be one the router has now, primary/backup → one of the router's own lines or null | undo when a step fails |
 | `POST /api/access-repair/preview`, `/apply` | addAddress/ssh/allow → bool, address → cidr (prefix required, private), interface → one of the listed inside ports | only over a MAC connection; 409 when the network is already used |
+| `POST /api/undo/start` | minutes → 5, 10 or 30 | 409 when something is already waiting; nothing changed when the backup or timer fails |
+| `POST /api/undo/keep`, `/now` | none | 409 when nothing is waiting; keep checks that the timer is really gone |
+| `POST /api/monitor/settings` | usage, keepWatching → bool | |
+| `POST /api/monitor/enable-checks` | none | one tagged route per line; undo when a step fails |
+| `POST /api/monitor/speed-test` | line → one of the router's own lines | temporary route and name are removed whatever happens |
+| `POST /api/usage/limit` | mac → mac, gb → 0.1–100000, action → oneOf, remove → bool | only router users with full rights |
+| `POST /api/devices/schedule` | mac → mac, from/to → HH:MM, days → known names, remove → bool | all or nothing: rules are removed when a step fails |
 | `POST /api/access-repair/remove-rule` | none | removes only `xplobox-repair` firewall rules |
 | `POST /api/internet-lines/remove-all` | none | removes only `xplobox-line` items |
 | `POST /api/internet-lines/label` | name → name (existing interface), label → text (≤40) | |

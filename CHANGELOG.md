@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.3.0 (23 Dec 2026)
+
+### New
+- **Safe undo**: after a risky change the router puts the old settings back by itself unless you press **Keep the change** within 5 minutes. It also works when the change locked you out. You can start it by hand before working in the Terminal or WinBox.
+- **Internet quality**: failures, response time, lost packets and speed of each internet line, for a day, a week or a month.
+- **Alerts** by Telegram or webhook when a line fails, switches to the backup or comes back, when an unknown device joins, and when a device reaches its data limit. XploBox can keep watching after you log out.
+- **Data use** per device by day and month, with an optional monthly limit (tell me, or pause the device).
+- **Bedtime** per device: no internet between two times on the days you choose, done by the router itself.
+- **Several routers** in one window.
+- **Urdu** for the everyday screens, right to left. More languages can be added as one file.
+- **Find a screen** (Ctrl+K) in the menu.
+- **Tests on real RouterOS**: every change is now also tested on MikroTik's virtual router, with RouterOS 7 (newest and 7.16.2) and 6.49.18.
+
+### Fixed (found on real RouterOS)
+- **Over SSH** the dashboard showed 0 % processor and memory and no version, and the DNS servers and update information stayed empty.
+- **Quick Setup stopped halfway on a blank router** (no home bridge yet).
+- **Blocking websites and services by DNS** was refused by every RouterOS version.
+- Running a **script** failed with an API login.
+- The old "internet down" alert never came.
+- Dynamic routes, data counters, open connections, ping results and DHCP client scripts were misread on some versions.
+- Logging in to a router that is still starting waited 30 seconds; it now says so at once.
+
+### Fixed
+- One broken screen no longer blanks the whole window.
+- Untrue texts about a schedule under "Devices → Pause".
+
 ## 2.2.0 (22 Dec 2026)
 
 ### New
