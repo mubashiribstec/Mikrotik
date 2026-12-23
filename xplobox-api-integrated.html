@@ -9386,13 +9386,21 @@ const App = () => {
     setAlerts([]); setSessionId(s.sessionId); setRouter({ host: s.host, port: s.port, username: s.username, connectionType: s.connectionType });
     navigate(s.connectionType === 'mac' ? 'FixAccess' : 'Dashboard');
   };
+  // Leaving while a change waits for "Keep": the router would take it back a few minutes later.
+  const mayLeave = async (id) => {
+    let d = null; try { d = await Promise.race([API.getUndo(id), new Promise(done => setTimeout(done, 2500))]); } catch {}
+    if (!d || !d.pending) return true;
+    return UI.confirm('A change is still waiting. If you log out without pressing “Keep the change”, the router takes it back by itself.', { title: 'Log out now?', okLabel: 'Log out' });
+  };
   const closeRouter = async (s) => {
     if (s.sessionId === sessionId) return handleLogout();
+    if (!(await mayLeave(s.sessionId))) return;
     Routers.remove(s.sessionId);
     try { await API.logout(s.sessionId); } catch {}
   };
 
   const handleLogout = async () => {
+    if (sessionId && !(await mayLeave(sessionId))) return;
     Routers.remove(sessionId);
     try { localStorage.removeItem('xplobox_session'); } catch {}
     if (API.wsManager) {

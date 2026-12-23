@@ -106,7 +106,9 @@ test('several routers in one window', async () => {
   await page.reload(); await main.waitFor(); await go('Routers'); assert.equal(await main.locator('[data-router]').count(), 2);
   // Logging out of one leaves the other open.
   await main.getByRole('button', { name: 'Log out' }).nth(1).click(); await main.locator('[data-router]').nth(1).waitFor({ state: 'detached' });
-  await page.getByTitle('Logout').click(); await page.locator('.xb-login-form').waitFor(); assert.equal(await page.getByText('Go back to').count(), 0);
+  await add(); await page.getByTitle('Logout').click(); // a change is waiting: asked first
+  const ask = page.getByRole('alertdialog', { name: 'Log out now?' }); await ask.getByRole('button', { name: 'Cancel' }).click(); await main.getByRole('button', { name: 'Keep the change' }).click(); await page.getByText('The change is kept').last().waitFor();
+  await main.getByText('Does everything still work?').waitFor({ state: 'detached' }); await page.getByTitle('Logout').click(); await page.locator('.xb-login-form').waitFor(); assert.equal(await page.getByText('Go back to').count(), 0);
   assert.deepEqual(errors, []); await ctx.close();
 });
 
