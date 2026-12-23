@@ -250,3 +250,11 @@ for (const type of ['ssh', 'api']) test(`a broken connection is noticed and made
     old = link(); assert.ok(!old);
   } finally { I.endSession(id); if (api) api.close(); const l = rows('/ip address'), i = l.findIndex(a => a.address === '10.77.0.1/24'); if (i >= 0) l.splice(i, 1); }
 });
+
+test('the output of a script belongs to the login that started it', async () => {
+  router.config['/system script'] = [{ name: 'mine', source: ':put 1' }];
+  const run = (await call('/api/scripts/execute', { scriptName: 'mine' })).body.executionId, other = await login();
+  assert.equal((await call(`/api/scripts/${run}/output`)).status, 200);
+  assert.equal((await call(`/api/scripts/${run}/output`, null, { id: other })).status, 404);
+  assert.equal((await call(`/api/scripts/${run}/output`, null, { id: 'x' })).status, 401); I.endSession(other); delete router.config['/system script'];
+});

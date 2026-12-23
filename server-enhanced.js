@@ -2431,7 +2431,8 @@ app.post('/api/scripts/execute', async (req, res) => {
 app.get('/api/scripts/:executionId/output', (req, res) => {
   try {
     const execution = scriptExecutions.get(req.params.executionId);
-    if (!execution) return res.status(404).json({ error: 'Execution not found' });
+    if (!sessions.has(req.headers['x-session-id'])) return res.status(401).json({ error: 'Invalid session' });
+    if (!execution || execution.sessionId !== req.headers['x-session-id']) return res.status(404).json({ error: 'Execution not found' });
 
     const elapsed = Date.now() - execution.startedAt;
     res.json({
@@ -4854,8 +4855,7 @@ app.post('/api/vlans/remove', setupGuard(async (req, res, conn) => {
 // ========== FIREWALL EXTRAS ==========
 
 app.get('/api/firewall/services', (req, res) => {
-  const sessionId = req.headers['x-session-id'];
-  if (!sessionId) return res.status(401).json({ error: 'No session' });
+  if (!sessions.has(req.headers['x-session-id'])) return res.status(401).json({ error: 'Invalid session' });
   const cats = { youtube:'Streaming',facebook:'Social',instagram:'Social',whatsapp:'Messaging',messenger:'Messaging',discord:'Chat',twitter:'Social',reddit:'Social',twitch:'Streaming',tiktok:'Social',netflix:'Streaming',adult:'Adult',torrents:'P2P',gambling:'Gambling',crypto:'Mining',snapchat:'Social' };
   const labels = { youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',whatsapp:'WhatsApp',messenger:'Messenger',discord:'Discord',twitter:'Twitter / X',reddit:'Reddit',twitch:'Twitch',tiktok:'TikTok',netflix:'Netflix',adult:'Adult Content',torrents:'Torrents',gambling:'Gambling',crypto:'Crypto Mining',snapchat:'Snapchat' };
   res.json(Object.keys(BLOCK_SERVICE_DOMAINS).map(id => ({
