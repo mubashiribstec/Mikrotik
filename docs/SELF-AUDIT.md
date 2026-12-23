@@ -85,6 +85,7 @@ The biggest step so far: XploBox now runs against **real RouterOS** (MikroTik's 
 | Undoing a change by the router's own timer | Reported as done just before its last command |
 | Two connected lines: balancing, and one as backup for the other | Works: 10 connections left by both lines; a dead line is replaced after 10–28 seconds |
 | The exported settings and the saved backup | On RouterOS 6 the export had the VPN key in it; now it is left out, as on RouterOS 7. The backup downloads complete |
+| Data use compared with a download of 8 MB, on RouterOS 7.25 | Twice only about half was counted: probably one slow answer from the router made XploBox wait too long for the next one. It now takes two slow answers in a row |
 | The new record of commands behind the buttons | No passwords, also not with quotes or `$` in them |
 
 All of these are tests now. The Urdu texts were written by an AI and not read by a native speaker.
