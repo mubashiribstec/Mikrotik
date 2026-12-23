@@ -115,3 +115,17 @@ test('live output, Stop, questions, no answer and a lost connection', async () =
     await assert.rejects(con.exec(':put 1'), /lost/);
   } finally { await close(); }
 });
+
+test('login: zeros in front of the shared number are left out, as RouterOS does', () => {
+  // Numbers of a login RouterOS 6.49 refused while XploBox still sent the zeros (made-up test router).
+  const router = Buffer.from('0b95cc8e233a1ebab4bff9dcea138c9faff992bbd546c8905cdb440ed9c831f901ff2856b69d45185218822f74c3a88ee8', 'hex');
+  const proof = T.loginProof({ user: 'admin', password: '', salt: router.subarray(33), server: router.subarray(0, 32), serverOdd: router[32],
+    secret: Buffer.from('e1944c25655eb401e55e66ccb2dc51fa0f90bbd5b3d1c641662a1f43b8557fd9', 'hex'), own: Buffer.from('61788fce8efceb34985c0efb0a4fb3ef10a02a2cf2a996389b5f6863dc17c4a4', 'hex') });
+  assert.equal(proof.toString('hex'), '88874a74e1b904d89fe2928411c1b2b069ada8aac6fe72abdb0be0bff1847815');
+});
+
+test('login: old "login failure" warnings after a good login do not mean it was refused', async () => {
+  const { con, close, error } = await connect({ oldWarnings: true });
+  assert.ifError(error);
+  try { assert.match(await con.exec('/system identity print'), /name: /); } finally { await close(); }
+});

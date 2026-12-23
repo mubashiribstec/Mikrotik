@@ -66,7 +66,7 @@ function startMockMac(router, opts = {}) {
     const print = (s) => send(Buffer.from(s.replace(/\r?\n/g, '\r\n')));
     const showPrompt = () => print(`\n${o.color ? '[\x1b[m\x1b[36madmin\x1b[m@\x1b[32mMikroTik\x1b[m] > ' : o.prompt}`);
     const questions = [o.license && ['Do you want to see the software license? [Y/n]: ', 'n'], o.defaults && ['The following default configuration has been installed on your router.\nYou can type "r" to remove this default configuration.\nHit any other key to continue.\n', '\r'], o.newPassword && ['Change your password\nnew password> ', '\x03']].filter(Boolean);
-    const greet = () => { if (questions.length) { c.ask = questions.shift(); print(c.ask[0]); } else { c.ask = null; print('\n  MikroTik RouterOS 7.16.1 (c) 1999-2024\n\nPress F1 for help\n'); showPrompt(); } };
+    const greet = () => { if (questions.length) { c.ask = questions.shift(); print(c.ask[0]); } else { c.ask = null; print('\n  MikroTik RouterOS 7.16.1 (c) 1999-2024\n\nPress F1 for help\n'); if (o.oldWarnings) print('2026-12-22 10:00:01 system,error,critical login failure for user x from 10.0.0.9 via ssh\nlogin failure for user y\n'); showPrompt(); } };
     const wrap = (s) => s.split('\n').map(l => l.replace(new RegExp(`(.{${c.columns}})(?=.)`, 'g'), '$1\n')).join('\n');
 
     function run(line) {
@@ -115,7 +115,7 @@ function startMockMac(router, opts = {}) {
       else if (t === 6) {
         let good;
         if (o.oldLogin) good = Buffer.concat([Buffer.alloc(1), crypto.createHash('md5').update(Buffer.concat([Buffer.alloc(1), Buffer.from(o.password), c.salt])).digest()]);
-        else { const h = sha(c.pub, c.serverPub); good = sha(h, out(mul(c.b, add(lift(int(c.pub), c.odd), mul(int(h), c.v))))[0]); }
+        else { const h = sha(c.pub, c.serverPub); let x = out(mul(c.b, add(lift(int(c.pub), c.odd), mul(int(h), c.v))))[0]; while (x.length > 1 && !x[0]) x = x.subarray(1); good = sha(h, x); } // RouterOS drops zeros in front
         c.state = 'console'; send(cp(9));
         if (c.name.split('+')[0] === o.user && good.equals(c.proof)) greet();
         else { print('Login failed, incorrect username or password\n'); setTimeout(() => raw(255, c.sent), 40); }
