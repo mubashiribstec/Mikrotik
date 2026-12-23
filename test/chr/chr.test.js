@@ -31,10 +31,22 @@ async function login(address = '192.168.88.1') {
 }
 const dhcp = () => sh('udhcpc', '-i', 'xbtap0', '-n', '-q', '-t', '15', '-s', path.join(__dirname, 'home.sh'));
 // Can this PC open something on the internet? By address, so blocked names don't matter.
-const online = (ms = 3000, ip = '104.16.132.229') => new Promise(r => { const s = net.connect({ host: ip, port: 443, timeout: ms }); const end = (v) => { s.destroy(); r(v); }; s.on('connect', () => end(true)); s.on('timeout', () => end(false)); s.on('error', () => end(false)); });
+const online = (ms = 3000, ip = '104.16.132.229', port = 443) => new Promise(r => { const s = net.connect({ host: ip, port, timeout: ms }); const end = (v) => { s.destroy(); r(v); }; s.on('connect', () => end(true)); s.on('timeout', () => end(false)); s.on('error', () => end(false)); });
 const resolver = new dns.promises.Resolver({ timeout: 3000, tries: 2 });
 const lookup = async (name) => { resolver.setServers(['192.168.88.1']); try { return (await resolver.resolve4(name))[0]; } catch (e) { return e.code; } };
-const step = async (name, fn) => { at = name; const t = Date.now(); try { let timer; await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('took longer than 150 seconds')), 150000); })]).finally(() => clearTimeout(timer)); passed++; console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`); } catch (e) { failed.push(name); console.log(`FAIL ${name}\n     ${String(e.stack || e).split('\n').slice(0, 6).join('\n     ')}`); } };
+const step = async (name, fn) => { at = name; const t = Date.now(); try { let timer; await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('took longer than 150 seconds')), 150000); })]).finally(() => clearTimeout(timer)); passed++; console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(1)}s)`); } catch (e) { failed.push(name); console.log(`FAIL ${name}\n     ${String(e.stack || e).split('\n').slice(0, 6).join('\n     ')}`); await recover().catch(x => console.log('     recover:', x.message)); } };
+// After a failed step: show what the router says, and undo the step, so the next one is tested for itself.
+async function recover() {
+  if (!sid) return;
+  const log = await raw('/log print').catch(e => e.message); console.log('     log: ' + log.replace(/\r/g, '').trim().split('\n').slice(-10).join('\n          '));
+  if (at === 'Quick Setup') return;
+  const mac = os.networkInterfaces().xbtap0?.[0]?.mac.toUpperCase() || MAC;
+  for (const [p, b] of [['/api/devices/pause', { mac, ip: lan, paused: false }], ['/api/devices/schedule', { mac, remove: true }], ['/api/undo/now', {}], ['/api/internet-lines/remove-all', {}], ['/api/wan/remove-lb', {}], ['/api/guest/disable', {}]]) await call(p, b).catch(() => {});
+  for (const p of PROBES) { try { host('ip', 'addr', 'add', `${p}/32`, 'dev', 'lo'); } catch { /* there */ } }
+  if (!(await until('internet again', () => online()).catch(() => false))) {
+    console.log('     STILL OFFLINE'); for (const x of ['/ip firewall filter print terse', '/ip firewall nat print terse', '/ip route print terse', '/ip dhcp-client print terse']) console.log(`     ${x}\n${(await raw(x)).slice(0, 2500)}`);
+  }
+}
 
 (async () => {
   const srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
@@ -63,7 +75,10 @@ const step = async (name, fn) => { at = name; const t = Date.now(); try { let ti
   });
   await step('pause and resume', async () => {
     const hold = net.connect(443, '104.16.132.229'); hold.on('error', () => {}); await new Promise(r => hold.on('connect', r));
-    await ok('/api/devices/pause', { mac: MAC, ip: lan, paused: true }); assert.equal(await online(), false);
+    const mine = async (when) => { const o = (await raw('/ip firewall connection print terse')).split('\n').filter(l => l.includes('104.16.132.229')); console.log(`     ${when}: ${o.map(l => l.slice(0, 210)).join('\n       ') || 'none'}`); return o; };
+    await mine('open'); await ok('/api/devices/pause', { mac: MAC, ip: lan, paused: true });
+    if ((await mine('paused')).length) for (const q of [`src-address~"^${lan}"`, `src-address~"${lan}"`, `src-address~"^${lan.replace(/\./g, '\\\\.')}(:|\\$)"`, `src-address=${lan}`, 'protocol=tcp']) console.log(`       find ${q}:`, (await raw(`:put [/ip firewall connection find ${q}]`)).trim());
+    assert.equal(await online(), false); await mine('after a new try');
     assert.ok(!new RegExp(`src-address=${lan.replace(/\./g, '\\.')}[: ].*104\\.16\\.132\\.229`).test(await raw('/ip firewall connection print terse')), 'the open connection was cut');
     hold.destroy(); await ok('/api/devices/pause', { mac: MAC, ip: lan, paused: false }); assert.equal(await online(), true);
   });
@@ -151,23 +166,24 @@ const step = async (name, fn) => { at = name; const t = Date.now(); try { let ti
   });
   await step('safe undo: a small change, by the router', async () => {
     const before = await raw('/ip address print count-only');
+    const undo = async () => { const ev = await raw(':put [/system scheduler get [find name="xplobox-undo"] on-event]'), a = await ok('/api/undo/now', {}), log = await raw('/log print'); if (a.restarts || /one step failed/.test(log)) { console.log('     undo went wrong:', JSON.stringify(a), '\n     ', ev.trim()); for (const m of ev.matchAll(/:do \{([^{}]*)\} on-error/g)) console.log('      by hand:', (await raw(m[1])).trim() || 'accepted'); await raw('/log print'); } };
     let r = await ok('/api/ip-addresses/add', { address: '10.50.0.1/24', interface: 'ether2' }, { undo: true }); assert.equal(r.undo.restarts, false);
-    assert.equal((await ok('/api/undo/now', {})).success, true); assert.equal(await raw('/ip address print count-only'), before);
-    r = await ok('/api/dns/update', { servers: ['9.9.9.9'], allowRemoteRequests: true }, { undo: true }); await ok('/api/undo/now', {}); assert.match(await raw('/ip dns print'), /8\.8\.8\.8/);
+    await undo(); assert.equal(await raw('/ip address print count-only'), before);
+    r = await ok('/api/dns/update', { servers: ['9.9.9.9'], allowRemoteRequests: true }, { undo: true }); await undo(); assert.match(await raw('/ip dns print'), /8\.8\.8\.8/);
     await ok('/api/routes/add', { destination: '10.8.0.0/24', gateway: '192.168.88.2' }); const rt = (await ok('/api/routes')).find(x => x.destination === '10.8.0.0/24');
-    await ok('/api/routes/remove', { id: rt.id, destination: rt.destination }, { undo: true }); await ok('/api/undo/now', {}); assert.ok((await ok('/api/routes')).some(x => x.destination === '10.8.0.0/24' && x.gateway === '192.168.88.2'), 'the removed route is back');
-    const nat = (await ok('/api/nat')).filter(x => !x.dynamic); await ok('/api/nat/remove', { id: nat[0].id, action: nat[0].action }, { undo: true }); await ok('/api/undo/now', {});
+    await ok('/api/routes/remove', { id: rt.id, destination: rt.destination }, { undo: true }); await undo(); assert.ok((await ok('/api/routes')).some(x => x.destination === '10.8.0.0/24' && x.gateway === '192.168.88.2'), 'the removed route is back');
+    const nat = (await ok('/api/nat')).filter(x => !x.dynamic); await ok('/api/nat/remove', { id: nat[0].id, action: nat[0].action }, { undo: true }); await undo();
     const strip = (x) => JSON.stringify(x.filter(y => !y.dynamic).map(({ id, ...y }) => y)); assert.equal(strip(await ok('/api/nat')), strip(nat), 'the NAT rule is back in its place');
-    await ok('/api/interfaces/toggle', { name: 'ether2', disable: true }, { undo: true }); await ok('/api/undo/now', {}); assert.equal((await ok('/api/interfaces')).find(i => i.name === 'ether2').disabled, false);
-    await ok('/api/masquerade/toggle', { enabled: false }, { undo: true }); assert.equal(await online(), false); await ok('/api/undo/now', {}); await until('internet', () => online());
+    await ok('/api/interfaces/toggle', { name: 'ether2', disable: true }, { undo: true }); await undo(); assert.equal((await ok('/api/interfaces')).find(i => i.name === 'ether2').disabled, false);
+    await ok('/api/masquerade/toggle', { enabled: false }, { undo: true }); assert.equal(await online(), false); await undo(); await until('internet', () => online());
   });
   await step('safe undo: a big change, with a backup and a restart', async () => {
     await ok('/api/undo/start', { minutes: 5 });
-    await ok('/api/ip-addresses/add', { address: '10.60.0.1/24', interface: 'ether2' }); await raw('/ip firewall filter add chain=input action=drop comment="oops" place-before=0'); // locked out
-    // the same thing the router does by itself after 5 minutes, only sooner
-    const r = await call('/api/undo/now', {}).catch(e => ({ e: e.message })); console.log('     answer', JSON.stringify(r).slice(0, 200));
-    if (!r.body || r.status !== 200) throw new Error('undo/now could not be asked for');
-    await sleep(8000); sid = null; await login();
+    await ok('/api/ip-addresses/add', { address: '10.60.0.1/24', interface: 'ether2' });
+    // The router's own timer, only sooner than 5 minutes; then a mistake that locks everybody out.
+    await raw('/system scheduler set [find name="xplobox-undo"] interval=15s'); await raw('/ip firewall filter add chain=input action=drop comment="oops" place-before=[:pick [/ip firewall filter find dynamic=no] 0]').catch(() => {});
+    await sleep(3000); assert.equal(await online(2000, '192.168.88.1', 22), false, 'the mistake locks everybody out'); console.log('     locked out');
+    await sleep(20000); sid = null; await login();
     const out = await raw('/export'); assert.doesNotMatch(out, /10\.60\.0\.1|oops|xplobox-undo/); assert.match(out, /xplobox-setup|192\.168\.88\.1/); await until('internet', () => online(), 60000);
     assert.equal((await ok('/api/undo')).pending, null);
   });

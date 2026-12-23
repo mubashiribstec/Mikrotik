@@ -233,3 +233,10 @@ test('log: table, plain lines, dates, wrapped lines', () => {
   ]);
   assert.deepEqual(X.parseLog(' #  TIME      TOPICS       MESSAGE\n 0  10:00:01  system,info  router rebooted\n'), [{ time: '10:00:01', topics: 'system,info', message: 'router rebooted' }]);
 });
+
+test('a DHCP client with a script keeps its own gateway', () => {
+  const line = ` 0   name=client1 interface=ether1 add-default-route=yes default-route-distance=1 dhcp-options=hostname,clientid script=:if ($bound=1) do={/ip route set [find comment="xplobox-line:probe:ether1"] gateway=$"gateway-address"; /ip route set [find comment="xplobox-line:in:ether1"] gateway=$"gateway-address"} status=bound address=10.0.2.15/24 gateway=10.0.2.2 dhcp-server=10.0.2.2 expires-after=23h`;
+  const [r] = X.parseTerse(line);
+  assert.deepEqual([r.interface, r.status, r.gateway, r.address, r.comment], ['ether1', 'bound', '10.0.2.2', '10.0.2.15/24', undefined]);
+  assert.match(r.script, /^:if .*gateway-address"\}$/);
+});

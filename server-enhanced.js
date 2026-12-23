@@ -1081,6 +1081,7 @@ const TERSE_FLAG_MAP = { X: 'disabled', R: 'running', D: 'dynamic', I: 'invalid'
 
 const TERSE_SCRIPT_END = {
   on_event: / owner=\S* policy=| policy=\S+ run-count=| run-count=/, up_script: / (?:down-script|test-script|status|since)=/, down_script: / (?:up-script|test-script|status|since)=/,
+  script: / status=\S+(?= |$)/, // of a DHCP client: XploBox's own contains ` gateway=…`
 };
 
 function _normKey(k) { return k.toLowerCase().replace(/-/g, '_'); }
