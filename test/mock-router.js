@@ -332,6 +332,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (config._answers && config._answers[c] !== undefined) return config._answers[c]; // set by a test
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
     if (c === '/system clock print') { const t = new Date(Date.now() + (config._clockOff || 0)).toISOString(); return `                  time: ${t.slice(11, 19)}\n                  date: ${t.slice(0, 10)}\n        time-zone-name: UTC\n            gmt-offset: +00:00\n`; }
+    if (/^\/export( hide-sensitive)?$/.test(c) && /^6/.test(config._version || '')) return `# RouterOS ${config._version}\n/interface l2tp-server server\nset enabled=yes${c === '/export' ? ' ipsec-secret=Vpn-Key-6' : ''}\n`;
+    if (/^\/tool fetch /.test(c) && config._fetchReset) { config._fetchReset--; return 'failure: SSL: internal error: Connection reset by peer (6)\n'; }
     if (/^\/tool fetch /.test(c)) return config._fetchFails ? '  status: failed\n\nfailure: closing connection: <404 Not Found>\n' : '      status: finished\n  downloaded: 976KiB\n';
     // /system backup save name="x" [password="y"]  → a file whose content records the password
     const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)"| dont-encrypt=yes)?$/);

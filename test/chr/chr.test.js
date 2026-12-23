@@ -148,7 +148,7 @@ async function recover() {
     }, 2000);
     for await (const part of body) { n += part.length; if (n / 1e6 > (Date.now() - t) / 1000) await sleep(150); } await sleep(13000); // the next sample can be 10 s away
     clearInterval(look);
-    const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); if (!(me && me.down > n * 0.9 && me.down < n * 1.2)) console.log('     ' + seen.join('\n     ')); assert.ok(me && me.down > n * 0.8 && me.down < n * 1.4, JSON.stringify(u.devices));
+    const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); if (!(me && me.down > n * 0.9 && me.down < n * 1.2)) { const w = [...mod._internals.monitor.watchers.values()][0]; console.log('     sample took', w.usageLast, 'ms, busy', w.busy, 'failed', w.failed, w.lastError || ''); console.log('     ' + seen.join('\n     ')); } assert.ok(me && me.down > n * 0.8 && me.down < n * 1.4, JSON.stringify(u.devices));
     await ok('/api/usage/limit', { mac: MAC, gb: 0.1, action: 'alert' }); await ok('/api/usage/limit', { mac: MAC, remove: true }); await ok('/api/monitor/settings', { usage: false });
   });
   // a second network card on the same cable asks for an address, like a phone that joins

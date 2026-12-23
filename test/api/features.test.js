@@ -172,9 +172,10 @@ test('speed test: one line, tidied up afterwards even when it fails', async () =
   let r = await call('/api/monitor/speed-test', { line: 'ether1' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.mbps > 0);
   assert.ok(router.log.some(c => /route add dst-address=93\.184\.216\.34\/32 gateway=100\.64\.10\.1/.test(c)));
   router.config._fetchFails = true; r = await call('/api/monitor/speed-test', { line: 'ether1' }); delete router.config._fetchFails; assert.equal(r.status, 500); assert.match(r.body.error, /test download failed/);
+  router.config._fetchReset = 1; assert.equal((await call('/api/monitor/speed-test', { line: 'ether1' })).status, 200, 'the test server hung up once');
   assert.equal((await call('/api/monitor/speed-test', { line: 'bridge' })).status, 400);
   assert.equal(clean(router.config), start); assert.equal(rows('/ip route').length, routes);
-  assert.equal((await call('/api/monitor/quality')).body.speeds.length, 1);
+  assert.equal((await call('/api/monitor/quality')).body.speeds.length, 2);
 });
 
 test('a login that ends at once leaves no watcher; a refused login is not repeated', async () => {
@@ -295,4 +296,12 @@ test('what changed: the commands behind a button, without secrets', async () => 
   const text = fs.readFileSync(file, 'utf8'); for (const s of ['S3cret', 'Shared-key-77', 'y-9', sid]) assert.ok(!text.includes(s), s);
   assert.equal((await call('/api/changes', null, { id: 'nobody' })).status, 401);
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o77, 0);
+});
+
+test('exported settings have no passwords on RouterOS 6 either', async () => {
+  router.config._version = '6.49.18';
+  try {
+    const { config } = (await call('/api/config/export')).body; assert.match(config, /l2tp-server/); assert.ok(!config.includes('Vpn-Key-6'), config);
+    const { id } = (await call('/api/config/snapshot', {})).body; assert.ok(!JSON.stringify((await call(`/api/config/snapshot/${id}`)).body).includes('Vpn-Key-6'));
+  } finally { delete router.config._version; }
 });

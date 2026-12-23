@@ -5021,7 +5021,8 @@ app.get('/api/config/export', async (req, res) => {
 // The router's settings as text. RouterOS only gives that over SSH.
 async function exportConfig(conn) {
   if (conn instanceof RouterAPIConnection || isMac(conn)) throw conflict(`Exporting the settings needs an SSH login. You are ${isMac(conn) ? 'connected by MAC address, which is not encrypted' : 'logged in over the API'}.`);
-  const out = await conn.execute('/export');
+  // RouterOS 7 leaves passwords and keys out by itself; RouterOS 6 only when asked.
+  const out = await conn.execute(await routerMajor(conn) < 7 ? '/export hide-sensitive' : '/export');
   if (rosError(out)) throw new RouterError(rosErrorLine(out));
   return out;
 }

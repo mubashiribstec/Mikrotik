@@ -16,6 +16,7 @@
 
 ### Fixed (found on real RouterOS)
 - **Over SSH** the dashboard showed 0 % processor and memory and no version, and the DNS servers and update information stayed empty.
+- **On RouterOS 6 the exported settings contained passwords and VPN keys.** They are left out now, as on RouterOS 7.
 - **Quick Setup stopped halfway on a blank router** (no home bridge yet).
 - **Blocking websites and services by DNS** was refused by every RouterOS version.
 - Running a **script** failed with an API login.
