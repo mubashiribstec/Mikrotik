@@ -826,7 +826,8 @@ class RouterAPIConnection {
   drop() { const c = this.client; this.client = null; this.isConnected = false; if (c) c.close(); }
   async ready() {
     if (this.ended) throw linkLost('This login has ended');
-    if (this.isConnected && !stillMyAddress(this.localAddress)) this.drop();
+    // A broken socket is known at once, but reported ("close") a moment later.
+    if (this.isConnected && (this.client.socket?.destroyed || !stillMyAddress(this.localAddress))) this.drop();
     if (!this.isConnected) await this.connect();
   }
   async send(words) {

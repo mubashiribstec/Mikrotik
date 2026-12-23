@@ -241,6 +241,7 @@ for (const type of ['ssh', 'api']) test(`a broken connection is noticed and made
   try {
     await names();
     cut(); await sleep(50); await names(); // the router restarted
+    cut(); assert.match(await conn.execute('/ip address print'), /192\.168\.88\.1/, 'broken a moment ago, not reported yet');
     const reading = names(); setImmediate(cut); await reading; // it broke while reading: asked again
     let old = link(); conn.localAddress = '10.255.255.1'; await names(); assert.notEqual(link(), old, 'this computer has another address now');
     // A change that was cut off is reported, and never sent twice.

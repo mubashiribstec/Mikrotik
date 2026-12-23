@@ -17,7 +17,7 @@ jobs:
   chr:
     name: RouterOS ${{ matrix.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +44,8 @@ jobs:
         run: node test/chr/probe.js
       - name: Every screen over the API # before Quick Setup, which closes this port to the internet side
         run: timeout 120 node test/chr/survey.js api
+      - name: Many logins by MAC address
+        run: sudo ip netns exec pc env "PATH=$PATH" timeout 330 node test/chr/maclogin.js 250
       - name: XploBox with a PC behind the virtual router
         if: always()
         run: sudo ip netns exec pc env "PATH=$PATH" timeout 1080 node test/chr/chr.test.js
