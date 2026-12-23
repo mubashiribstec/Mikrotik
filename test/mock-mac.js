@@ -32,7 +32,7 @@ const out = (p) => [Buffer.from(m(p.x - SHIFT).toString(16).padStart(64, '0'), '
 const int = (b) => BigInt('0x' + b.toString('hex'));
 const sha = (...b) => crypto.createHash('sha256').update(Buffer.concat(b)).digest();
 const G = lift(9n, 0);
-const hidden = (x) => { let s = int(sha(x)); for (;;) { const p = lift(int(sha(Buffer.from(s.toString(16).padStart(64, '0'), 'hex'))), 0); if (p) return p; s++; } };
+const hidden = (x) => { let s = int(sha(x)); for (;;) { const h = s.toString(16), p = lift(int(sha(Buffer.from(h.length % 2 ? `0${h}` : h, 'hex'))), 0); if (p) return p; s++; } };
 
 const MAGIC = Buffer.from('563412ff', 'hex');
 const cp = (t, d = Buffer.alloc(0)) => { const h = Buffer.alloc(9); MAGIC.copy(h); h[4] = t; h.writeUInt32BE(d.length, 5); return Buffer.concat([h, d]); };
@@ -104,7 +104,7 @@ function startMockMac(router, opts = {}) {
     function auth(t, d) {
       if (t === 1 && !o.oldLogin) {
         const z = d.indexOf(0); c.name = d.subarray(0, z).toString(); c.pub = d.subarray(z + 1, z + 33); c.odd = d[z + 33];
-        c.salt = crypto.randomBytes(16); const user = c.name.split('+')[0];
+        c.salt = o.salt || crypto.randomBytes(16); const user = c.name.split('+')[0];
         c.v = mul(int(sha(c.salt, sha(Buffer.from(`${o.user}:${o.password}`)))), G);
         c.b = int(crypto.randomBytes(32)); const [x, odd] = out(add(mul(c.b, G), hidden(out(c.v)[0]))); c.serverPub = x;
         send(cp(1, user === o.user ? Buffer.concat([x, Buffer.from([odd]), c.salt]) : Buffer.concat([x, Buffer.from([odd])])));

@@ -124,6 +124,15 @@ test('login: zeros in front of the shared number are left out, as RouterOS does'
   assert.equal(proof.toString('hex'), '88874a74e1b904d89fe2928411c1b2b069ada8aac6fe72abdb0be0bff1847815');
 });
 
+test('login: a user whose hidden number starts with a zero can log in too', async () => {
+  // A user RouterOS 6.49 refused every time (made-up password).
+  const who = { user: 'u508', password: 'Str0ng-pass-7', salt: Buffer.from('5a323016def023d8b354e7e95afab4c7', 'hex') };
+  const key = T.publicKey(T.passwordSecret(who.user, who.password, who.salt)).x;
+  assert.equal(crypto.createHash('sha256').update(key).digest()[0], 0, 'this is such a user');
+  const { con, close, error } = await connect(who, { username: who.user, password: who.password });
+  assert.ifError(error); con.close(); await close();
+});
+
 test('login: old "login failure" warnings after a good login do not mean it was refused', async () => {
   const { con, close, error } = await connect({ oldWarnings: true });
   assert.ifError(error);

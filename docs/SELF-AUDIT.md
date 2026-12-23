@@ -86,7 +86,7 @@ The biggest step so far: XploBox now runs against **real RouterOS** (MikroTik's 
 | Two connected lines: balancing, and one as backup for the other | Works: 10 connections left by both lines; a dead line is replaced after 10–28 seconds |
 | The exported settings and the saved backup | On RouterOS 6 the export had the VPN key in it; now it is left out, as on RouterOS 7. The backup downloads complete |
 | Data use compared with a download of 8 MB, on RouterOS 7.25 | Twice only about half was counted: probably one slow answer from the router made XploBox wait too long for the next one. It now takes two slow answers in a row |
-| Hundreds of logins by MAC address on every version | The right password was refused in about 1 of 128 (RouterOS leaves out zeros in front of one number of the login), and always for a user who is first shown old "login failure" warnings. Both fixed; the test now runs on every change |
+| Hundreds of logins by MAC address on every version | The right password was refused in about 1 of 128 (RouterOS leaves out zeros in front of two numbers of the login), always for 1 user in 256, and always for a user who is first shown old "login failure" warnings. All fixed; the test now runs on every change |
 | An API connection that broke a moment ago | The next command failed instead of connecting again. This also stopped the Windows build |
 | The new record of commands behind the buttons | No passwords, also not with quotes or `$` in them |
 

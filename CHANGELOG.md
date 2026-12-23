@@ -27,7 +27,7 @@
 - **Pause** also ends a connection that was opened a moment before.
 - On a router without Wi-Fi, XploBox filled the router's log with error lines.
 - A comment on the router that looks like a setting (for example ` name=x`) was read as one.
-- **Connecting by MAC address sometimes refused the right password** ("Wrong username or password"): about 1 login in 128 by chance, and every time for a user to whom RouterOS still had old "login failure" warnings to show.
+- **Connecting by MAC address sometimes refused the right password** ("Wrong username or password"): about 1 login in 128 by chance, every time for about 1 user in 256, and every time for a user to whom RouterOS still had old "login failure" warnings to show.
 - With an API login, a button pressed just after the connection broke could fail with "The connection to the router was closed". XploBox now connects again first.
 - The speed test failed on a very slow line, or when the test server broke the connection once.
 - Creating WireGuard on RouterOS 6 now says that it needs RouterOS 7.
