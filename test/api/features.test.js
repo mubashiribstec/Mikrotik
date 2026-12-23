@@ -258,3 +258,12 @@ test('the output of a script belongs to the login that started it', async () => 
   assert.equal((await call(`/api/scripts/${run}/output`, null, { id: other })).status, 404);
   assert.equal((await call(`/api/scripts/${run}/output`, null, { id: 'x' })).status, 401); I.endSession(other); delete router.config['/system script'];
 });
+
+test('a menu this router does not have is asked for once, not every few seconds', async () => {
+  router.config._answers = { '/interface wireless print terse': 'bad command name wireless (line 1 column 12)\r\n', '/interface wifi print terse': 'bad command name wifi (line 1 column 12)\r\n' };
+  const id = await login(), from = router.log.length;
+  try {
+    for (let i = 0; i < 3; i++) assert.deepEqual((await call('/api/wireless', null, { id })).body, []);
+    assert.equal(router.log.slice(from).filter(x => /interface (wireless|wifi) print/.test(x)).length, 2);
+  } finally { delete router.config._answers; I.endSession(id); }
+});

@@ -240,3 +240,9 @@ test('a DHCP client with a script keeps its own gateway', () => {
   assert.deepEqual([r.interface, r.status, r.gateway, r.address, r.comment], ['ether1', 'bound', '10.0.2.2', '10.0.2.15/24', undefined]);
   assert.match(r.script, /^:if .*gateway-address"\}$/);
 });
+
+test('bedtime: is it now, also over midnight', () => {
+  const { isActive } = require('../../lib/bedtime.js'), at = (date, time, b) => isActive({ from: '21:00', to: '07:00', days: ['mon'], ...b }, { date, time });
+  assert.deepEqual([at('2026-12-21', '20:59:59'), at('2026-12-21', '21:00:00'), at('2026-12-22', '06:59:00'), at('2026-12-22', '07:00:00'), at('2026-12-21', '06:00:00'), at('2026-12-22', '22:00:00')], [false, true, true, false, false, false]);
+  assert.deepEqual([at('2026-12-21', '13:00:00', { from: '12:00', to: '14:00' }), at('2026-12-22', '13:00:00', { from: '12:00', to: '14:00' }), at('', '13:00:00')], [true, false, false]);
+});

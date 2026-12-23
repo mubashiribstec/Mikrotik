@@ -343,6 +343,7 @@ class RouterConnection {
     // If a connect is already in progress, wait for it instead of spawning another
     if (this._connectPromise) return this._connectPromise;
 
+    this.noMenu = new Map(); // after a restart the router can have new packages
     this._connectPromise = new Promise((resolve, reject) => {
       const client = new ssh2.Client();
       let settled = false;
@@ -1178,10 +1179,16 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
     const rows = (await conn.send(words)).map(_apiRowToObject).map(legacyRenameRow);
     return match ? rows.filter(r => Object.entries(match).every(([k, re]) => new RegExp(re).test(String(r[_normKey(k)] ?? '')))) : rows;
   }
+  // A router without Wi-Fi writes an error in its own log for every question about Wi-Fi: ask once.
+  if (conn.noMenu && conn.noMenu.has(pathStr)) throw Object.assign(new Error(conn.noMenu.get(pathStr)), { fromRouter: true });
   let cmd = `${pathStr} print${stats ? ' stats' : ''} terse${props ? ` proplist=${props}` : ''}`;
   cmd += rosWhere({ where, match, staticOnly }, ' where ');
   const out = await conn.execute(cmd);
-  if (rosError(out)) { const e = new Error(out.trim().split('\n')[0]); e.fromRouter = true; throw e; }
+  if (rosError(out)) {
+    const e = new Error(out.trim().split('\n')[0]); e.fromRouter = true;
+    if (/^bad command name/.test(e.message)) (conn.noMenu ||= new Map()).set(pathStr, e.message);
+    throw e;
+  }
   return parseTerse(out);
 }
 
@@ -1372,7 +1379,7 @@ async function printRows(conn, menu, opts) {
   try {
     const rows = await rosPrint(conn, menu, opts);
     if (rows.length || conn instanceof RouterAPIConnection || (opts && (opts.where || opts.match || opts.staticOnly))) return rows;
-  } catch (e) { if (!e.fromRouter) throw e; if (conn instanceof RouterAPIConnection) return []; }
+  } catch (e) { if (!e.fromRouter) throw e; if (conn instanceof RouterAPIConnection || (conn.noMenu && conn.noMenu.has(menu))) return []; }
   const out = await conn.execute(`${menu} print${opts && opts.stats ? ' stats' : ''}`);
   return rosError(out) ? [] : legacyRows(out);
 }
@@ -1954,6 +1961,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
       createdAt: Date.now(), lastActivity: Date.now(), expiresAt: Date.now() + SESSION_MAX_MS,
     });
     connections.set(sessionId, conn);
+    if (safeUndo) safeUndo.recheck(conn);
 
     if (monitor && !byMac) monitor.attach(sessionId, conn, username).catch(e => console.warn(`Watching this router did not start: ${e.message}`));
     const warnings = [];
@@ -5544,7 +5552,10 @@ async function setDeviceInternet(conn, tag, mac, ip, off) {
 async function endConnections(conn, ip) {
   if (!ipv4Re.test(ip || '')) return;
   const re = rosEscape(connectionRegex(ip));
-  for (const side of ['src', 'dst']) { try { await conn.execute(`/ip firewall connection remove [find ${side}-address~"${re}"]`); } catch { /* it may have ended by itself */ } }
+  const end = async () => { for (const side of ['src', 'dst']) { try { await conn.execute(`/ip firewall connection remove [find ${side}-address~"${re}"]`); } catch { /* it may have ended by itself */ } } };
+  await end();
+  // RouterOS renews its list about once a second: a connection opened just now is not in it yet.
+  setTimeout(() => { if (!conn.ended) end(); }, 2000).unref();
 }
 
 app.post('/api/devices/pause', setupGuard(async (req, res, conn, session, sessionId) => {

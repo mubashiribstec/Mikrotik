@@ -17,7 +17,7 @@ jobs:
   chr:
     name: RouterOS ${{ matrix.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +46,7 @@ jobs:
         run: timeout 120 node test/chr/survey.js api
       - name: XploBox with a PC behind the virtual router
         if: always()
-        run: sudo ip netns exec pc env "PATH=$PATH" timeout 780 node test/chr/chr.test.js
+        run: sudo ip netns exec pc env "PATH=$PATH" timeout 900 node test/chr/chr.test.js
       - name: Console of the virtual router
         if: failure()
         run: sudo tail -c 4000 "$RUNNER_TEMP/chr/serial.log" || true

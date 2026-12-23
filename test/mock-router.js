@@ -304,7 +304,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     const row = config['/system scheduler'].find(r => r.name === name); if (!row) return false;
     const src = row['on-event'];
     const steps = /:do \{/.test(src) ? [...src.matchAll(/:do \{([\s\S]*?)\} on-error=\{[^}]*\}/g)].map(m => m[1]) : src.split('; ').slice(1);
-    run(src.split('; ')[0]); // removes itself first
+    run(src.split('; ')[0]); // never runs twice
     for (const c of steps) {
       const load = /^\/system backup load name="([^"]+)"/.exec(c);
       if (!load) { log.push(`(scheduler) ${c}`); run(c); continue; }
@@ -314,6 +314,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       Object.assign(config, structuredClone(f._snapshot), keep, { '/file': files });
       reboot();
     }
+    const last = src.split('; ').at(-1); if (/^\/system scheduler remove /.test(last)) run(last);
     return true;
   }
 
