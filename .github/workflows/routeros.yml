@@ -17,7 +17,7 @@ jobs:
   chr:
     name: RouterOS ${{ matrix.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -44,11 +44,34 @@ jobs:
         run: node test/chr/probe.js
       - name: Every screen over the API # before Quick Setup, which closes this port to the internet side
         run: timeout 120 node test/chr/survey.js api
-      - name: Many logins by MAC address
-        run: sudo ip netns exec pc env "PATH=$PATH" timeout 330 node test/chr/maclogin.js 250
       - name: XploBox with a PC behind the virtual router
         if: always()
         run: sudo ip netns exec pc env "PATH=$PATH" timeout 1080 node test/chr/chr.test.js
       - name: Console of the virtual router
         if: failure()
         run: sudo tail -c 4000 "$RUNNER_TEMP/chr/serial.log" || true
+
+  mac:
+    name: MAC login ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [stable, 7.16.2, 6.49.18]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 unzip
+      - name: Start RouterOS
+        run: |
+          v="${{ matrix.version }}"
+          if [ "$v" = stable ]; then v="$(curl -fsSL https://upgrade.mikrotik.com/routeros/NEWESTa7.stable | cut -d' ' -f1)"; fi
+          test/chr/boot.sh "$v" "$RUNNER_TEMP/chr"
+      - run: node test/chr/probe.js prepare
+      - name: Many logins by MAC address
+        run: sudo ip netns exec pc env "PATH=$PATH" timeout 400 node test/chr/maclogin.js

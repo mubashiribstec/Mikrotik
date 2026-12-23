@@ -64,8 +64,10 @@ function build({ quiet = false } = {}) {
   page = page.replace('</head>', `${scripts}\n</head>`);
 
   fs.mkdirSync(DIST, { recursive: true });
-  fs.writeFileSync(OUT_JS, `${fontLoader}window.XB_LANGUAGES = ${JSON.stringify(languages())};\n${code}`);
-  fs.writeFileSync(OUT_HTML, page);
+  // In one step: a browser (or a second XploBox that starts now) never gets half a file.
+  const put = (file, text) => { const t = `${file}.${process.pid}.tmp`; fs.writeFileSync(t, text); try { fs.renameSync(t, file); } catch { fs.writeFileSync(file, text); fs.rmSync(t, { force: true }); } };
+  put(OUT_JS, `${fontLoader}window.XB_LANGUAGES = ${JSON.stringify(languages())};\n${code}`);
+  put(OUT_HTML, page);
   if (!quiet) console.log(`Built dist/ in ${Date.now() - t0} ms (${Math.round(code.length / 1024)} KB app.js)`);
   return true;
 }

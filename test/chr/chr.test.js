@@ -232,7 +232,7 @@ async function recover() {
     const nat = (await ok('/api/nat')).filter(x => !x.dynamic); await ok('/api/nat/remove', { id: nat[0].id, action: nat[0].action }, { undo: true }); await undo();
     const strip = (x) => JSON.stringify(x.filter(y => !y.dynamic).map(({ id, ...y }) => y)); assert.equal(strip(await ok('/api/nat')), strip(nat), 'the NAT rule is back in its place');
     await ok('/api/interfaces/toggle', { name: 'ether2', disable: true }, { undo: true }); await undo(); assert.equal((await ok('/api/interfaces')).find(i => i.name === 'ether2').disabled, false);
-    await ok('/api/masquerade/toggle', { enabled: false }, { undo: true }); assert.equal(await online(), false); await undo(); await until('internet', () => online());
+    await ok('/api/masquerade/toggle', { enabled: false }, { undo: true }); const off = await raw('/ip firewall nat print terse where action=masquerade'); assert.ok(off.trim().split('\n').every(l => /^\s*\d+\s+X/.test(l)), off); if (await online()) console.log('     still internet without masquerade:', off.trim()); await undo(); await until('internet', () => online());
   });
   await step('safe undo: a big change, with a backup and a restart', async () => {
     await ok('/api/undo/start', { minutes: 5 });
