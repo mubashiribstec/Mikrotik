@@ -173,9 +173,11 @@ test('speed test: one line, tidied up afterwards even when it fails', async () =
   assert.ok(router.log.some(c => /route add dst-address=93\.184\.216\.34\/32 gateway=100\.64\.10\.1/.test(c)));
   router.config._fetchFails = true; r = await call('/api/monitor/speed-test', { line: 'ether1' }); delete router.config._fetchFails; assert.equal(r.status, 500); assert.match(r.body.error, /test download failed/);
   router.config._fetchReset = 1; assert.equal((await call('/api/monitor/speed-test', { line: 'ether1' })).status, 200, 'the test server hung up once');
+  Object.assign(router.config, { _fetchError: 'failure: SSL: internal error (6)\n', _fetchReset: 1 }); assert.equal((await call('/api/monitor/speed-test', { line: 'ether1' })).status, 200, 'the secure connection broke once');
+  router.config._fetchReset = 2; assert.equal((await call('/api/monitor/speed-test', { line: 'ether1' })).status, 500, 'twice is a real problem'); delete router.config._fetchError; delete router.config._fetchReset;
   assert.equal((await call('/api/monitor/speed-test', { line: 'bridge' })).status, 400);
   assert.equal(clean(router.config), start); assert.equal(rows('/ip route').length, routes);
-  assert.equal((await call('/api/monitor/quality')).body.speeds.length, 2);
+  assert.equal((await call('/api/monitor/quality')).body.speeds.length, 3);
 });
 
 test('a login that ends at once leaves no watcher; a refused login is not repeated', async () => {

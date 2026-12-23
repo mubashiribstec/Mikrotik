@@ -10,9 +10,10 @@ on:
     paths:
       - 'packaging/**'
       - 'assets/windows/**'
-      - 'lib/runtime.js'
-      - 'lib/launcher.js'
-      - 'lib/ai-store.js'
+      # Everything that goes into the exe: a problem on Windows must show before the merge.
+      - 'lib/**'
+      - 'server-enhanced.js'
+      - 'build.js'
       - 'package-lock.json'
       - '.github/workflows/windows.yml'
 
