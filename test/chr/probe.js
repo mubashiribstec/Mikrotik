@@ -23,6 +23,7 @@ const pc = (...a) => { try { return execFileSync('sudo', ['ip', 'netns', 'exec',
   for (const x of ['/system resource print', '/system license print', '/system routerboard print', '/system clock print', '/interface print terse', '/ip dhcp-client print terse', '/ip firewall filter print terse', '/user print terse']) await show(x);
   await show('/ip dhcp-client add interface=ether2 add-default-route=yes default-route-distance=2');
   await show('/ip address add address=192.168.88.1/24 interface=ether3');
+  if (process.argv[2] === 'prepare') { c.end(); return; } // only what chr.test.js needs
   await show('/ip firewall nat add chain=srcnat out-interface=ether1 action=masquerade');
   await show('/ip firewall nat add chain=srcnat out-interface=ether2 action=masquerade');
   await show('/ip firewall filter add chain=forward action=fasttrack-connection connection-state=established,related');

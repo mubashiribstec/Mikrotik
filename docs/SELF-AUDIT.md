@@ -1,4 +1,4 @@
-# Self-audit before handover (21–22 Dec 2026)
+# Self-audit before handover (21–23 Dec 2026)
 
 Three rounds, as the owner's prompt asks. Everything was tested against the mock router only.
 
@@ -61,10 +61,31 @@ The first two are now tests. Everything in 2.1.0 is checked on the mock router o
 
 The router in these tests is a simulation. See SUGGESTIONS.md, section D, "MAC".
 
+## Round 6: audit for 2.3.0 (23 Dec 2026)
+
+The biggest step so far: XploBox now runs against **real RouterOS** (MikroTik's virtual router) with a PC behind it, on RouterOS 7 (newest, 7.16.2) and 6.49.18.
+
+| Tried | Found |
+|---|---|
+| Every screen over SSH on real RouterOS | Processor, memory, version, DNS servers and updates were empty (line ends `\r\n`) |
+| Quick Setup on a blank router | Stopped halfway: the home bridge was named before it was made |
+| This computer gets a new address after Quick Setup | XploBox kept talking to a dead connection |
+| Pulling the connection under an API login | Never noticed: every screen waited 25 seconds until a new login |
+| Blocking a website by DNS | Refused by every RouterOS version |
+| A line that loses its internet | The old "WAN down" alert never came |
+| A data limit with a login that may only read | Told "cannot reach the router"; now it says what is wrong |
+| Bedtime set while a video plays | The video went on; open connections now end at once |
+| XploBox restarted while a safe undo waits | Its backup without a password stayed on the router; now it is removed |
+| Logging out while a change waits | The router would have undone it without a word; now XploBox asks |
+| Every address of the server without a login | All refuse, except those needed before login. The output of a script needed only its long random number; now also the login that started it |
+| A second day of data use | The page failed |
+
+All of these are tests now. The Urdu texts were written by an AI and not read by a native speaker.
+
 ## Windows build
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.
 
 ## What this audit can't show
 
-No real MikroTik, no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).
+No MikroTik hardware (only MikroTik's virtual router), no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).

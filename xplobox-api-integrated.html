@@ -7423,12 +7423,14 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
   const [view, setView] = React.useState(null);
   const [q, setQ] = React.useState(null);
   const [hours, setHours] = React.useState(24);
+  const asked = React.useRef(0);
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState('');
 
   const load = React.useCallback(async () => {
-    try { const [v, d] = await Promise.all([API.getMonitor(sessionId), API.getQuality(sessionId, hours)]); setView(v); setQ(d); setError(''); }
-    catch (e) { setError(e.message); }
+    const mine = ++asked.current; // an older, slower answer must not replace a newer one
+    try { const [v, d] = await Promise.all([API.getMonitor(sessionId), API.getQuality(sessionId, hours)]); if (mine !== asked.current) return; setView(v); setQ(d); setError(''); }
+    catch (e) { if (mine === asked.current) setError(e.message); }
   }, [sessionId, hours]);
   React.useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, [load]);
 
@@ -7532,13 +7534,14 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
 // ========== DATA USE ==========
 const UsageScreen = ({ sessionId }) => {
   const mobile = useIsMobile();
+  const asked = React.useRef(0);
   const [period, setPeriod] = React.useState(''); // '' = this month, YYYY-MM or YYYY-MM-DD
   const [d, setD] = React.useState(null);
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [edit, setEdit] = React.useState(null); // { mac, name, gb, action, has }
 
-  const load = React.useCallback(async () => { try { setD(await API.getUsage(sessionId, period)); setError(''); } catch (e) { setError(e.message); } }, [sessionId, period]);
+  const load = React.useCallback(async () => { const mine = ++asked.current; try { const x = await API.getUsage(sessionId, period); if (mine === asked.current) { setD(x); setError(''); } } catch (e) { if (mine === asked.current) setError(e.message); } }, [sessionId, period]);
   React.useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, [load]);
 
   if (!d) return <div style={{ flex: 1, padding: 20 }}>{error ? <AAlert tone="info">{error}</AAlert> : <><ASkeleton height={70} /><div style={{ height: 10 }} /><ASkeleton height={220} /></>}</div>;

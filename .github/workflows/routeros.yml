@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: routeros-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   chr:
     name: RouterOS ${{ matrix.version }}
@@ -32,7 +36,11 @@ jobs:
           if [ "$v" = stable ]; then v="$(curl -fsSL https://upgrade.mikrotik.com/routeros/NEWESTa7.stable | cut -d' ' -f1)"; fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
           test/chr/boot.sh "$v" "$RUNNER_TEMP/chr"
-      - name: Ask RouterOS how it behaves
+      - name: Wait for RouterOS and give it an address
+        if: github.event_name != 'workflow_dispatch'
+        run: node test/chr/probe.js prepare
+      - name: Ask RouterOS how it behaves # only when started by hand: prints answers to read
+        if: github.event_name == 'workflow_dispatch'
         run: node test/chr/probe.js
       - name: XploBox with a PC behind the virtual router
         if: always()
