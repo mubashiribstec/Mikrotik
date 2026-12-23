@@ -6153,7 +6153,7 @@ module.exports = { app, server, start, announce, usingTls: USING_TLS, setInstanc
   rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
-  TERMINAL_LIMITS, auditLog,
+  TERMINAL_LIMITS, auditLog, get monitor() { return monitor; },
 } };
 
 if (require.main === module) {

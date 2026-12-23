@@ -19,11 +19,16 @@ const path = require('path');
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'xplobox-api-integrated.html');
+const LANG_DIR = path.join(ROOT, 'languages');
 const DIST = path.join(ROOT, 'dist');
 const OUT_HTML = path.join(DIST, 'index.html');
 const OUT_JS = path.join(DIST, 'app.js');
 
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap';
+
+// languages/<code>.json: English text → translated text
+const languageFiles = () => fs.readdirSync(LANG_DIR).filter(f => /^[a-z]{2}\.json$/.test(f)).map(f => path.join(LANG_DIR, f));
+const languages = () => Object.fromEntries(languageFiles().map(f => [path.basename(f, '.json'), JSON.parse(fs.readFileSync(f, 'utf8'))]));
 
 function build({ quiet = false } = {}) {
   const Babel = require('@babel/standalone');
@@ -59,7 +64,7 @@ function build({ quiet = false } = {}) {
   page = page.replace('</head>', `${scripts}\n</head>`);
 
   fs.mkdirSync(DIST, { recursive: true });
-  fs.writeFileSync(OUT_JS, fontLoader + code);
+  fs.writeFileSync(OUT_JS, `${fontLoader}window.XB_LANGUAGES = ${JSON.stringify(languages())};\n${code}`);
   fs.writeFileSync(OUT_HTML, page);
   if (!quiet) console.log(`Built dist/ in ${Date.now() - t0} ms (${Math.round(code.length / 1024)} KB app.js)`);
   return true;
@@ -71,7 +76,7 @@ function isFresh() {
     const self = fs.statSync(__filename).mtimeMs;
     const outH = fs.statSync(OUT_HTML).mtimeMs;
     const outJ = fs.statSync(OUT_JS).mtimeMs;
-    return Math.min(outH, outJ) >= Math.max(src, self);
+    return Math.min(outH, outJ) >= Math.max(src, self, ...languageFiles().map(f => fs.statSync(f).mtimeMs));
   } catch {
     return false;
   }

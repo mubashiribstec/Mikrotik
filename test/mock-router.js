@@ -328,6 +328,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (c === '/ip dns print' && config._dns) {
       return SPECIAL[c].replace('servers: \n', `servers: ${config._dns.servers || ''}\n`).replace('allow-remote-requests: yes', `allow-remote-requests: ${config._dns['allow-remote-requests'] || 'yes'}`);
     }
+    if (config._answers && config._answers[c] !== undefined) return config._answers[c]; // set by a test
     if (SPECIAL[c] !== undefined) return SPECIAL[c];
     if (c === '/system clock print') { const t = new Date(Date.now() + (config._clockOff || 0)).toISOString(); return `                  time: ${t.slice(11, 19)}\n                  date: ${t.slice(0, 10)}\n        time-zone-name: UTC\n            gmt-offset: +00:00\n`; }
     if (/^\/tool fetch /.test(c)) return config._fetchFails ? '  status: failed\n\nfailure: closing connection: <404 Not Found>\n' : '      status: finished\n  downloaded: 976KiB\n';

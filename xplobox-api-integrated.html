@@ -83,6 +83,13 @@
     @keyframes drawerIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
 
+    /* ---- Languages written from right to left ---- */
+    [dir="rtl"] body { font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, Inter, system-ui, sans-serif; }
+    [dir="rtl"] #root * { letter-spacing: 0 !important; } /* spacing breaks joined letters */
+    [dir="rtl"] #root { text-align: right; }
+    [dir="rtl"] #root :is(div, span, b, button, label, td, th, option) { unicode-bidi: plaintext; } /* "24 ms" and English sentences keep their own order */
+    [dir="rtl"] pre, [dir="rtl"] code, [dir="rtl"] .xb-term-console, [dir="rtl"] input[style*="JetBrains Mono"] { direction: ltr; text-align: left; }
+
     /* ---- Phones and small tablets ---- */
     .xb-login-form > * { flex-shrink: 0; } /* the form scrolls; its parts keep their height */
     @media (max-width: 860px) {
@@ -165,6 +172,41 @@ Theme.apply(Theme.get());
 try {
   window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (Theme.get() === 'system') Theme.apply('system'); });
 } catch (e) {}
+
+// ========== LANGUAGES ==========
+// Screens are written in English. For another language, texts are looked up by their English
+// words in languages/<code>.json when they are drawn; numbers in a text are written as #.
+// A text that is not in the file stays English.
+const LANGUAGES = [{ id: 'en', label: 'English' }, { id: 'ur', label: 'اردو (Urdu)', rtl: true }];
+const I18n = {
+  lang: 'en', words: null,
+  get() { try { return JSON.parse(localStorage.getItem('xplobox_pref_lang') || '"en"'); } catch (e) { return 'en'; } },
+  set(lang) { try { localStorage.setItem('xplobox_pref_lang', JSON.stringify(lang)); } catch (e) {} window.location.reload(); },
+  t(text) {
+    if (!this.words || typeof text !== 'string') return text;
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text), core = m[2];
+    if (!core) return text;
+    if (Object.hasOwn(this.words, core)) return m[1] + this.words[core] + m[3];
+    const nums = []; const key = core.replace(/\d+(?:[.,:]\d+)*/g, n => { nums.push(n); return '#'; });
+    if (!nums.length || !Object.hasOwn(this.words, key)) return text;
+    let i = 0; return m[1] + this.words[key].replace(/#/g, () => nums[i++] ?? '') + m[3];
+  },
+};
+(function applyLanguage() {
+  const l = LANGUAGES.find(x => x.id === I18n.get()), words = l && (window.XB_LANGUAGES || {})[l.id];
+  if (!words) return;
+  I18n.lang = l.id; I18n.words = words;
+  document.documentElement.lang = l.id; if (l.rtl) document.documentElement.dir = 'rtl';
+  const create = React.createElement, ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
+  // What the router says (code, commands, logs) is never translated.
+  const asIs = new Set(['pre', 'code', 'textarea', 'style', 'script']);
+  React.createElement = function (type, props, ...children) {
+    if (asIs.has(type) || (props && props.translate === 'no') || (type === 'option' && !(props && 'value' in props))) return create(type, props, ...children);
+    let p = props;
+    if (typeof type === 'string' && props) for (const a of ATTRS) if (typeof props[a] === 'string') { const v = I18n.t(props[a]); if (v !== props[a]) p = { ...p, [a]: v }; }
+    return create(type, p, ...children.map(c => (typeof c === 'string' ? I18n.t(c) : c)));
+  };
+})();
 
 const useIsMobile = (breakpoint = 860) => {
   const query = `(max-width: ${breakpoint}px)`;
@@ -1274,8 +1316,15 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
   const list = useRouters();
   const [pick, setPick] = React.useState(false);
   const mine = list.find(s => s.sessionId === sessionId) || {};
+  // Searching looks through every screen, also the ones Simple mode hides.
+  const [find, setFind] = React.useState('');
+  const findRef = React.useRef(null);
+  const words = find.trim().toLowerCase();
+  const items = NAV_ITEMS.filter(item => (words ? [item.label, item.sub, ...(item.simple || [])].some(t => t.toLowerCase().includes(words) || I18n.t(t).toLowerCase().includes(words)) : !simpleMode || item.simple) && (!item.macOnly || router?.connectionType === 'mac'));
+  const go = (page) => { setFind(''); onNavigate(page); };
+  React.useEffect(() => { const k = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && findRef.current) { e.preventDefault(); findRef.current.focus(); findRef.current.select(); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
   const others = list.filter(s => s.sessionId !== sessionId);
-  React.useEffect(() => { if (sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model })).catch(() => {}); }, [sessionId, !mine.name]);
+  React.useEffect(() => { if (mine.sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model })).catch(() => {}); }, [sessionId, mine.sessionId, !mine.name]);
   return (
   <aside style={{ width: 232, flex: '0 0 232px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', background: 'var(--sidebar)', overflow: 'hidden' }}>
     {/* Device info card */}
@@ -1299,13 +1348,13 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
       )}
     </div>
 
-    {/* Search bar */}
+    {/* Find a screen */}
     <div style={{ padding: '0 8px 6px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(var(--ink),0.025)', border: `1px solid ${A.border}` }}>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: A.textFaint, flexShrink: 0 }} strokeWidth="1.5" strokeLinecap="round"><circle cx="7" cy="7" r="4"/><path d="M11 11l3 3"/></svg>
-        <span style={{ fontSize: 12, color: A.textFaint, flex: 1 }}>Search or run command</span>
-        <span style={{ fontSize: 10, color: A.textFaint, fontFamily: A.mono, border: `1px solid ${A.border}`, borderRadius: 4, padding: '1px 5px' }}>Ctrl K</span>
-      </div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(var(--ink),0.025)', border: `1px solid ${A.border}` }}>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: A.textFaint, flexShrink: 0 }} strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M11 11l3 3"/></svg>
+        <input ref={findRef} value={find} onChange={e => setFind(e.target.value)} aria-label="Find a screen" placeholder="Find a screen" onKeyDown={e => { if (e.key === 'Enter' && items[0]) { go(items[0].page); } if (e.key === 'Escape') { setFind(''); e.currentTarget.blur(); } }} style={{ fontSize: 12, color: A.text, flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', padding: 0 }} />
+        <span className="xb-hide-mobile" style={{ fontSize: 10, color: A.textFaint, fontFamily: A.mono, border: `1px solid ${A.border}`, borderRadius: 4, padding: '1px 5px', whiteSpace: 'nowrap' }}>Ctrl K</span>
+      </label>
     </div>
 
     {/* Simple / Expert switch */}
@@ -1322,12 +1371,13 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
 
     {/* Nav items */}
     <nav style={{ flex: 1, overflowY: 'auto', padding: '4px 8px' }}>
-      {NAV_ITEMS.filter(item => (!simpleMode || item.simple) && (!item.macOnly || router?.connectionType === 'mac')).map(item => {
+      {items.length === 0 && <div style={{ padding: '10px 12px', fontSize: 12, color: A.textFaint }}>No screen with that name</div>}
+      {items.map(item => {
         const isActive = item.page === active;
         const label = simpleMode && item.simple ? item.simple[0] : item.label;
         const sub   = simpleMode && item.simple ? item.simple[1] : item.sub;
         return (
-          <div key={item.page} data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
+          <div key={item.page} data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => go(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isActive ? A.accent : A.textFaint }}>
               <path d={item.icon} />
             </svg>
@@ -1925,6 +1975,10 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
           <span style={{ color: A.textFaint }}>·</span>
           <span>Connect</span>
         </div>
+        <span style={{ flex: 1 }} />
+        <select value={I18n.lang} onChange={e => I18n.set(e.target.value)} aria-label="Language" style={{ background: 'var(--modal)', color: A.textDim, border: `1px solid ${A.border}`, borderRadius: 6, fontSize: 12, padding: '2px 6px' }}>
+          {LANGUAGES.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
+        </select>
       </div>
 
       {/* Two-column body */}
@@ -3019,7 +3073,7 @@ const LinesScreen = ({ sessionId }) => {
     const waiting = busy === keyOf(x), ch = x.choice;
     const onBackup = ch && x.using && x.using !== 'none' && x.using !== ch.primary;
     const pill = (value, text, active) => (
-      <button key={value || 'auto'} type="button" aria-pressed={active} disabled={!!busy || !!x.problem} onClick={() => value ? choose(x, value) : (ch && change(x, null, null))}
+      <button key={value || 'auto'} translate={value ? 'no' : undefined} type="button" aria-pressed={active} disabled={!!busy || !!x.problem} onClick={() => value ? choose(x, value) : (ch && change(x, null, null))}
         style={{ padding: mobile ? '9px 12px' : '6px 11px', borderRadius: 8, fontSize: 12, fontWeight: active ? 600 : 500, fontFamily: A.ui, cursor: busy || x.problem ? 'default' : 'pointer', opacity: x.problem ? 0.45 : 1, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           border: `1px solid ${active ? A.accent : A.border}`, background: active ? A.accentSoft : 'transparent', color: active ? 'var(--accent-text)' : A.textDim }}>{text}</button>
     );
@@ -3027,7 +3081,7 @@ const LinesScreen = ({ sessionId }) => {
       <div key={keyOf(x)} data-line-row={x.id} style={{ display: 'flex', flexDirection: mobile ? 'column' : 'row', alignItems: mobile ? 'stretch' : 'center', gap: mobile ? 10 : 14, padding: '12px 16px', borderTop: i ? `1px solid ${A.border}` : 'none', opacity: waiting ? 0.6 : 1 }}>
         <div style={{ flex: '1 1 0', minWidth: 0 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13.5, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{nameOf(x)}</span>
+            <span translate="no" style={{ fontSize: 13.5, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{nameOf(x)}</span>
             {x.kind && <APill>{x.kind}</APill>}
             {waiting ? <APill tone="accent">Changing…</APill>
               : ch && x.using === 'none' ? <APill tone="bad">No chosen line works</APill>
@@ -3045,7 +3099,7 @@ const LinesScreen = ({ sessionId }) => {
           Backup
           <ASelect value={(ch && ch.backup) || ''} disabled={!!busy || !ch} onChange={e => change(x, ch.primary, e.target.value || null)} aria-label={`Backup line for ${nameOf(x)}`}>
             <option value="">No backup</option>
-            {usable.filter(l => !ch || l.name !== ch.primary).map(l => <option key={l.name} value={l.name}>{title(l.name)}</option>)}
+            {usable.filter(l => !ch || l.name !== ch.primary).map(l => <option key={l.name} translate="no" value={l.name}>{title(l.name)}</option>)}
           </ASelect>
         </label>
       </div>
@@ -3083,7 +3137,7 @@ const LinesScreen = ({ sessionId }) => {
           return (
             <ACard key={l.name} pad={14}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title(l.name)}</span>
+                <span translate="no" style={{ fontSize: 14, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title(l.name)}</span>
                 <APill tone={bad ? 'bad' : 'good'}>{l.status !== 'up' ? 'Down' : l.answers === false ? 'No internet' : 'Up'}</APill>
               </div>
               <div style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono, marginTop: 5, overflowWrap: 'anywhere' }}>{l.label ? `${l.name} · ` : ''}{l.ip}</div>
@@ -3632,7 +3686,7 @@ const ClientsScreen = ({ sessionId }) => {
           <div key={c.mac || i} style={{ display: 'flex', alignItems: mobile ? 'stretch' : 'center', flexDirection: mobile ? 'column' : 'row', gap: mobile ? 10 : 14, padding: '12px 16px', borderTop: i ? `1px solid ${A.border}` : 'none', opacity: c.paused ? 0.75 : 1 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nameOf(c)}</span>
+                <span translate={c.hostname || c.deviceName ? 'no' : undefined} style={{ fontSize: 14, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nameOf(c)}</span>
                 {c.paused && <APill tone="warn">Paused</APill>}
                 {c.limited && <APill tone="warn">Data limit reached</APill>}
                 {bedOf(c) && <APill tone={bedOf(c).activeNow ? 'warn' : 'dim'}><span>{bedOf(c).activeNow ? 'Bedtime now' : 'Bedtime'}</span> <span dir="ltr">{bedOf(c).from}–{bedOf(c).to}</span>{bedOf(c).days.length < 7 && <span> · {daysText(bedOf(c).days)}</span>}</APill>}
@@ -7280,7 +7334,7 @@ const TimeChart = ({ label, points, series, type = 'line', from, to, gap = 0, fm
   const h = hot !== null ? points[hot] : null, hx = h ? x(h, hot) : 0;
   const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor(W / 74))));
   const axis = type === 'bars' ? points.map((p, i) => ({ at: x(p, i), text: fmtTime(p.at, true), show: i % every === 0 })).filter(t => t.show)
-    : Array.from({ length: Math.max(2, Math.min(7, Math.floor(W / 90) + 1)) }, (_, i, a) => { const f = i / (a.length - 1); return { at: L + f * W, text: fmtTime(from + f * (to - from), true), end: f === 0 ? 'start' : f === 1 ? 'end' : 'middle' }; });
+    : Array.from({ length: Math.max(2, Math.min(7, Math.floor(W / 90) + 1)) }).map((_, i, a) => { const f = i / (a.length - 1); return { at: L + f * W, text: fmtTime(from + f * (to - from), true), end: f === 0 ? 'start' : f === 1 ? 'end' : 'middle' }; });
   return (
     <div>
       {series.length > 1 && (
@@ -7424,7 +7478,7 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
           <ACard key={name} pad={mobile ? 14 : 18}>
             <div data-quality-line={name} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 15, fontWeight: 600, color: A.text }}>{l.label}</span>
+                <span translate="no" style={{ fontSize: 15, fontWeight: 600, color: A.text }}>{l.label}</span>
                 {l.gone ? <APill>Not used now</APill> : <APill tone={l.ok === false ? 'bad' : l.ok ? 'good' : 'dim'}>{l.ok === false ? 'Not working' : l.ok ? 'Working' : 'Checking…'}</APill>}
                 {l.isDefault && <APill tone="accent">In use</APill>}
               </div>
@@ -7436,7 +7490,7 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
               {stat('Lost packets', loss === null ? '—' : `${loss.toFixed(1)}%`)}
               {stat('Last speed test', last ? `${last.mbps} Mbps` : '—')}
             </div>
-            {points.length > 0 && <>
+            {checks > 0 && <>
               <Strip points={points} />
               <div style={{ fontSize: 11, color: A.textFaint, margin: '5px 0 14px' }}>Green: worked. Orange: short failures. Red: long failures. Grey: not watched.</div>
               {withAvg.length > 0 && <>
@@ -7459,7 +7513,7 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
           : <div style={{ maxHeight: 340, overflow: 'auto' }}>{view.events.map((e, i) => (
             <div key={`${e.at}-${i}`} style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: i ? `1px solid ${A.border}` : 'none', fontSize: 12.5 }}>
               <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 99, flexShrink: 0, background: { good: A.good, bad: A.bad, warn: A.warn }[e.tone] || A.accent }} />
-              <span style={{ flex: 1, minWidth: 0, color: A.text, overflowWrap: 'anywhere' }}>{e.text}</span>
+              <span translate="no" style={{ flex: 1, minWidth: 0, color: A.text, overflowWrap: 'anywhere' }}>{e.text}</span>
               <span style={{ color: A.textFaint, fontSize: 11.5, whiteSpace: 'nowrap' }}>{ago(e.at)}</span>
             </div>))}</div>}
       </ACard>
@@ -7543,7 +7597,7 @@ const UsageScreen = ({ sessionId }) => {
                 <div key={x.mac} data-usage-row={x.mac} style={{ display: 'flex', flexDirection: mobile ? 'column' : 'row', alignItems: mobile ? 'stretch' : 'center', gap: mobile ? 8 : 16, padding: '12px 16px', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
                   <div style={{ flex: '1 1 0', minWidth: 0 }}>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 13.5, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{nameOf(x)}</span>
+                      <span translate="no" style={{ fontSize: 13.5, fontWeight: 600, color: A.text, overflowWrap: 'anywhere' }}>{nameOf(x)}</span>
                       {l && l.paused && <APill tone="warn">Paused: limit reached</APill>}
                       {l && !l.paused && l.used >= l.gb * 1024 ** 3 && <APill tone="warn">Over the limit</APill>}
                     </div>
@@ -7554,7 +7608,7 @@ const UsageScreen = ({ sessionId }) => {
                       <b style={{ color: A.text }}>{size(sum)}</b>
                       <span style={{ color: A.textDim }}><span dir="ltr">↓ {size(x.down)} · ↑ {size(x.up)}</span></span>
                     </div>
-                    <div style={{ height: 6, borderRadius: 4, background: 'rgba(var(--ink),0.08)', marginTop: 5, overflow: 'hidden' }}><div style={{ width: `${Math.max(sum ? 1 : 0, sum / most * 100)}%`, height: '100%', borderRadius: 4, background: 'var(--chart-1)' }} /></div>
+                    <div style={{ height: 6, borderRadius: 4, background: 'rgba(var(--ink),0.08)', marginTop: 5 }}><div style={{ width: `${Math.max(sum ? 1 : 0, sum / most * 100)}%`, height: 6, borderRadius: 4, background: 'var(--chart-1)' }} /></div>
                     {l && <div style={{ fontSize: 11.5, color: A.textDim, marginTop: 5 }}><span>Limit this month</span>: <span dir="ltr">{size(l.used)} / {l.gb} GB</span></div>}
                   </div>
                   <ABtn kind="ghost" onClick={() => setEdit({ mac: x.mac, name: nameOf(x), gb: l ? String(l.gb) : '20', action: l ? l.action : 'alert', has: !!l })}>{l ? 'Change limit' : 'Set limit'}</ABtn>
@@ -7662,7 +7716,7 @@ const RoutersScreen = ({ sessionId, onOpen, onAdd, onClose }) => {
             <ACard key={s.sessionId} pad={16} style={active ? { borderColor: A.accent } : undefined}>
               <div data-router={s.host} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(d && d.name) || s.name || s.host}</div>
+                  <div translate="no" style={{ fontSize: 15, fontWeight: 600, color: A.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(d && d.name) || s.name || s.host}</div>
                   <div style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono, overflowWrap: 'anywhere' }}>{[s.host, d && d.model].filter(Boolean).join(' · ')}</div>
                 </div>
                 {!d ? <APill>Checking…</APill> : d.error ? <APill tone="bad">No answer</APill> : bad ? <APill tone="warn">Line down</APill> : <APill tone="good">All good</APill>}
@@ -7980,6 +8034,11 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
           </>}
 
           {activeSection === 'display' && <>
+            <ACard pad={16}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Language</div>
+              <ChoiceList value={I18n.lang} onChange={v => { if (v !== I18n.lang) I18n.set(v); }} options={LANGUAGES} />
+              <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 10, lineHeight: 1.5 }}>Urdu covers the everyday (Simple) screens. Expert screens and messages from the router stay in English.</div>
+            </ACard>
             <ACard pad={16}>
               <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Theme</div>
               <ChoiceList value={themePref} onChange={setTheme} options={[
@@ -9175,6 +9234,23 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
   );
 };
 
+// One screen with a mistake in it must not take the whole window down.
+class ScreenGuard extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div style={{ flex: 1, padding: 20 }}>
+        <AAlert tone="error" title="This screen has a problem">
+          <div style={{ marginBottom: 10 }}>The other screens still work, and nothing on the router was changed by this. <span style={{ fontFamily: A.mono }}>{String(this.state.error.message || this.state.error).slice(0, 200)}</span></div>
+          <ABtn kind="secondary" onClick={() => this.setState({ error: null })}>Try again</ABtn>
+        </AAlert>
+      </div>
+    );
+  }
+}
+
 const App = () => {
   // Simple mode (plain-language, everyday features only) is the default for new users
   const [simpleMode, setSimpleMode] = React.useState(() => {
@@ -9413,7 +9489,7 @@ const App = () => {
           {(!isMobile || drawerOpen) && (
             <>
               {isMobile && <div aria-hidden="true" onClick={() => setDrawerOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 900, animation: 'fadeIn 0.15s ease' }} />}
-              <div role={isMobile ? 'dialog' : undefined} aria-modal={isMobile ? 'true' : undefined} aria-label={isMobile ? 'Menu' : undefined} style={isMobile ? { position: 'fixed', top: 0, bottom: 0, left: 0, zIndex: 901, display: 'flex', background: A.bg, boxShadow: '0 0 40px rgba(0,0,0,0.5)', animation: 'drawerIn 0.2s ease', maxWidth: '86vw' } : { display: 'flex' }}>
+              <div role={isMobile ? 'dialog' : undefined} aria-modal={isMobile ? 'true' : undefined} aria-label={isMobile ? 'Menu' : undefined} style={isMobile ? { position: 'fixed', top: 0, bottom: 0, insetInlineStart: 0, zIndex: 901, display: 'flex', background: A.bg, boxShadow: '0 0 40px rgba(0,0,0,0.5)', animation: 'drawerIn 0.2s ease', maxWidth: '86vw' } : { display: 'flex' }}>
                 <ASidebar
                   active={page}
                   router={router}
@@ -9437,7 +9513,7 @@ const App = () => {
               </div>
             )}
             <UndoBanner key={`undo-${sessionId}`} sessionId={sessionId} />
-            <React.Fragment key={sessionId}>{renderScreen()}</React.Fragment>
+            <ScreenGuard key={`${sessionId}|${page}`}>{renderScreen()}</ScreenGuard>
           </main>
         </div>
 
