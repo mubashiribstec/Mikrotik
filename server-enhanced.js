@@ -3723,9 +3723,8 @@ app.post('/api/dhcp/reserve', setupGuard(async (req, res, conn) => {
 // ========== WAN — MULTI-WAN (load balance / failover) ==========
 //
 // Everything XploBox adds is tagged "xplobox-lb" (per-WAN items "xplobox-lb-<wan>-…") so it
-// can be removed again. Live failover can only be proven on a router with two real
-// uplinks: UNVERIFIED-NEEDS-ROUTER. What IS verified (mock tests): the exact commands for
-// RouterOS 6 and 7, input validation, and rollback when any command fails.
+// can be removed again. Tested on MikroTik's virtual router with two lines (test/chr/),
+// and with the mock router: input validation, and rollback when any command fails.
 
 const LB_TAG = 'xplobox-lb';
 const LB_PROBE_HOSTS = ['1.1.1.1', '9.9.9.9', '8.8.4.4', '208.67.222.222', '1.0.0.1', '149.112.112.112', '8.8.8.8', '208.67.220.220'];
@@ -4189,7 +4188,7 @@ app.post('/api/scheduler/toggle', setupGuard(async (req, res, conn) => {
 // firewall rules, all named/commented "xplobox-…". Deploy removes an older copy (and the
 // pre-rename "nf-…" copy) first, adds everything with error checks, and removes what it
 // added if any step fails. Script sources are stored literally (rosEscape escapes " and $).
-// UNVERIFIED-NEEDS-ROUTER: recipe scripts are checked for syntax by RouterOS on a real device only.
+// RouterOS 6 and 7 accept all recipes (test/chr/); what they do at their moment is not tested there.
 const RECIPE_POLICY = 'read,write,policy,test';
 async function routerMajor(conn) {
   const v = parseVersion((String(await conn.execute('/system resource print')).match(/version:\s*(\S+)/) || [])[1]);

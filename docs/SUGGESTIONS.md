@@ -13,7 +13,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | A5 | Open DNS resolver risk | `allow-remote-requests` only alongside a WAN UDP+TCP 53 input drop; never an unscoped redirect | None on a correctly configured router | Mock test asserts the command order |
 | A6 | Backups made with `dont-encrypt=yes` | Removed; user backups take a password; download endpoint | A user who forgets the password can't restore (warned in the UI) | Mock test asserts `password=` and no `dont-encrypt` |
 | A7 | No host-key pinning | TOFU pin file in the data folder, re-accept flow | First login needs one more click | API test with a changed mock key |
-| A8 | Multi-WAN partial success | Plan + rollback, ROS6/ROS7 syntax by detected version | Live behaviour can't be proven without two WAN links | Mock tests; live is UNVERIFIED-NEEDS-ROUTER |
+| A8 | Multi-WAN partial success | Plan + rollback, ROS6/ROS7 syntax by detected version | Live behaviour can't be proven without two WAN links | Mock tests; since 2.3.0 also on MikroTik's virtual router |
 | A9 | Fake UI (safe mode, PCQ, backup destinations…) | Removed or wired up, item by item (see report) | Fewer visible options | e2e walks every screen |
 | A10 | Version shown in several places | One `APP_VERSION` from `package.json`, sent to the UI after login only | — | grep |
 
@@ -59,16 +59,21 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 16 | Every backup encrypted with a password prompt | Automatic safety backups happen without the user present | They use the session's router password (empty password: unencrypted, labelled). See IMPROVED-PROMPT.md §3 |
 | 22d | "Safe Mode ON by default" | RouterOS Safe Mode needs a persistent interactive terminal (Ctrl+X), which XploBox's exec model doesn't have | XploBox "Read-only mode", on by default, blocks config-changing commands; named so it isn't confused with RouterOS Safe Mode |
 
-## D. UNVERIFIED-NEEDS-ROUTER (mock and unit tests only)
+## D. What is proven on real RouterOS, and what is not
+
+Since 2.3.0 GitHub runs XploBox against MikroTik's virtual router (CHR) with a PC behind it, on RouterOS 7.25.3, 7.16.2 and 6.49.18 (`test/chr/`). Proven there: login by SSH, API and **MAC address**; Quick Setup on a blank router; every screen; pause; bedtime at its real start time; website and service blocking; line failure, backup line, return and the alerts; load balancing on and off; guest network; data use (compared with a known download); speed test; safe undo, also when locked out; and RouterOS accepting every other change.
+
+A virtual router has no Wi-Fi, no LTE and no MikroTik hardware. Not proven yet:
+
+### UNVERIFIED-NEEDS-ROUTER
 
 | Item | What can't be proven without real hardware |
 |---|---|
-| 10 | SSH algorithm negotiation with real RouterOS 6/7; api-ssl with a real router certificate (RouterOS 6 without one needs ADH) |
-| 12 | `:put [find]` order matches `print` order on every menu (the code only pairs them when the counts match) |
-| 12 | Automation recipe scripts (netwatch up/down, office-hours L7 + time matcher) on RouterOS 6 and 7; traceroute `count=1` |
+| 10 | API-SSL with a real router certificate (RouterOS 6 without one needs ADH) |
+| 12 | `:put [find]` order matches `print` order on menus the virtual router test does not use (the code only pairs them when the counts match) |
+| 12 | What the automation recipes do when their moment comes (RouterOS accepts all of them; only adding and removing is tested) |
 | 14 | The address the router sees XploBox on is the socket's local address: behind NAT between XploBox and the router it differs, and the allowed-list check would check the wrong address (the liveness check and undo timer still apply) |
-| 14 | `/system scheduler add interval=3m` with no start-time first runs ~3 minutes after it's added (the undo timer depends on it) |
-| 16 | `/system backup load` over a non-interactive SSH exec reads its "[y/N]" answer from stdin (XploBox sends `y`); the API path has no prompt |
+| 16 | Loading a backup from the Backup screen: its "[y/N]" answer is read from stdin (loading by the router's own timer is proven) |
 | 16 | Download uses SFTP on the router's SSH service; on models whose files live under `flash/` the listed path is used as-is |
 | 16 | `password=` on `/system backup save` encrypts on RouterOS 6.43+ and 7 (aes-sha256); older 6.x used RC4 |
 | 22 | Live output of `/ping`, `/tool torch`, `/log print follow` and `monitor` over SSH exec without a terminal (torch may redraw or stay silent) |
@@ -80,12 +85,11 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | 21 | How well small free models follow the plan format. A wrong format is refused, never guessed |
 | 21 | Windows key protection (DPAPI) runs only on Windows: covered by the Windows CI job, not by a local run |
 | 21 | `/export hide-sensitive` on RouterOS 6 and plain `/export` on 7 leave out every password (Wi-Fi, PPP, WireGuard) |
-| Lines | Real failover and return: `check-gateway=ping` through a recursive route (`scope=10`, `target-scope=11`) in a separate routing table, on RouterOS 6 and 7, and how long it takes |
+| Lines | How failover behaves with a real provider's slow or half-working line (a line that stops completely is proven) |
 | Lines | The DHCP client script (`$bound`, `$"gateway-address"`) moving the probe route when the provider changes its gateway |
 | Lines | Accept rules before FastTrack really keep marked connections out of it, for LAN devices and VPN users; speed on an RB5009 with FastTrack bypassed for those devices |
 | Lines | An IPsec, L2TP or WireGuard tunnel re-establishing through the backup line, and IPsec policies matching after the route mark |
-| MAC | Login by MAC address on real RouterOS 6 and 7 (EC-SRP5 and the older MD5 login). The formulas follow public descriptions; the test router was written here, so no outside test values were used |
-| MAC | How the real console echoes, wraps at 511 columns, asks its first-login questions and prints the prompt; speed with long lists |
+| MAC | A command line longer than 511 columns, and lists of hundreds of lines, over the MAC console of a real router |
 | MAC | Broadcasts from Windows with several network cards, Wi-Fi access points that isolate clients, and the Windows Firewall question |
 | MAC | A router without an address showing up in "Find my MikroTik" (it is expected to announce itself from 0.0.0.0) |
 | Read | Exact text of `print terse` for Wi-Fi (`configuration.ssid`, `.ssid`), WireGuard counters and `/log print` on each RouterOS version (several forms are accepted) |

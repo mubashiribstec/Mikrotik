@@ -11,7 +11,7 @@ const mod = require('../../server-enhanced.js');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const sh = (...a) => execFileSync(a[0], a.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
 const host = (...a) => sh('nsenter', '-t', '1', '-n', ...a); // outside the PC: the "provider"
-const MAC = '02:00:00:00:00:50', PROBES = ['1.1.1.1', '1.1.1.2', '9.9.9.10', '94.140.14.14', '208.67.222.220'];
+const MAC = '02:00:00:00:00:50', PROBES = ['1.1.1.1', '1.1.1.2', '9.9.9.10', '94.140.14.14', '208.67.222.220', '9.9.9.9'];
 const REFUSED = /expected end of command|bad command name|syntax error|bad parameter|failure:|input does not match|expected |invalid value|no such item|out of range|unknown parameter|missing value|no such command/i;
 // Questions a router without that part answers with "no such menu". Only prints.
 const FINE = /^\/(interface (wifi|wireless|wireguard)|ipv6|system routerboard|routing table)\b.* print|^\/(interface (wifi|wireless|wireguard)|system routerboard) print|^:put \[:len \[\/|^\/ipv6 /;
@@ -58,7 +58,7 @@ async function recover() {
   await login(); console.log('RouterOS', (await ok('/api/terminal/info')).version); v6 = /^6/.test((await ok('/api/terminal/info')).version);
   const tidy = async () => {
     for (const m of ['/ip firewall filter', '/ip firewall nat', '/ip firewall mangle', '/ip firewall layer7-protocol', '/ip firewall address-list', '/ip dns static', '/system scheduler', '/system script', '/tool netwatch', '/queue simple', '/interface vlan', '/ppp secret', '/interface wireguard']) await raw(`${m} remove [find]`);
-    await raw('/ip route remove [find comment="" dst-address="10.9.0.0/24"]'); await raw('/user remove [find name!="admin"]'); await raw('/interface l2tp-server server set enabled=no'); refused.length = 0;
+    await raw('/ip route remove [find comment="" dst-address="10.9.0.0/24"]'); await raw('/user remove [find name!="admin"]'); await raw('/file remove [find name~"xb1|daily|xplobox"]'); await raw('/interface l2tp-server server set enabled=no'); refused.length = 0;
   };
   await tidy(); // what probe.js and survey.js left behind
 
@@ -113,7 +113,11 @@ async function recover() {
     // the router starts it by itself, and ends what is open
     let n = await clock(), [hh, mm, ss] = n.time.split(':').map(Number); if (ss > 40) { await sleep((61 - ss) * 1000); n = await clock(); [hh, mm, ss] = n.time.split(':').map(Number); }
     await ok('/api/devices/schedule', { mac: MAC, from: p(hh * 60 + mm + 1), to: p(hh * 60 + mm + 90), days }); const start = Date.now() + (60 - ss) * 1000, b = await open(); assert.equal(await online(1500), true);
-    await until('bedtime begins', async () => !(await online(1000)), 130000); console.log(`     internet stopped ${((Date.now() - start) / 1000).toFixed(1)} s after the start time`);
+    await until('bedtime begins', async () => {
+      if (await online(1000)) return false; if (Date.now() >= start - 1500) return true;
+      const again = await online(3000); console.log(`     one lost connection ${((start - Date.now()) / 1000).toFixed(1)} s early; again: ${again}`, (await ok('/api/devices/schedules')).clock.time, (await raw('/ip firewall filter print stats where comment~"^xplobox-bed"')).trim().split('\n').pop());
+      assert.equal(again, true, 'bedtime began too early'); return false;
+    }, 130000); console.log(`     internet stopped ${((Date.now() - start) / 1000).toFixed(1)} s after the start time`);
     await until('the open connection ended', async () => !(await listed(b.port)), 60000); console.log(`     the open connection ended ${((Date.now() - start) / 1000).toFixed(1)} s after the start time`); b.end();
     await ok('/api/devices/schedule', { mac: MAC, remove: true }); assert.equal((await ok('/api/devices/schedules')).schedules.length, 0); await until('internet', () => online(1500));
   }, 330);
@@ -139,7 +143,7 @@ async function recover() {
     // slowly enough for a sample to see it, like a video
     const ip = await lookup('speed.cloudflare.com'); let n = 0; const t = Date.now();
     const body = await new Promise((yes, no) => require('https').get({ host: ip, servername: 'speed.cloudflare.com', headers: { host: 'speed.cloudflare.com' }, path: '/__down?bytes=8000000' }, yes).on('error', no)); assert.equal(body.statusCode, 200);
-    for await (const part of body) { n += part.length; if (n / 1e6 > (Date.now() - t) / 1000) await sleep(150); } await sleep(4000);
+    for await (const part of body) { n += part.length; if (n / 1e6 > (Date.now() - t) / 1000) await sleep(150); } await sleep(13000); // the next sample can be 10 s away
     const u = await ok('/api/usage'), me = u.devices.find(d => d.mac === MAC); console.log('     counted', me && me.down, 'of', n); assert.ok(me && me.down > n * 0.8 && me.down < n * 1.4, JSON.stringify(u.devices));
     await ok('/api/usage/limit', { mac: MAC, gb: 0.1, action: 'alert' }); await ok('/api/usage/limit', { mac: MAC, remove: true }); await ok('/api/monitor/settings', { usage: false });
   });
@@ -147,9 +151,11 @@ async function recover() {
   const joins = async (card, mac) => {
     await until('watching', async () => { const m = await ok('/api/monitor'); return m.lastOk && Date.now() - m.lastOk < 10000; }, 90000);
     sh('ip', 'link', 'add', 'link', 'xbtap0', 'name', card, 'address', mac, 'type', 'macvlan', 'mode', 'bridge'); sh('ip', 'link', 'set', card, 'up'); await sleep(1000);
-    sh('udhcpc', '-i', card, '-n', '-q', '-t', '15', '-s', '/bin/true'); const t = Date.now();
+    await raw('/system logging add topics=dhcp,debug action=memory');
+    let said = ''; const ask = () => { try { said += execFileSync('sh', ['-c', `udhcpc -i ${card} -n -q -t 8 -s /bin/true 2>&1`], { encoding: 'utf8', timeout: 40000 }); } catch (e) { said += `FAILED ${e.stdout}`; } }; ask(); const t = Date.now();
     try { await until('alert', async () => (await ok('/api/monitor')).events.some(e => e.kind === 'newDevice' && e.text.includes(mac)), 40000); console.log(`     told after ${((Date.now() - t) / 1000).toFixed(1)} s`); }
-    catch (e) { const m = await ok('/api/monitor'); console.log('     monitor', JSON.stringify({ ...m, lines: undefined, ago: Date.now() - m.lastOk }).slice(0, 700)); for (const x of ['/ip dhcp-server lease print terse', '/ip arp print terse']) console.log(`     ${x}\n${(await raw(x)).slice(0, 1500)}`); throw e; }
+    catch (e) { const m = await ok('/api/monitor'); console.log('     udhcpc:', said.trim().replace(/\n/g, ' / ')); console.log((await raw('/log print where topics~"dhcp"')).split('\n').slice(-60).join('\n').slice(0, 5000)); console.log('     monitor', JSON.stringify({ ...m, lines: undefined, ago: Date.now() - m.lastOk }).slice(0, 700)); for (const x of ['/ip dhcp-server lease print terse', '/ip arp print terse']) console.log(`     ${x}\n${(await raw(x)).slice(0, 1500)}`); throw e; }
+    await raw('/system logging remove [find topics~"dhcp"]');
     assert.equal((await ok('/api/monitor')).events.filter(e => e.kind === 'newDevice' && !/:5[12]\)/.test(e.text)).length, 0, 'only new ones');
   };
   await step('new device alert', () => joins('xbnew1', '02:00:00:00:00:51'));
@@ -169,11 +175,21 @@ async function recover() {
     console.log('    ', (await ok('/api/monitor')).events.map(e => e.text).reverse().join(' | '));
     await ok('/api/internet-lines/remove-all', {}); assert.doesNotMatch(await raw('/export'), /xplobox-line/); await until('internet', () => online());
   });
+  // The address of the line a new connection to this address leaves by.
+  const leaves = async (ip) => { assert.equal(await online(4000, ip), true, `no internet (${ip})`); return until('the router lists it', async () => (new RegExp(`src-address=${lan.replace(/\./g, '\\.')}.*?dst-address=${ip.replace(/\./g, '\\.')}.*?reply-dst-address=([\\d.]+)`).exec((await raw(`/ip firewall connection print detail without-paging where dst-address~"${ip}"`)).replace(/\s+/g, ' ')) || [])[1], 5000); };
   await step('load balancing on and off', async () => {
-    
     await ok('/api/wan/apply-lb', { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether2' }], healthCheck: true }); await until('internet', () => online());
+    const by = []; for (let n = 224; n < 234; n++) by.push(await leaves(`104.16.133.${n}`)); console.log('     10 connections left by', by.join(' ')); assert.equal(new Set(by).size, 2, 'both lines are used');
     await ok('/api/wan/remove-lb', {}); assert.doesNotMatch(await raw('/export'), /xplobox-lb/); await until('internet', () => online());
   });
+  await step('second line as backup, failure and return', async () => {
+    await ok('/api/wan/apply-lb', { method: 'failover', wans: [{ name: 'ether1' }, { name: 'ether2' }], healthCheck: true }); await sleep(3000); assert.match(await leaves('104.16.134.229'), /^10\.0\.2\./);
+    let t = Date.now(); host('ip', 'addr', 'del', '1.1.1.1/32', 'dev', 'lo'); host('ip', 'route', 'replace', 'blackhole', '1.1.1.1/32'); let n = 1;
+    await until('the backup line takes over', async () => /^10\.0\.3\./.test(await leaves(`104.16.135.${n++}`)), 90000); console.log(`     on the backup after ${Math.round((Date.now() - t) / 1000)} s`);
+    t = Date.now(); host('ip', 'route', 'del', 'blackhole', '1.1.1.1/32'); host('ip', 'addr', 'add', '1.1.1.1/32', 'dev', 'lo');
+    await until('the first line is used again', async () => /^10\.0\.2\./.test(await leaves(`104.16.136.${n++}`)), 90000); console.log(`     back after ${Math.round((Date.now() - t) / 1000)} s`);
+    await ok('/api/wan/remove-lb', {}); assert.doesNotMatch(await raw('/export'), /xplobox-lb/); await until('internet', () => online());
+  }, 240);
   await step('everything else that changes the router', async () => {
     const items = async (menu, name) => (await ok(menu)).find(x => x.name === name);
     await ok('/api/dns/static/add', { name: 'nas.lan', address: '192.168.88.9' }); await ok('/api/dns/static/remove', { id: (await items('/api/dns/static', 'nas.lan')).id, name: 'nas.lan' });
@@ -191,7 +207,9 @@ async function recover() {
     if (!v6) await ok('/api/vpn/wireguard/create', { name: 'wg1', listenPort: 51820 });
     await ok('/api/vpn/l2tp/toggle', { enabled: true, ipsecSecret: 'Shared-key-123' }); await ok('/api/vpn/l2tp/user/add', { name: 'ali', password: 'Str0ng-pass-2' });
     await ok('/api/firewall/geo-block', { country: 'KP', block: true }); await ok('/api/firewall/geo-block', { country: 'KP', block: false });
-    await ok('/api/config/snapshot', {}); const b = await ok('/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' }); assert.ok(b);
+    await ok('/api/config/snapshot', {}); const b = await ok('/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' });
+    const file = Buffer.from(await (await fetch(`${base}/api/backup/download?file=${encodeURIComponent(b.filename)}`, { headers: { 'x-session-id': sid } })).arrayBuffer()); console.log('     backup', b.filename, file.length, 'bytes, starts with', file.subarray(0, 4).toString('hex')); assert.ok(file.length > 2000 && !file.includes('Shared-key-123'));
+    const text = JSON.stringify(await ok('/api/config/export')); assert.match(text, /xplobox-setup/); for (const secret of ['Shared-key-123', 'Str0ng-pass']) assert.ok(!text.includes(secret), `exported settings contain ${secret}`); assert.doesNotMatch(text, /private-key=/);
     await ok('/api/access/allowed-ip/add', { address: '192.168.88.0/24' }); await ok('/api/access/apply', { ports: [22, 8291], bruteForce: true, confirm: 'RESTRICT' }); await ok('/api/access/remove', {});
     await ok('/api/health-check'); await ok('/api/health-check/fix', { id: 'services' });
   });
