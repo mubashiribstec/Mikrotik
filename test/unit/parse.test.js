@@ -246,3 +246,14 @@ test('bedtime: is it now, also over midnight', () => {
   assert.deepEqual([at('2026-12-21', '20:59:59'), at('2026-12-21', '21:00:00'), at('2026-12-22', '06:59:00'), at('2026-12-22', '07:00:00'), at('2026-12-21', '06:00:00'), at('2026-12-22', '22:00:00')], [false, true, true, false, false, false]);
   assert.deepEqual([at('2026-12-21', '13:00:00', { from: '12:00', to: '14:00' }), at('2026-12-22', '13:00:00', { from: '12:00', to: '14:00' }), at('', '13:00:00')], [true, false, false]);
 });
+
+test('parseTerse: a comment that looks like properties', () => {
+  const rows = X.parseTerse([
+    ' 0 R  comment=old name=pppoe gateway=1.2.3.4 line name=ether1 interface=ether5 gateway=10.0.0.1',
+    ' 1 R  comment=Mum\'s PC name=ether2 type=ether',
+    ' 2    comment=ping name=n1 host=1.1.1.1 up-script=:log info name=x down-script=',
+    ' 3    comment=only text',
+  ].join('\n'));
+  assert.deepEqual(rows.map(r => [r.comment, r.name]), [['old name=pppoe gateway=1.2.3.4 line', 'ether1'], ["Mum's PC", 'ether2'], ['ping', 'n1'], ['only text', undefined]]);
+  assert.equal(rows[0].gateway, '10.0.0.1'); assert.equal(rows[2].up_script, ':log info name=x');
+});

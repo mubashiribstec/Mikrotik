@@ -1085,6 +1085,15 @@ const TERSE_SCRIPT_END = {
   script: / status=\S+(?= |$)/, // of a DHCP client: XploBox's own contains ` gateway=…`
 };
 
+// Where a comment printed without quotes ends. It comes before the real properties and can hold
+// text such as ` name=x`: a word that comes again further on (scripts aside) is still the comment.
+function _commentEnd(rest) {
+  const script = rest.search(/ (?:on-event|up-script|down-script|test-script|script|source|on-up|on-down|on-login|on-logout)=/);
+  const keys = [...(script === -1 ? rest : rest.slice(0, script)).matchAll(/ (\.?[a-z0-9][a-z0-9.\-]*)=/g)];
+  const end = keys.find((k, i) => k[1].startsWith('.') || !keys.slice(i + 1).some(x => x[1] === k[1]));
+  return end ? end.index : script;
+}
+
 function _normKey(k) { return k.toLowerCase().replace(/-/g, '_'); }
 
 // Parse `print terse` output: one record per line,
@@ -1124,7 +1133,7 @@ function parseTerse(output) {
       } else {
         const rest = s.slice(i);
         // Scripts are printed without quotes and contain ` name=…` themselves; what follows them is known.
-        const next = rest.search(TERSE_SCRIPT_END[key] || / \.?[a-z0-9][a-z0-9.\-]*=/);
+        const next = key === 'comment' ? _commentEnd(rest) : rest.search(TERSE_SCRIPT_END[key] || / \.?[a-z0-9][a-z0-9.\-]*=/);
         val = next === -1 ? rest.trimEnd() : rest.slice(0, next);
         i += next === -1 ? rest.length : next;
       }
