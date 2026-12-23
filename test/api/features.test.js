@@ -231,3 +231,22 @@ test('bedtime set during its own hours ends open connections; a forgotten undo b
     assert.deepEqual(c['/file'].map(f => f.name).filter(n => /\.backup$/.test(n)), ['mine.backup']);
   } finally { I.endSession(id); other.close(); }
 });
+
+for (const type of ['ssh', 'api']) test(`a broken connection is noticed and made again (${type})`, async () => {
+  const api = type === 'api' ? await startMockApi({ router }) : null;
+  const id = await login(api ? { connectionType: 'api', apiPort: api.port } : {}), conn = I.connections.get(id);
+  const link = () => conn.conn || conn.client, cut = () => (conn.conn ? conn.conn._sock : conn.client.socket).destroy();
+  const names = async () => { const t = Date.now(), r = await call('/api/interfaces', null, { id }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.length > 5); assert.ok(Date.now() - t < 5000, 'no long wait'); };
+  try {
+    await names();
+    cut(); await sleep(50); await names(); // the router restarted
+    const reading = names(); setImmediate(cut); await reading; // it broke while reading: asked again
+    let old = link(); conn.localAddress = '10.255.255.1'; await names(); assert.notEqual(link(), old, 'this computer has another address now');
+    // A change that was cut off is reported, and never sent twice.
+    const seen = router.log.length; const change = call('/api/ip-addresses/add', { address: '10.77.0.1/24', interface: 'ether3' }, { id });
+    for (let i = 0; i < 200 && !router.log.slice(seen).some(x => /10\.77\.0\.1/.test(x)); i++) await new Promise(r => setImmediate(r)); cut(); await change;
+    assert.ok(router.log.slice(seen).filter(x => /address add .*10\.77\.0\.1/.test(x)).length <= 1); await names();
+    I.endSession(id); await assert.rejects(conn.execute('/ip address print'), /ended/);
+    old = link(); assert.ok(!old);
+  } finally { I.endSession(id); if (api) api.close(); const l = rows('/ip address'), i = l.findIndex(a => a.address === '10.77.0.1/24'); if (i >= 0) l.splice(i, 1); }
+});

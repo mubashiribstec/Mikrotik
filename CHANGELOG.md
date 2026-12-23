@@ -20,6 +20,7 @@
 - Running a **script** failed with an API login.
 - The old "internet down" alert never came.
 - Dynamic routes, data counters, open connections, ping results and DHCP client scripts were misread on some versions.
+- **A broken connection** (router restarted, cable out, this computer got a new address after Quick Setup) is noticed and made again. With an API login every screen used to wait 25 seconds and fail until you logged in again.
 - Logging in to a router that is still starting waited 30 seconds; it now says so at once.
 
 ### Fixed

@@ -323,6 +323,13 @@ const apiLimiter = rateLimit({
 const sessions = new Map();
 const connections = new Map();
 
+// A connection can be dead without anybody being told: the router restarted, a cable was pulled,
+// or this computer got another address (after Quick Setup). Reading again after reconnecting is
+// harmless; a change is never sent twice.
+const linkLost = (message) => Object.assign(new Error(message), { linkLost: true });
+const READS_ONLY = /^\/[a-z0-9 /-]+? print\b(?!.*\bfollow)/;
+const stillMyAddress = (ip) => !ip || /^127\./.test(ip) || Object.values(require('os').networkInterfaces()).some(list => list.some(a => a.address === ip));
+
 class RouterConnection {
   constructor(config) {
     this.config = config;
@@ -367,15 +374,13 @@ class RouterConnection {
       });
 
       client.on('error', (err) => {
-        this.isConnected = false;
-        this._connectPromise = null;
+        if (this.conn === client || !settled) { this.isConnected = false; this._connectPromise = null; }
         if (this.hostKeyProblem) return settle(reject, new HostKeyError(this.hostKeyProblem));
         settle(reject, new Error(`SSH Connection failed: ${err.message}`));
       });
 
-      client.on('close', () => {
-        this.isConnected = false;
-        this._connectPromise = null;
+      client.on('close', () => { // of an older connection: the new one is not affected
+        if (this.conn === client || !settled) { this.isConnected = false; this._connectPromise = null; }
         // A router that is still starting closes the connection without an error.
         settle(reject, this.hostKeyProblem ? new HostKeyError(this.hostKeyProblem) : new Error('SSH Connection failed: the router closed the connection. It may still be starting; try again in a minute.'));
       });
@@ -408,11 +413,24 @@ class RouterConnection {
 
   async execute(command) { return legacyAwareExecute(this, command); }
 
-  async _executeRaw(command, { answer } = {}) {
-    if (!this.isConnected) {
-      await this.connect();
-    }
+  drop() { const c = this.conn; this.conn = null; this.isConnected = false; if (c) { try { c.destroy(); } catch { /* already gone */ } } }
+  async ready() {
+    if (this.ended) throw linkLost('This login has ended');
+    if (this.isConnected && !stillMyAddress(this.localAddress)) this.drop();
+    if (!this.isConnected) await this.connect();
+  }
 
+  async _executeRaw(command, opts = {}) {
+    await this.ready();
+    try { return await this._run(command, opts); }
+    catch (e) {
+      if (!e.linkLost || this.ended || !READS_ONLY.test(command)) throw e;
+      await this.ready();
+      return this._run(command, opts);
+    }
+  }
+
+  _run(command, { answer } = {}) {
     return new Promise((resolve, reject) => {
       const parts = [], errors = []; // joined as bytes: a letter can be split between two packets
       const client = this.conn;
@@ -423,20 +441,24 @@ class RouterConnection {
         fn(value);
       };
       // The connection can end while a command runs (logout, router restart): don't wait for the timeout.
-      const lost = () => setImmediate(() => finish(reject, new Error('The connection to the router was closed')));
+      const lost = () => setImmediate(() => finish(reject, linkLost('The connection to the router was closed')));
       client.on('close', lost);
       // Never put the command in the message: it can hold a password.
       const timeout = setTimeout(() => {
-        if (stream) stream.destroy();
+        const silent = !parts.length && READS_ONLY.test(command);
         finish(reject, new Error('The router did not answer within 25 s'));
+        if (silent && this.conn === client) this.drop(); // most likely a dead connection: the next command makes a new one
+        else if (stream) stream.destroy();
       }, 25000);
 
       try {
         client.exec(command, (err, opened) => {
           if (err) {
             // SSH channel error — mark disconnected so next call reconnects
-            this.isConnected = false;
-            return finish(reject, err);
+            if (this.conn === client) this.isConnected = false;
+            const gone = /no response from server|not connected/i.test(err.message);
+            if (!gone) setTimeout(() => client.end(), 30000).unref(); // other commands may still be running on it
+            return finish(reject, gone ? linkLost('The connection to the router was closed') : err);
           }
           stream = opened;
           if (settled) { stream.destroy(); return; }
@@ -451,14 +473,14 @@ class RouterConnection {
           stream.on('data', (data) => { parts.push(data); });
           stream.stderr.on('data', (data) => { errors.push(data); });
         });
-      } catch (e) { this.isConnected = false; finish(reject, e); } // "Not connected"
+      } catch (e) { if (this.conn === client) this.isConnected = false; finish(reject, linkLost(`The connection to the router was closed (${e.message})`)); } // "Not connected"
     });
   }
 
   // Run a command and pass its output on as it arrives (terminal). Resolves to { stop } once
   // the router has accepted it; onClose fires exactly once when it has ended.
   async startStream(command, { answer, onData, onClose }) {
-    if (!this.isConnected) await this.connect();
+    await this.ready();
     return new Promise((resolve, reject) => {
       this.conn.exec(command, (err, stream) => {
         if (err) { this.isConnected = false; return reject(new Error('The router did not accept the command')); }
@@ -479,7 +501,7 @@ class RouterConnection {
 
   // Read a file from the router over SFTP (part of RouterOS's SSH service).
   async readFile(remotePath, maxBytes = 64 * 1024 * 1024) {
-    if (!this.isConnected) await this.connect();
+    await this.ready();
     return new Promise((resolve, reject) => {
       this.conn.sftp((err, sftp) => {
         if (err) return reject(new Error('The router refused the file transfer (SFTP over SSH)'));
@@ -494,6 +516,7 @@ class RouterConnection {
   }
 
   async close() {
+    this.ended = true; // logged out: nothing connects again by itself
     this.isConnected = false;
     this._connectPromise = null;
     if (this.conn) {
@@ -709,7 +732,7 @@ class RouterOSAPIClient {
           const problem = checkRouterIdentity('api-ssl', this.config, this.port, fp);
           if (problem) { sock.destroy(); return done(reject, new HostKeyError(problem)); }
         }
-        this.socket = sock;
+        this.socket = sock; sock.setKeepAlive(true, 15000);
         try { await this._login(); done(resolve); }
         catch (e) { sock.destroy(); done(reject, e); }
       });
@@ -721,8 +744,10 @@ class RouterOSAPIClient {
       });
       sock.on('error', (e) => done(reject, new Error(`RouterOS API: ${e.message}`)));
       sock.on('close', () => {
-        for (const req of this.pending.values()) req.reject(new Error('API connection closed'));
+        for (const req of this.pending.values()) { clearTimeout(req.timer); req.reject(linkLost('The connection to the router was closed')); }
         this.pending.clear();
+        done(reject, new Error('RouterOS API: the router closed the connection'));
+        if (this.onClose) this.onClose();
       });
     });
   }
@@ -756,9 +781,14 @@ class RouterOSAPIClient {
   }
 
   async _send(words) {
+    if (!this.socket || this.socket.destroyed) throw linkLost('The connection to the router was closed');
     const tag = String(this.tagSeq++);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(tag); reject(new Error(`API timeout: ${words[0]}`)); }, 25000);
+      const timer = setTimeout(() => {
+        const silent = !this.pending.get(tag)?.rows.length && words[0].endsWith('/print');
+        this.pending.delete(tag); reject(new Error('The router did not answer within 25 s'));
+        if (silent && this.socket) this.socket.destroy(); // most likely a dead connection: the next command makes a new one
+      }, 25000);
       this.pending.set(tag, { rows: [], resolve, reject, timer });
       this.socket.write(_apiEncSentence([...words, `.tag=${tag}`]));
     });
@@ -779,7 +809,8 @@ class RouterAPIConnection {
   async connect() {
     if (this._connectPromise) return this._connectPromise;
     this._connectPromise = (async () => {
-      this.client = new RouterOSAPIClient(this.config);
+      const client = this.client = new RouterOSAPIClient(this.config);
+      client.onClose = () => { if (this.client === client) this.isConnected = false; };
       try { await this.client.connect(); }
       catch (e) { this._connectPromise = null; this.hostFingerprint = this.client.fingerprint; throw e; }
       this.hostFingerprint = this.client.fingerprint;
@@ -789,21 +820,37 @@ class RouterAPIConnection {
     return this._connectPromise;
   }
 
+  drop() { const c = this.client; this.client = null; this.isConnected = false; if (c) c.close(); }
+  async ready() {
+    if (this.ended) throw linkLost('This login has ended');
+    if (this.isConnected && !stillMyAddress(this.localAddress)) this.drop();
+    if (!this.isConnected) await this.connect();
+  }
+  async send(words) {
+    await this.ready();
+    try { return await this.client.sendCommand(words); }
+    catch (e) {
+      if (!e.linkLost || this.ended || !words[0].endsWith('/print')) throw e;
+      await this.ready();
+      return this.client.sendCommand(words);
+    }
+  }
+
   async execute(cmd) { return legacyAwareExecute(this, cmd); }
   async executeConfirmed(cmd) { return this._executeRaw(cmd); }
   async readFile() { throw badInput('Downloading a file needs an SSH connection. Log in with SSH to download backups.'); }
 
   async _executeRaw(cmd) {
-    if (!this.isConnected) await this.connect();
+    await this.ready();
     this.lastActivity = Date.now();
     try {
       const put = /^:put \[(:len \[)?(\/[a-z0-9 /-]+?) (find|get)\b\s*([\s\S]*?)\](\])?$/.exec(cmd.trim());
       if (put && !!put[1] === !!put[5]) return await this._put(put);
       const echo = /^:put "([^"\\]*)"$/.exec(cmd.trim()); // "are you still there?"
-      if (echo) { await this.client.sendCommand(['/system/identity/print']); return echo[1]; }
+      if (echo) { await this.send(['/system/identity/print']); return echo[1]; }
       const counted = /^(\/[a-z0-9 /-]+?) print count-only$/.exec(cmd.trim());
       if (counted) {
-        const rows = await this.client.sendCommand(['/' + counted[1].slice(1).split(/[/ ]+/).join('/') + '/print', '=count-only=']);
+        const rows = await this.send(['/' + counted[1].slice(1).split(/[/ ]+/).join('/') + '/print', '=count-only=']);
         return (rows.flat().find(w => w.startsWith('=ret=')) || '=ret=0').slice(5);
       }
       const spec = _cliToApi(cmd.trim());
@@ -816,7 +863,7 @@ class RouterAPIConnection {
         const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static|run)$/, '/print');
         const qWords = [printPath, `=.proplist=${['.id', ...reKeys].join(',')}`];
         for (const [k, v] of Object.entries(spec.findQuery)) qWords.push(`?=${k}=${_apiBool(k, v)}`);
-        let found = await this.client.sendCommand(qWords);
+        let found = await this.send(qWords);
         for (const k of reKeys) {
           const re = new RegExp(spec.findRegex[k]);
           found = found.filter(row => { const w = row.find(x => x.startsWith(`=${k}=`)); return w ? re.test(w.slice(k.length + 2)) : false; });
@@ -824,7 +871,7 @@ class RouterAPIConnection {
         if (!found.length) return '';
         for (const row of found) {
           const idW = row.find(w => w.startsWith('=.id=')); if (!idW) continue;
-          await this.client.sendCommand([spec.path, `=.id=${idW.slice(5)}`, ...spec.setAfterFind.map(p => `=${p}`)]);
+          await this.send([spec.path, `=.id=${idW.slice(5)}`, ...spec.setAfterFind.map(p => `=${p}`)]);
         }
         return '';
       }
@@ -834,16 +881,16 @@ class RouterAPIConnection {
       if (numParam && !spec.path.endsWith('/print')) {
         const idx = parseInt(numParam.slice(9));
         const printPath = spec.path.replace(/\/(set|remove|enable|disable|unset|make-static|run)$/, '/print');
-        const found = await this.client.sendCommand([printPath, '=.proplist=.id']);
+        const found = await this.send([printPath, '=.proplist=.id']);
         if (idx >= found.length) return '';
         const idW = found[idx].find(w => w.startsWith('=.id=')); if (!idW) return '';
         const otherParams = spec.params.filter(p => !p.startsWith('=numbers='));
-        await this.client.sendCommand([spec.path, `=.id=${idW.slice(5)}`, ...otherParams]);
+        await this.send([spec.path, `=.id=${idW.slice(5)}`, ...otherParams]);
         return '';
       }
 
       // Direct command
-      const rows = await this.client.sendCommand([spec.path, ...spec.params]);
+      const rows = await this.send([spec.path, ...spec.params]);
       if (/\/ping$/.test(spec.path)) return _apiPingToText(rows);
       if (/\/traceroute$/.test(spec.path)) {
         // Every refresh sends the whole table again, numbered by .section; the last one counts.
@@ -867,20 +914,21 @@ class RouterAPIConnection {
     const path = '/' + menu.replace(/^\/+/, '').split(/[/ ]+/).filter(Boolean).join('/') + '/print';
     if (what === 'get') {
       const [id, prop] = _cliTokenize(rest);
-      const rows = await this.client.sendCommand([path, `?.id=${id}`]);
+      const rows = await this.send([path, `?.id=${id}`]);
       if (!rows.length) return 'no such item';
       const w = rows[0].find(x => x.startsWith(`=${prop}=`));
       return w ? w.slice(prop.length + 2) : '';
     }
     const { findQuery, findRegex } = _cliToApi(`${menu} print [find ${rest}]`);
     const words = [path, ...Object.entries(findQuery).map(([k, v]) => `?${k}=${_apiBool(k, v)}`)];
-    const rows = (await this.client.sendCommand(words)).filter(row => Object.entries(findRegex).every(([k, re]) => {
+    const rows = (await this.send(words)).filter(row => Object.entries(findRegex).every(([k, re]) => {
       const w = row.find(x => x.startsWith(`=${k}=`)); return w ? new RegExp(re).test(w.slice(k.length + 2)) : false;
     }));
     return len ? String(rows.length) : rows.map(row => (row.find(w => w.startsWith('=.id=')) || '').slice(5)).filter(Boolean).join(';');
   }
 
   async close() {
+    this.ended = true;
     this.isConnected = false; this._connectPromise = null;
     if (this.client) { try { this.client.close(); } catch {} this.client = null; }
   }
@@ -1121,13 +1169,12 @@ function rosWhere({ where = null, match = null, staticOnly = false } = {}, prefi
 async function rosPrint(conn, menu, { where = null, match = null, staticOnly = false, stats = false, props = null } = {}) {
   const pathStr = menu.trim().replace(/\s+/g, ' ');
   if (conn instanceof RouterAPIConnection) {
-    if (!conn.isConnected) await conn.connect();
     const words = ['/' + pathStr.replace(/^\/+/, '').split(/[\/ ]+/).join('/') + '/print'];
     if (stats) words.push('=stats=');
     if (props) words.push(`=.proplist=${props}`);
     if (where) for (const [k, v] of Object.entries(where)) words.push(`?${k}=${v}`);
     if (staticOnly || match) words.push('?dynamic=false'); // what XploBox matches on (its comments) is never dynamic
-    const rows = (await conn.client.sendCommand(words)).map(_apiRowToObject).map(legacyRenameRow);
+    const rows = (await conn.send(words)).map(_apiRowToObject).map(legacyRenameRow);
     return match ? rows.filter(r => Object.entries(match).every(([k, re]) => new RegExp(re).test(String(r[_normKey(k)] ?? '')))) : rows;
   }
   let cmd = `${pathStr} print${stats ? ' stats' : ''} terse${props ? ` proplist=${props}` : ''}`;
@@ -2815,7 +2862,7 @@ async function rosById(conn, menu, action, id, { check = null, params = '', step
     if (conn instanceof RouterAPIConnection) {
       if (!conn.isConnected) await conn.connect();
       const apiPath = '/' + pathStr.replace(/^\/+/, '').split(/[\/ ]+/).join('/') + '/print';
-      const rows = await conn.client.sendCommand([apiPath, `?.id=${safeId}`, `=.proplist=${check.prop}`]).catch(() => []);
+      const rows = await conn.send([apiPath, `?.id=${safeId}`, `=.proplist=${check.prop}`]).catch(() => []);
       const w = rows[0] && rows[0].find(x => x.startsWith(`=${check.prop}=`));
       current = rows.length ? (w ? w.slice(check.prop.length + 2) : '') : null;
     } else {
