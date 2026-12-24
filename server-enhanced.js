@@ -30,7 +30,7 @@ const { createInternetLines } = require('./lib/internet-lines.js');
 const { createVpnBackup } = require('./lib/vpn-backup.js');
 const { covers, officePolicies, officeNets, natProblems } = require('./lib/ipsec.js');
 const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
-const { MacConsole, localLinks } = require('./lib/mac-telnet.js');
+const { openConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
 const { createSafeUndo } = require('./lib/safe-undo.js');
 const { createBedtime } = require('./lib/bedtime.js');
@@ -942,18 +942,17 @@ class RouterMacConnection {
   }
   async connect() {
     if (this._connectPromise) return this._connectPromise;
-    const con = this._newConsole();
-    this._connectPromise = con.connect().then(() => {
+    this._connectPromise = this._open().then((con) => {
       this.console = con; this.isConnected = true; this.passwordAsked = con.passwordAsked;
       this.link = con.link; // the network card used: name, address, netmask, mac (kept up to date)
       con.onClose = () => { if (this.console === con) { this.isConnected = false; this.console = null; } };
     }).finally(() => { this._connectPromise = null; });
     return this._connectPromise;
   }
-  _newConsole() {
+  async _open(prepare) {
     const { host, username, password, legacyAlgorithms } = this.config;
     if (typeof password !== 'string') throw new Error('Invalid or expired session');
-    return new MacConsole({ mac: host, username, password, allowOldLogin: legacyAlgorithms });
+    return openConsole({ mac: host, username, password, allowOldLogin: legacyAlgorithms }, prepare);
   }
   get localAddress() { return this.link ? this.link.address : null; }
   async execute(cmd) { return legacyAwareExecute(this, cmd); }
@@ -974,10 +973,7 @@ class RouterMacConnection {
   async executeConfirmed(cmd) { return changeLog.watch(cmd, () => this._executeRaw(cmd, { answer: 'y' })); }
   async startStream(cmd, { answer, onData, onClose }) {
     // On its own connection: a long ping would keep every other screen waiting.
-    const con = this._newConsole();
-    this.live.add(con);
-    con.onClose = () => this.live.delete(con);
-    await con.connect();
+    const con = await this._open((c) => { this.live.add(c); c.onClose = () => this.live.delete(c); });
     const run = con.exec(cmd, { answer, onData, timeoutMs: 0 });
     run.catch(() => {}).then(() => { con.close(); onClose(); });
     return { stop: () => run.stop() };

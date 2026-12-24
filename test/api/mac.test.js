@@ -49,6 +49,12 @@ test('login: what is refused and why', async () => {
   } finally { mac.opts.oldLogin = false; }
 });
 
+test('login: the router forgets it halfway, XploBox tries once more by itself', async () => {
+  const usual = settings.silentMs; settings.silentMs = 300; mac.opts.forgetLate = mac.count.started + 1;
+  try { const before = mac.count.started, r = await macLogin(); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(mac.count.started, before + 2); assert.equal((await call('/api/interfaces', null, r.body.sessionId)).status, 200); I.endSession(r.body.sessionId); }
+  finally { settings.silentMs = usual; mac.opts.forgetLate = 0; }
+});
+
 test('every screen shows the same over MAC as over SSH', async () => {
   const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !/discover|health$|qr$|ai\/|audit|version|stream|problem-report/.test(p));
   assert.ok(paths.length > 30, `${paths.length} routes`);

@@ -1,6 +1,6 @@
 {
   "name": "xplobox",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "XploBox — Easy MikroTik Manager. Manages MikroTik/RouterOS devices (RB5009 and others) over SSH or the RouterOS API.",
   "main": "server-enhanced.js",
   "private": true,

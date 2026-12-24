@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
-const { MacConsole, settings, _test: T } = require('../../lib/mac-telnet.js');
+const { MacConsole, openConsole, settings, _test: T } = require('../../lib/mac-telnet.js');
 const { startMockRouter } = require('../mock-router.js');
 const { startMockMac, useMockMac } = require('../mock-mac.js');
 
@@ -82,6 +82,24 @@ test('wrong password, no such user, silent router, old login', async () => {
   assert.match(await old.con.exec('/system identity print'), /name:/); await old.close();
   assert.match((await connect({ oldLogin: true }, { allowOldLogin: true, password: 'x' })).error.message, /invalid user name/);
   assert.equal(T.hub.sessions.size, 0);
+});
+
+test('a login the router forgets halfway: one more try, but never after a wrong password', async () => {
+  const router = await startMockRouter({ port: 0 }), login = { username: 'admin', password: 'test' }, usual = settings.silentMs;
+  const go = async (opts, extra = {}) => {
+    const mac = await startMockMac(router, opts); useMockMac(settings, mac); settings.silentMs = 250; const tries = [];
+    try { const con = await openConsole({ mac: mac.mac, ...login, ...extra }, (c, n) => tries.push(n)); const said = await con.exec(':put "in"'); con.close(); return { said, tries, asked: mac.count.started }; }
+    catch (e) { return { error: e.message, tries, asked: mac.count.started }; } finally { await new Promise(r => setTimeout(r, 60)); mac.close(); }
+  };
+  try {
+    for (const opts of [{ forget: 1 }, { forgetLate: 1 }]) { const r = await go(opts); assert.deepEqual([r.said && r.said.trim(), r.tries, r.asked], ['in', [1, 2], 2], JSON.stringify(r)); }
+    const gone = await go({ forgetLate: 9 }); assert.match(gone.error, /did not finish the login in time/); assert.deepEqual([gone.tries, gone.asked], [[1, 2], 2]);
+    const wrong = await go({}, { password: 'nope' }); assert.match(wrong.error, /invalid user name/); assert.equal(wrong.asked, 1, 'a wrong password is sent once');
+    // Logging out while it is still trying ends it
+    const mac = await startMockMac(router, { forgetLate: 9 }); useMockMac(settings, mac); settings.silentMs = 5000; let first;
+    const p = openConsole({ mac: mac.mac, ...login }, (c) => { first ||= c; }).then(() => 'in', e => e.message); await new Promise(r => setTimeout(r, 150)); first.close(); assert.match(await p, /was lost/); assert.equal(mac.count.started, 1); mac.close();
+    assert.equal(T.hub.sessions.size, 0);
+  } finally { settings.silentMs = usual; await router.close(); }
 });
 
 test('a refused command is recognised even without an echo', async () => {

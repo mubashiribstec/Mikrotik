@@ -40,14 +40,15 @@ const cp = (t, d = Buffer.alloc(0)) => { const h = Buffer.alloc(9); MAGIC.copy(h
 /*
  * opts: user, password, oldLogin (RouterOS before 6.43), license / newPassword / defaults (first
  * login questions), silent (never answers), loss (every n-th packet in each direction is
- * dropped), twice (every packet is sent twice), color, noise (a log line in the middle).
+ * dropped), twice (every packet is sent twice), color, noise (a log line in the middle),
+ * forget / forgetLate (so many connections get no more answer, before or after the password).
  */
 function startMockMac(router, opts = {}) {
   const o = { mac: '48:A9:8A:00:00:01', user: 'admin', password: 'test', prompt: '[admin@MikroTik] > ', ...opts };
   const me = Buffer.from(o.mac.replace(/:/g, ''), 'hex');
   const sock = dgram.createSocket('udp4');
   const clients = new Map(), log = [], typed = [], ended = [];
-  const count = { in: 0, out: 0 };
+  const count = { in: 0, out: 0, started: 0 };
 
   function client(key, from, session, to) {
     const c = { state: 'new', in: 0, sent: 0, queue: [], waiting: null, line: '', name: '', columns: 80, ask: null };
@@ -141,10 +142,12 @@ function startMockMac(router, opts = {}) {
   sock.on('message', (msg, from) => {
     if (o.silent || (o.loss && ++count.in % o.loss === 0) || msg.length < 22 || !msg.subarray(8, 14).equals(me)) return;
     const session = msg.readUInt16BE(14), key = `${msg.subarray(2, 8).toString('hex')}/${session}`;
-    if (!clients.has(key)) { if (msg[1] !== 0) return; clients.set(key, client(key, Buffer.from(msg.subarray(2, 8)), session, from)); }
-    clients.get(key).packet(msg[1], msg.readUInt32BE(18), msg.subarray(22));
+    if (!clients.has(key)) { if (msg[1] !== 0) return; clients.set(key, client(key, Buffer.from(msg.subarray(2, 8)), session, from)); clients.get(key).number = ++count.started; }
+    const c = clients.get(key);
+    if (msg[1] !== 255 && ((c.number <= o.forget && c.pub) || (c.number <= o.forgetLate && c.state === 'console'))) return c.stop();
+    c.packet(msg[1], msg.readUInt32BE(18), msg.subarray(22));
   });
-  return new Promise(resolve => sock.bind(0, '127.0.0.1', () => resolve({ port: sock.address().port, mac: o.mac, opts: o, log, typed, ended, clients, close: () => { for (const c of clients.values()) c.stop(); sock.close(); } })));
+  return new Promise(resolve => sock.bind(0, '127.0.0.1', () => resolve({ port: sock.address().port, mac: o.mac, opts: o, log, typed, ended, clients, count, close: () => { for (const c of clients.values()) c.stop(); sock.close(); } })));
 }
 
 // Make lib/mac-telnet.js talk to the mock instead of the network.

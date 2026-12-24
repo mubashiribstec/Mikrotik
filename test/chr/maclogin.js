@@ -6,17 +6,29 @@
 'use strict';
 const { execFileSync } = require('child_process');
 const { Client } = require('ssh2');
-const { MacConsole } = require('../../lib/mac-telnet.js');
+const { MacConsole, openConsole, _test } = require('../../lib/mac-telnet.js');
 const mac = '52:54:00:00:00:03', sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const ip = (...a) => { try { execFileSync('ip', a, { stdio: 'ignore' }); } catch { /* already so */ } };
-// What went over the cable, without the contents: time, direction, type, counter, length.
-const KIND = { 0: 'start', 1: 'data', 2: 'ack', 255: 'end' }; let told = 0;
+// What went over the cable, without the contents: time, direction, type, counter, length, fields.
+const KIND = { 0: 'start', 1: 'data', 2: 'ack', 255: 'end' }; let told = 0, second = 0;
+// Logs in as XploBox does: when the router forgets the login halfway, once more. With a number: one try only.
 async function login(username, password, number) {
-  const con = new MacConsole({ mac, username, password }), t0 = Date.now(), seen = [], write = con._write, receive = con._receive;
-  if (number) con.session = number;
+  let show = () => {};
+  const watch = (con, n) => { if (n > 1) { second++; show(); } show = trace(con); };
+  let con;
+  try {
+    if (number) { con = new MacConsole({ mac, username, password }); con.session = number; await con.connect(); } else con = await openConsole({ mac, username, password }, watch);
+    con.close(); return '';
+  } catch (e) { if (con) con.close(); if (!number && !/invalid user/.test(e.message)) show(); return e.message; }
+}
+function trace(con) {
+  const t0 = Date.now(), seen = [], write = con._write, receive = con._receive;
   con._write = function (type, counter, body, link) { seen.push(`${Date.now() - t0}>${KIND[type]}:${counter}+${body ? body.length : 0}`); return write.call(this, type, counter, body, link); };
-  con._receive = function (p) { if (p.session === this.session) seen.push(`${Date.now() - t0}<${KIND[p.type]}:${p.counter}+${p.body.length}`); return receive.call(this, p); };
-  try { await con.connect(); return ''; } catch (e) { if (!number && !/invalid user/.test(e.message) && told++ < 5) console.log(`     ${e.message}: number ${con.session}, ${seen.slice(0, 24).join(' ')} … ${seen.slice(-6).join(' ')}`); return e.message; } finally { con.close(); }
+  con._receive = function (p) {
+    if (p.session === this.session && p.from.equals(this.target)) { const f = _test.readFields(p.body); seen.push(`${Date.now() - t0}<${KIND[p.type]}:${p.counter}+${p.body.length}${f.fields.map(x => `[${x.type}:${x.data.length}]`).join('')}${f.text.length ? `[text ${f.text.length}]` : ''}`); }
+    return receive.call(this, p);
+  };
+  return () => { if (told++ < 6) console.log(`     ${con.error && con.error.message}: number ${con.session}, ${con.state}, ${seen.join(' ').slice(0, 1500)}\n       it said last: ${JSON.stringify(con.text.slice(-300))}`); };
 }
 (async () => {
   ip('addr', 'add', '192.168.88.50/24', 'dev', 'xbtap0');
@@ -25,7 +37,8 @@ async function login(username, password, number) {
   // Is the router still there when it does not answer a MAC login? Printed, never an excuse: the login stays wrong.
   const alive = () => Promise.race([run(':put ("up " . [/system resource get uptime] . ", processor " . [/system resource get cpu-load] . "%, free memory " . [/system resource get free-memory])'), sleep(6000).then(() => 'no answer over SSH either')]).catch(e => e.message).then(t => t.trim());
   let bad = 0, asked = 0;
-  const tell = (name, answers, good) => { const wrong = answers.filter(a => !good(a)); bad += wrong.length + (answers.length ? 0 : 1); console.log(`${wrong.length || !answers.length ? 'FAIL' : 'ok  '} ${name}: ${answers.length} logins, ${wrong.length} wrong ${[...new Set(wrong)].join(' | ')}`); };
+  let before = 0;
+  const tell = (name, answers, good) => { const again = second - before; before = second; const wrong = answers.filter(a => !good(a)); bad += wrong.length + (answers.length ? 0 : 1); console.log(`${wrong.length || !answers.length ? 'FAIL' : 'ok  '} ${name}: ${answers.length} logins, ${wrong.length} wrong${again ? `, ${again} needed a second try` : ''} ${[...new Set(wrong)].join(' | ')}`); if (again > 2 + answers.length / 100) { bad++; console.log('FAIL that is too often'); } };
   const fine = (a) => a === '', refused = (a) => /invalid user name or password/.test(a);
   await run('/user add name=stay group=full password="Str0ng-pass-5"'); await sleep(2000);
   const wrong = []; for (let i = 0; i < 4; i++) wrong.push(await login(i % 2 ? 'stay' : 'nobody', 'wrong-pass')); // leaves warnings in the log

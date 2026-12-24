@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.1 (24 Dec 2026)
+
+### Fixed
+- **Login by MAC address: a second try by itself.** Under load a router can go silent in the middle of a login (5 times in about 80,000 logins in the test). XploBox notices after 7 seconds and logs in again with a new connection; until now you waited 20 seconds and got an error. A wrong password is still sent only once.
+
 ## 2.5.0 (24 Dec 2026)
 
 ### New
