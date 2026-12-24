@@ -183,7 +183,9 @@ async function recover() {
   const leaves = async (ip) => { assert.equal(await online(4000, ip), true, `no internet (${ip})`); return until('the router lists it', async () => (new RegExp(`src-address=${lan.replace(/\./g, '\\.')}.*?dst-address=${ip.replace(/\./g, '\\.')}.*?reply-dst-address=([\\d.]+)`).exec((await raw(`/ip firewall connection print detail without-paging where dst-address~"${ip}"`)).replace(/\s+/g, ' ')) || [])[1], 5000); };
   await step('load balancing on and off', async () => {
     await ok('/api/wan/apply-lb', { method: 'pcc', wans: [{ name: 'ether1' }, { name: 'ether2' }], healthCheck: true }); await until('internet', () => online());
-    const by = []; for (let n = 224; n < 234; n++) by.push(await leaves(`104.16.133.${n}`)); console.log('     10 connections left by', by.join(' ')); assert.equal(new Set(by).size, 2, 'both lines are used');
+    // In the first seconds everything still leaves by line 1, then it is one in two for each address. Ten connections on
+    // one line by chance happen about once in 170 runs, forty never.
+    const by = []; for (let n = 200; n < 240 && (by.length < 10 || new Set(by).size < 2); n++) by.push(await leaves(`104.16.133.${n}`)); console.log(`     ${by.length} connections left by`, by.join(' ')); assert.equal(new Set(by).size, 2, 'both lines are used');
     await ok('/api/wan/remove-lb', {}); assert.doesNotMatch(await raw('/export'), /xplobox-lb/); await until('internet', () => online());
   });
   await step('second line as backup, failure and return', async () => {
