@@ -1620,7 +1620,7 @@ const SCRIPT_TEMPLATES = {
   firewall_stats: {
     name: 'firewall_stats', label: 'Firewall counters to the log',
     description: 'Writes how often each firewall rule was used to the log',
-    source: `:foreach r in=[/ip firewall filter find] do={\n  :local c [/ip firewall filter get $r comment]\n  /log info ("rule \"" . $c . "\": " . [/ip firewall filter get $r packets] . " packets, " . [/ip firewall filter get $r bytes] . " bytes")\n}`,
+    source: `:foreach r in=[/ip firewall filter find] do={\n  :local c [/ip firewall filter get $r comment]\n  /log info ("rule \\"" . $c . "\\": " . [/ip firewall filter get $r packets] . " packets, " . [/ip firewall filter get $r bytes] . " bytes")\n}`,
   },
   dhcp_status: {
     name: 'dhcp_status', label: 'Count the devices',

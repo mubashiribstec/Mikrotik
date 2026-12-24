@@ -75,7 +75,7 @@ async function recover() {
   if (!sid || failed.includes('Quick Setup')) throw new Error('nothing else can work without Quick Setup');
   await step('every page answers', async () => {
     const src = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8'), bad = [];
-    for (const p of new Set([...src.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(x => !/discover|download|access-repair/.test(x)))) { const r = await call(p + (p.endsWith('test-domain') ? '?domain=example.com' : p.endsWith('/qr') ? '?text=x' : '')); if (r.status !== 200) bad.push(`${p} ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`); }
+    for (const p of new Set([...src.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(x => !/discover|download|access-repair|config\/compare/.test(x)))) { const r = await call(p + (p.endsWith('test-domain') ? '?domain=example.com' : p.endsWith('/qr') ? '?text=x' : '')); if (r.status !== 200) bad.push(`${p} ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`); }
     assert.deepEqual(bad, []);
     const d = (await ok('/api/dhcp-clients')).find(x => x.mac === MAC); assert.equal(d && d.ip, lan);
   });
@@ -227,7 +227,9 @@ async function recover() {
     await ok('/api/vpn/l2tp/toggle', { enabled: true, ipsecSecret: 'Shared-key-123' }); await ok('/api/vpn/l2tp/user/add', { name: 'ali', password: 'Str0ng-pass-2' });
     await ok('/api/vpn/l2tp/user/add', { name: 'left', password: 'Str0ng-pass-2' }); await ok('/api/vpn/ppp-secret/remove', { name: 'left' }); assert.ok(!JSON.stringify(await ok('/api/vpn/ppp-secrets')).includes('"left"'));
     await ok('/api/firewall/geo-block', { country: 'KP', block: true }); await ok('/api/firewall/geo-block', { country: 'KP', block: false });
-    await ok('/api/config/snapshot', {}); const b = await ok('/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' });
+    const copy = await ok('/api/config/snapshot', {}); assert.deepEqual((await ok(`/api/config/compare?from=${copy.id}`)).added, []); await ok('/api/ip-addresses/add', { address: '10.78.0.1/24', interface: 'ether4', comment: 'since the copy' });
+    const since = await ok(`/api/config/compare?from=${copy.id}`); assert.equal(since.added.length, 1, JSON.stringify(since).slice(0, 400)); assert.match(JSON.stringify(since.added), /10\.78\.0\.1/); const extra = (await ok('/api/ip-addresses')).find(a => a.address === '10.78.0.1/24'); await ok('/api/ip-addresses/remove', { id: extra.id, address: extra.address });
+    const b = await ok('/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' });
     const file = Buffer.from(await (await fetch(`${base}/api/backup/download?file=${encodeURIComponent(b.filename)}`, { headers: { 'x-session-id': sid } })).arrayBuffer()); console.log('     backup', b.filename, file.length, 'bytes, starts with', file.subarray(0, 4).toString('hex')); assert.ok(file.length > 2000 && !file.includes('Shared-key-123'));
     const text = JSON.stringify(await ok('/api/config/export')); assert.match(text, /xplobox-setup/); for (const secret of ['Shared-key-123', 'Str0ng-pass']) assert.ok(!text.includes(secret), `exported settings contain ${secret}`); assert.doesNotMatch(text, /private-key=/);
     await ok('/api/access/allowed-ip/add', { address: '192.168.88.0/24' }); await ok('/api/access/apply', { ports: [22, 8291], bruteForce: true, confirm: 'RESTRICT' }); await ok('/api/access/remove', {});
