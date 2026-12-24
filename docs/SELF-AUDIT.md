@@ -125,6 +125,7 @@ This time the question was not "does the feature work" but "what happens on a ba
 | Cutting the power while a file is written | The file was lost with everything in it. Files are now replaced in one step |
 | Logging in while the router restarts | Counted as wrong passwords: 15 minutes locked out |
 | One lost ping on a line with load balancing | The line was switched off. Tested on the virtual router, too |
+| Restarting the router while its first line is dead | RouterOS 7 starts its line checks only 5 minutes after a restart, so the backup line was not used until then. They start after 30 seconds now. The virtual router is restarted like this in the test |
 | A slow router with a screen open that refreshes itself | Questions piled up; four screens went blank at every refresh, and the DNS screen overwrote typed text |
 | Pressing every form's button with the values it starts with | Two could never work: routes (distance 0) and custom tasks. This is a test now |
 | Looking at the VPN picture for the README | A phone that had never connected was "active" and counted as connected, and there was no way to lock out a lost phone |

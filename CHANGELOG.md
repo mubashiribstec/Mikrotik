@@ -29,6 +29,7 @@
 - Removing an L2TP or PPTP user left them connected until they hung up. The connection now ends at once.
 - **Adding a route failed** with the values the form starts with.
 - **Load balancing switched a line off after a single lost ping.** It now needs two in a row.
+- **After a restart of a RouterOS 7 router, a dead line was not noticed for 5 minutes**, so there was no internet although a second line worked. It is checked after 30 seconds now. If you set up load balancing with an older version: open **WAN & Load Balance**, choose the same settings again and press **Apply** to get both.
 - A router that was switched off or restarting locked you out of XploBox for 15 minutes, as if you had typed wrong passwords.
 - The NAT form could make a rule that sends every website to the router itself. Such rules are refused now.
 - The DNS screen could overwrite what you were typing.

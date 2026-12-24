@@ -182,6 +182,9 @@ test('item 5: multi-WAN plan for RouterOS 7 (PCC)', () => {
   const nw = c.find(x => x.startsWith('/tool netwatch add host=1.1.1.1'));
   assert.match(nw, /down-script=":delay 13s; :if \(\[\/tool netwatch get \[find comment=\\"xplobox-lb-ether1-watch\\"\] status\] = \\"down\\"\) do=\{ \/ip route disable \[find comment=\\"xplobox-lb-ether1-default\\"\]; \/ip dhcp-client set \[find interface=\\"ether1\\"\] default-route-distance=250 \}"/);
   assert.match(nw, /up-script="\/ip route enable /);
+  // RouterOS 7 would wait 5 minutes after a restart before it looks at the lines
+  for (const w of ['ether1', 'ether3']) assert.ok(c.includes(`/tool netwatch set [find comment="xplobox-lb-${w}-watch"] startup-delay=30s`), w);
+  assert.ok(!X.buildMultiWanPlan({ method: 'failover', wans: [{ name: 'ether1' }, { name: 'ether3' }], healthCheck: true }, lbDet(6)).commands.some(x => /startup-delay/.test(x.cmd)), 'RouterOS 6 does not know it');
   assert.ok(c.includes('/ip route add dst-address=1.1.1.1/32 gateway=100.64.10.1 scope=10 comment="xplobox-lb-ether1-probe"'));
 });
 

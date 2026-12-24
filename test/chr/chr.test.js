@@ -276,6 +276,15 @@ async function recover() {
     assert.equal((await ok('/api/undo')).pending, null);
   });
   await step('new device alert, after the restart', () => joins('xbnew2', '02:00:00:00:00:52'));
+  await step('a restart while the first line is dead: the backup line', async () => {
+    await ok('/api/wan/apply-lb', { method: 'failover', wans: [{ name: 'ether1' }, { name: 'ether2' }], healthCheck: true }); if (!v6) assert.match(await raw(':put [/tool netwatch get [find comment="xplobox-lb-ether1-watch"] startup-delay]'), /^(00:00:30|30s)/);
+    host('ip', 'addr', 'del', '1.1.1.1/32', 'dev', 'lo'); host('ip', 'route', 'replace', 'blackhole', '1.1.1.1/32');
+    await raw(':execute "/system reboot"').catch(() => {}); await until('the restart', async () => !(await online(1000, '192.168.88.1', 22)), 40000); sid = null; await login(); let n = 1;
+    await until('the backup line takes over', async () => /^10\.0\.3\./.test(await leaves(`104.16.137.${n++}`)), 120000);
+    const up = (await raw(':put [/system resource get uptime]')).trim(); console.log(`     on the backup ${up} after the start`); assert.match(up, /^(00:0[0-3]:|[1-3]m|\d+s)/);
+    host('ip', 'route', 'del', 'blackhole', '1.1.1.1/32'); host('ip', 'addr', 'add', '1.1.1.1/32', 'dev', 'lo');
+    await until('the first line is used again', async () => /^10\.0\.2\./.test(await leaves(`104.16.138.${n++}`)), 90000); await ok('/api/wan/remove-lb', {}); await until('internet', () => online());
+  }, 330);
   const once = [...new Set(refused)]; console.log(`\n===== ${once.length} commands RouterOS refused =====`); for (const x of once) console.log(x);
   console.log(`\n${passed} passed, ${failed.length} failed${failed.length ? ': ' + failed.join(', ') : ''}`);
   process.exit(failed.length ? 1 : 0);

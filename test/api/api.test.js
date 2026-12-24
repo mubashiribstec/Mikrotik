@@ -333,9 +333,13 @@ test('item 5: multi-WAN apply / preview / rollback / remove against the mock', a
   const tagged = (menu) => (cfg[menu] || []).filter(x => /^xplobox-lb/.test(x.comment || '') || x.list === 'xplobox-lb-local');
   for (const m of ['/ip route', '/ip firewall mangle', '/tool netwatch', '/routing table', '/ip firewall address-list', '/ip firewall nat']) assert.equal(tagged(m).length, 0, m + ' left behind');
   assert.ok(cfg['/ip dhcp-client'].every(d => (d['default-route-distance'] || '1') === '1'));
-  // success
+  // success, also on a RouterOS 7 that does not know the start delay of a check yet
+  router.failOn.push(/startup-delay/);
+  r = await j('/api/wan/apply-lb', { method: 'POST', body }); router.failOn.length = 0;
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(tagged('/tool netwatch').length, 2);
   r = await j('/api/wan/apply-lb', { method: 'POST', body });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(tagged('/tool netwatch').every(n => n['startup-delay'] === '30s'), JSON.stringify(tagged('/tool netwatch')));
   assert.equal(tagged('/routing table').length, 2);
   // FastTrack ignores route marks, so balanced connections must be accepted before it
   const fr = cfg['/ip firewall filter'], ft = fr.findIndex(f => f.action === 'fasttrack-connection');

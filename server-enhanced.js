@@ -3962,6 +3962,9 @@ function buildMultiWanPlan(input, det) {
       const down = ifStillDown(watch, `/ip route disable ${sel}${client ? `; ${client} default-route-distance=250` : ''}`);
       const up = `/ip route enable ${sel}${client ? `; ${client} default-route-distance=${i + 1}` : ''}`;
       add(`/tool netwatch add host=${host} interval=10s timeout=2s down-script="${rosEscape(down)}" up-script="${rosEscape(up)}" comment="${watch}"`, `${w.name}: switch off when ${host} does not answer twice in a row`);
+      // RouterOS 7 starts such checks 5 minutes after the router was switched on: after a power cut
+      // nobody would notice a dead line until then. Older 7.x has no such setting, and no such wait.
+      if (v7) plan.push({ cmd: `/tool netwatch set [find comment="${watch}"] startup-delay=30s`, label: `${w.name}: check it soon after the router restarts`, optional: true });
     });
   }
   return { method, wans: wans.map(({ name, gateway, weight }) => ({ name, gateway, weight })), routerOs: det.version, notes, commands: plan };
@@ -3975,7 +3978,7 @@ async function runMultiWanCommands(conn, cmds) {
   const done = [];
   for (const c of cmds) {
     const out = await conn.execute(c.cmd);
-    if (rosError(out)) return { done, failed: { label: c.label, error: rosErrorLine(out) } };
+    if (rosError(out)) { if (c.optional) continue; return { done, failed: { label: c.label, error: rosErrorLine(out) } }; }
     done.push(c.label);
   }
   return { done, failed: null };
