@@ -21,6 +21,7 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
     }, ms);
   };
   const line = (port, on) => other.run(`/interface ${on ? 'enable' : 'disable'} ${port}`);
+  const told = async () => (await ok('/api/monitor')).events.filter(x => x.kind === 'vpn').map(x => x.text);
   const events = async () => (await office.raw('/log print where message~"^XploBox office VPN [0-9]+: [a-z]"')).replace(/^.*XploBox office VPN \d+: /gm, '').trim().split('\n').filter(Boolean);
   // Everything the feature touches, without counters and states that change by themselves.
   const MENUS = ['/ip ipsec peer', '/ip ipsec identity', '/ip ipsec policy', '/ip route', '/ip firewall nat', '/ip firewall filter', '/system script', '/system scheduler'];
@@ -52,6 +53,8 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
   await step('the line works but the other office can not be reached: the next tunnel', async () => {
     await line('ether2', true); await sleep(3000); await other.run('/ip firewall filter add chain=input dst-address=192.0.2.22 action=drop comment=dead place-before=0'); await other.raw('/ip ipsec active-peers kill-connections; /ip ipsec installed-sa flush');
     const s = await usedBy('three', 200000); console.log(`      back after ${s} s`); assert.ok(s < 120, `${s} s`); assert.deepEqual([await tunnel(), await fromOther()], [GOOD, true]);
+    // XploBox looks every 10 to 20 seconds: it can not know a tunnel that was used for less.
+    await until('the watcher in XploBox tells it', async () => (await told()).some(x => /now uses three \(Radio\)/.test(x)), 90000);
   }, () => other.run('/ip firewall filter remove [find comment=dead]'));
 
   await step('a tunnel chosen by hand', async () => {
@@ -92,7 +95,7 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
     await ok('/api/vpn-backup/auto', { id: 1, on: false }); await line('ether2', false); await sleep(40000); assert.equal(await active(), 'one'); assert.equal((await vpn()).working, false);
   }, () => line('ether2', true));
 
-  await step('the watcher in XploBox saw it all', async () => { const e = (await ok('/api/monitor')).events.filter(x => x.kind === 'vpn').map(x => x.text); console.log('     ', JSON.stringify(e)); for (const re of [/does not answer/, /now uses two \(Cable\)/, /now uses three \(Radio\)/, /works again/]) assert.match(e.join('\n'), re); });
+  await step('the watcher in XploBox saw it all', async () => { const e = await told(); console.log('     ', JSON.stringify(e)); for (const re of [/does not answer/, /now uses two \(Cable\)/, /now uses three \(Radio\)/, /works again/]) assert.match(e.join('\n'), re); });
 
   await step('removed: everything as before', async () => { await ok('/api/vpn-backup/remove', { id: 1 }); await sleep(1500); assert.equal(await picture(), was); await until('the old tunnel', () => reaches(), 60000); assert.deepEqual(await tunnel(), GOOD); });
 

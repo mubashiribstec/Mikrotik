@@ -25,6 +25,11 @@ test('curve: the same public keys as Node\'s own X25519', () => {
   assert.equal(T.multiply(T.ORDER, T.BASE), null);
 });
 
+test('the number of a connection does not come back soon', () => {
+  const numbers = Array.from({ length: 4000 }, () => new MacConsole({ mac: '48:A9:8A:00:00:01', username: 'a', password: 'b' }).session);
+  assert.equal(new Set(numbers).size, 4000); assert.ok(numbers.every(n => n > 0 && n < 65536));
+});
+
 test('packets: header and fields', () => {
   const from = Buffer.from('020000000099', 'hex'), to = Buffer.from('48a98a000001', 'hex');
   const p = T.packet({ type: 1, from, to, session: 0x1234, counter: 7, body: Buffer.concat([T.field(3, Buffer.from('admin')), Buffer.from('hi')]) });

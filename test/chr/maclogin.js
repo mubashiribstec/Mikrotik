@@ -9,9 +9,14 @@ const { Client } = require('ssh2');
 const { MacConsole } = require('../../lib/mac-telnet.js');
 const mac = '52:54:00:00:00:03', sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const ip = (...a) => { try { execFileSync('ip', a, { stdio: 'ignore' }); } catch { /* already so */ } };
-async function login(username, password) {
-  const con = new MacConsole({ mac, username, password });
-  try { await con.connect(); return ''; } catch (e) { return e.message; } finally { con.close(); }
+// What went over the cable, without the contents: time, direction, type, counter, length.
+const KIND = { 0: 'start', 1: 'data', 2: 'ack', 255: 'end' }; let told = 0;
+async function login(username, password, number) {
+  const con = new MacConsole({ mac, username, password }), t0 = Date.now(), seen = [], write = con._write, receive = con._receive;
+  if (number) con.session = number;
+  con._write = function (type, counter, body, link) { seen.push(`${Date.now() - t0}>${KIND[type]}:${counter}+${body ? body.length : 0}`); return write.call(this, type, counter, body, link); };
+  con._receive = function (p) { if (p.session === this.session) seen.push(`${Date.now() - t0}<${KIND[p.type]}:${p.counter}+${p.body.length}`); return receive.call(this, p); };
+  try { await con.connect(); return ''; } catch (e) { if (!number && !/invalid user/.test(e.message) && told++ < 5) console.log(`     ${e.message}: number ${con.session}, ${seen.slice(0, 24).join(' ')} … ${seen.slice(-6).join(' ')}`); return e.message; } finally { con.close(); }
 }
 (async () => {
   ip('addr', 'add', '192.168.88.50/24', 'dev', 'xbtap0');
@@ -25,6 +30,12 @@ async function login(username, password) {
   await run('/user add name=stay group=full password="Str0ng-pass-5"'); await sleep(2000);
   const wrong = []; for (let i = 0; i < 4; i++) wrong.push(await login(i % 2 ? 'stay' : 'nobody', 'wrong-pass')); // leaves warnings in the log
   tell('a wrong password is refused', wrong, refused);
+  // Does the router mind when the number of a connection comes back? Only printed: XploBox avoids it.
+  for (const pause of [0, 300, 1000, 3000, 10000]) {
+    const again = await Promise.all([1, 2, 3, 4].map(async (n) => { const number = 1000 * n + pause / 100; await login('stay', 'Str0ng-pass-5', number); await sleep(pause); const t = Date.now(); return `${await login('stay', 'Str0ng-pass-5', number) || 'fine'} (${Date.now() - t} ms)`; }));
+    console.log(`     the number of a connection that ended ${pause} ms ago: ${again.join(' | ')}`);
+  }
+  const both = await Promise.all([login('stay', 'Str0ng-pass-5', 999), sleep(30).then(() => login('stay', 'Str0ng-pass-5', 999))]); console.log(`     two connections with one number: ${both.map(x => x || 'fine').join(' | ')}`);
   const end = Date.now() + 60000, many = [];
   await Promise.all([1, 2, 3].map(async () => { while (Date.now() < end) many.push(await login('stay', 'Str0ng-pass-5')); }));
   tell('the right password', many, fine);
