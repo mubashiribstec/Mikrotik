@@ -22,7 +22,13 @@ async function lab(steps) {
   const ok = async (p, body, more) => { const r = await call(p, body, more); assert.equal(r.status, 200, `${p} ${r.status} ${JSON.stringify(r.body).slice(0, 500)}`); return r.body; };
   async function login(extra = {}) {
     sid = null; const L = { host: '127.0.0.1', port: 2222, username: 'admin', password: '', connectionType: 'ssh', ...extra };
-    let r = await call('/api/login', L); if (r.status === 409) r = await call('/api/login', { ...L, acceptFingerprint: r.body.hostKey.fingerprint });
+    let r; const end = Date.now() + 60000;
+    for (;;) {
+      r = await call('/api/login', L); if (r.status === 409) r = await call('/api/login', { ...L, acceptFingerprint: r.body.hostKey.fingerprint });
+      // Just after the start RouterOS sometimes closes the connection. XploBox says: try again in a minute.
+      if (!/may still be starting/.test(r.body.error || '') || Date.now() > end) break;
+      console.log('      still starting, once more'); await sleep(3000);
+    }
     assert.equal(r.status, 200, JSON.stringify(r.body)); sid = r.body.sessionId;
     const conn = mod._internals.connections.get(sid), name = conn._executeRaw ? '_executeRaw' : 'execute', real = conn[name].bind(conn);
     conn[name] = async (cmd, ...a) => { const o = await real(cmd, ...a); if (REFUSED.test(String(o).slice(0, 300)) && !/print/.test(cmd)) refused.push(`[${at}] ${cmd.slice(0, 300)}\n      → ${String(o).trim().slice(0, 200)}`); return o; };
