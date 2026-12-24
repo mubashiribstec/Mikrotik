@@ -11,15 +11,18 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
   const active = async (id = 1) => (await office.raw(`:put [/ip ipsec policy get [find comment="xplobox-vpn:${id}"] peer]`)).trim();
   // When it takes long, show what the other office thinks: its old tunnel may still be in the way.
   const usedBy = async (peer, ms = 150000) => {
-    const t = Date.now(); let shown = 0;
+    const t = Date.now(); let shown = 0, emptied = false;
     return until(`the VPN through ${peer}`, async () => {
       if ((await active()) === peer && reaches()) return true;
       const s = (Date.now() - t) / 1000;
       // Only its log: printing installed-sa at this moment hung the IPsec service of 7.16.2.
       if (s > 40 + shown * 30 && shown < 3) { shown++; console.log(`      after ${s.toFixed(0)} s the other office says:\n${(await other.raw('/log print where topics~"ipsec"')).trim().split('\n').slice(-12).map(l => `        ${l.trim()}`).join('\n')}`); }
+      // Stuck: does it still hold the policy of the old tunnel, and does it help to drop its connections? The step fails all the same: it took too long.
+      if (s > 100 && !emptied) { emptied = true; console.log(`      its policies: ${(await other.raw('/ip ipsec policy print terse')).trim()}\n      its peers: ${(await other.raw('/ip ipsec active-peers print terse')).trim()}`); await fresh(); console.log('      its connections were dropped by hand now'); }
       return false;
     }, ms);
   };
+  const fresh = () => other.raw('/ip ipsec active-peers kill-connections; /ip ipsec installed-sa flush');
   const line = (port, on) => other.run(`/interface ${on ? 'enable' : 'disable'} ${port}`);
   const told = async () => (await ok('/api/monitor')).events.filter(x => x.kind === 'vpn').map(x => x.text);
   const events = async () => (await office.raw('/log print where message~"^XploBox office VPN [0-9]+: [a-z]"')).replace(/^.*XploBox office VPN \d+: /gm, '').trim().split('\n').filter(Boolean);
@@ -51,7 +54,7 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
   });
 
   await step('the line works but the other office can not be reached: the next tunnel', async () => {
-    await line('ether2', true); await sleep(3000); await other.run('/ip firewall filter add chain=input dst-address=192.0.2.22 action=drop comment=dead place-before=0'); await other.raw('/ip ipsec active-peers kill-connections; /ip ipsec installed-sa flush');
+    await line('ether2', true); await sleep(3000); await other.run('/ip firewall filter add chain=input dst-address=192.0.2.22 action=drop comment=dead place-before=0'); await fresh();
     const s = await usedBy('three', 200000); console.log(`      back after ${s} s`); assert.ok(s < 120, `${s} s`); assert.deepEqual([await tunnel(), await fromOther()], [GOOD, true]);
     // XploBox looks every 10 to 20 seconds: it can not know a tunnel that was used for less.
     await until('the watcher in XploBox tells it', async () => (await told()).some(x => /now uses three \(Radio\)/.test(x)), 90000);
@@ -120,6 +123,8 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
     const old = await picture(), o = await ok('/api/vpn-backup'); console.log('     ', JSON.stringify(o.others), JSON.stringify(o.suggestion));
     assert.deepEqual(o.others, { scripts: ['vpn-failover', 'vpn-next'], sched: [{ name: 'vpn-failover', on: true, forgets: true }], watch: [] });
     const r = await ok('/api/vpn-backup/apply', { ...o.suggestion, every: 10, auto: true }); console.log('     ', r.message, JSON.stringify(r.warnings));
+    // The tunnel was made anew twice in the last seconds. RouterOS 7.16.2 once kept a rest of that in the other office, and refused every tunnel for minutes.
+    await fresh(); await until('the tunnel, made anew', () => reaches(), 60000);
     await line('ether2', false); const s = await usedBy('VPN2-Line2'); console.log(`      back after ${s} s`); assert.ok(s < 75, `${s} s`); assert.deepEqual(await tunnel(), GOOD);
     await line('ether2', true); await ok('/api/vpn-backup/remove', { id: 1 }); await sleep(1500); assert.equal(await picture(), old); await until('its tunnel again', () => reaches(), 60000);
   });

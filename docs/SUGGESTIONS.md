@@ -50,6 +50,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B27 | **Remove four server calls the page no longer uses** (`getMasquerade`, `toggleMasquerade`, `portForward`, `removeHotspotUser` in `API`) | "Never delete working code" | Low / trivial |
 | B28 | **Restore a copy from the settings history** with one click. Today it only compares: an `/export` can't simply be loaded over a running configuration, a backup can | Risk of a half-loaded configuration | Medium / high |
 | B29 | **Delete 17 old pictures in `screenshots/`** (4 MB, from version 0.4; no page shows them). The 11 the README shows are new and made by `npm run pictures` | "Never delete" without your word | Low / trivial |
+| B30 | **Say it when the other office refuses every tunnel**: today the VPN screen only says that it does not answer. The router's log knows the difference, and the page could name the remedy | None | Low / low |
 
 ## C. Items stopped with evidence (rule 5)
 

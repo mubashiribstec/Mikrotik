@@ -172,7 +172,7 @@ The checking is done by a script and a timer on the router, so it also works whi
 Good to know:
 
 - The other office's router needs every tunnel too: your address on each line, the key and the networks. **Add a tunnel** copies the settings of a tunnel that works, on this side only.
-- After a cut line, the other office also has to notice that the old tunnel is dead. In its IPsec **profile**, set DPD to 10 seconds and 3 failures; with long times there, the change can take minutes.
+- After a cut line, the other office also has to notice that the old tunnel is dead. In its IPsec **profile**, set DPD to 10 seconds and 3 failures; with long times there, the change can take minutes. If it still refuses every tunnel, try this on the other office's router: **IP → IPsec → Active Peers → Kill Connections**, then **Installed SAs → Flush**.
 - A switching script of your own is found and explained. If you let XploBox take over, yours is switched off, not deleted. A common mistake in such scripts: the timer has no `policy` right, so the router forgets the script's counters after every run and it never switches by itself.
 - Setting up needs a normal login (SSH or API). Switching also works over a MAC address connection.
 
