@@ -24,7 +24,7 @@ jobs:
   build:
     name: XploBox.exe and Setup
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
@@ -68,7 +68,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
       - name: Test Setup (install, upgrade while running, uninstall)
         if: ${{ !cancelled() }}
-        run: ./packaging/test-setup.ps1
+        timeout-minutes: 8
+        run: ./packaging/test-setup.ps1 -Rounds 5
       - name: Checksums and sizes
         run: |
           $lines = Get-Item build/XploBox.exe, build/XploBox-Setup.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
