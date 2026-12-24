@@ -115,7 +115,26 @@ Two real RouterOS routers joined by three internet lines and an IPsec tunnel (`t
 | A second set-up after a removal | Still showed the test results of the first |
 | Internet sharing off and on (only possible through the API) | Also switched on rules that the owner had switched off |
 
-## Windows build
+## Round 8: ready for daily use, 2.5.0 (24 Dec 2026)
+
+This time the question was not "does the feature work" but "what happens on a bad day": a restart in the middle of a change, a full disk, a slow router, a small screen, no mouse.
+
+| Tried | Found |
+|---|---|
+| Stopping XploBox while it changes a router | The change was cut off halfway. It is now finished first, and new ones are refused |
+| Cutting the power while a file is written | The file was lost with everything in it. Files are now replaced in one step |
+| Logging in while the router restarts | Counted as wrong passwords: 15 minutes locked out |
+| One lost ping on a line with load balancing | The line was switched off. Tested on the virtual router, too |
+| A slow router with a screen open that refreshes itself | Questions piled up; four screens went blank at every refresh, and the DNS screen overwrote typed text |
+| Pressing every form's button with the values it starts with | Two could never work: routes (distance 0) and custom tasks. This is a test now |
+| Looking at the VPN picture for the README | A phone that had never connected was "active" and counted as connected, and there was no way to lock out a lost phone |
+| A device's QR code for WireGuard | Never appeared: the request had no login in it |
+| A NAT rule without a port | Would have sent every website of every PC to the router |
+| The warning "Set a password in Users" | There was no such button |
+| Measuring every screen for contrast, text size, button size, names for screen readers, things only a mouse can do, and overflow | About 200 findings in the first run, 0 now. It is a test (`test/e2e/looks.e2e.js`), also with the forms opened |
+| Looking for failures nobody sees | Firewall, Hotspot and the home screen stayed empty without a word when the router refused. They say it now |
+| The example scripts and ready-made tasks | Several could never do what their text said. Each script example now runs on the virtual router |
+
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.
 

@@ -11,6 +11,7 @@ COPY server-enhanced.js build.js xplobox-api-integrated.html ./
 COPY lib ./lib
 COPY languages ./languages
 COPY assets/brand ./assets/brand
+COPY assets/fonts ./assets/fonts
 RUN node build.js && mkdir -p /data && chown node:node /data
 
 # Notification settings live here (router passwords are never stored)

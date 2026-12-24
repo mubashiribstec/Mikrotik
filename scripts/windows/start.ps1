@@ -13,9 +13,11 @@ if (Get-XploProcess) {
   New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
   $server = Join-Path $AppDir 'server-enhanced.js'
   if ($Foreground) { Push-Location $AppDir; try { & node $server } finally { Pop-Location }; return }
+  # stop.ps1 shows this to the running copy, which then finishes its work before it ends.
+  $env:XPLOBOX_INSTANCE = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
   $p = Start-Process -FilePath (Get-Command node).Source -ArgumentList "`"$server`"" -WorkingDirectory $AppDir `
          -WindowStyle Hidden -RedirectStandardOutput $LogFile -RedirectStandardError "$LogFile.err" -PassThru
-  Set-Content -Path $PidFile -Value $p.Id -Encoding ASCII
+  Set-Content -Path $PidFile -Value $p.Id, $env:XPLOBOX_INSTANCE, $s.PORT -Encoding ASCII
   $ok = $false
   for ($i = 0; $i -lt 30; $i++) {
     if (Test-XploHealth $s.PORT) { $ok = $true; break }

@@ -4,7 +4,7 @@
 
 XploBox is management software for MikroTik devices running RouterOS, like WinBox but easy. It connects to your MikroTik over SSH or the RouterOS API and changes the device's configuration for you. XploBox is not a router and does not route any traffic: your MikroTik does all of that. XploBox runs on your computer and you use it in a web browser on that computer (or, if you choose LAN mode, from your phone).
 
-![Home screen with health check](screenshots/02-dashboard.png)
+![Home screen with health check](screenshots/02-dashboard.jpg)
 
 ## What you can do
 
@@ -15,9 +15,10 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
 - **Internet per PC**: with two or more internet lines, choose for every PC which line it uses and which one takes over when that line fails. One click switches a PC to another line. The same works for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds, such as IPsec. [How it works](#internet-per-pc-details).
 - **Office VPN with automatic backup**: when two offices are linked by IPsec and this office has two or more internet lines, the router checks the other office and moves the VPN to the next line by itself. Set it up with a preview, test every tunnel, and switch by hand with one click. [How it works](#office-vpn-details).
-- **Internet quality and alerts**: see how well each internet line worked in the last day, week or month, test its speed, and get a Telegram message (or webhook) when a line or an office VPN fails, switches to the backup or comes back, or when an unknown device joins. [How it works](#alerts-quality-and-data-use-details).
+- **Internet quality and alerts**: see how well each internet line worked in the last day, week or month, test its speed, and get a Telegram message (or webhook) when a line or an office VPN fails, switches to the backup or comes back, when the router restarts or is overloaded, or when an unknown device joins. [How it works](#alerts-quality-and-data-use-details).
 - **Data use**: how much internet each device used today and this month, with an optional monthly limit that tells you or pauses the device.
 - **Bedtime**: no internet for one device between two times, on the days you choose. The router does it, so it also works when XploBox is closed.
+- **Settings history**: XploBox keeps a daily copy of the router's settings on this computer, without passwords, so "it worked yesterday" has an answer: you see exactly what changed since then.
 - **Safe undo**: after a risky change you have 5 minutes to press **Keep the change**. If you don't, or if the change locked you out, the router puts the old settings back by itself. [How it works](#safe-undo-details).
 - **Several routers in one window**: stay logged in to all your MikroTiks and switch with one click.
 - **English and Urdu** (Urdu for the everyday screens; not yet checked by a professional translator). Choose it on the login page or in Settings.
@@ -232,9 +233,11 @@ Everything is in one folder on this computer: `%APPDATA%\XploBox` (Windows progr
 | `notif-config.json` | Alert settings, with the Telegram bot token or webhook address **in plain text** |
 | `ai-config.json`, `ai-secret.key` | AI service and your key, encrypted ([how, and its limits](docs/AI.md#where-things-are-stored)) |
 | `routers/` | Per router: names and MAC addresses of known devices, data use (62 days, 24 months), line quality (31 days), speed tests and recent events |
+| `history/` | Settings history: copies of the router's settings as text, without passwords (the newest 60 per router) |
 | `snapshots/` | Copies of router settings saved before an AI change, without passwords |
 | `audit.log` | What was run in the terminal and by the AI assistant, with passwords replaced by `***` |
 | `changes.log` | The RouterOS commands behind every button (screen "What changed"), with passwords replaced by `***` |
+| `errors.log` | Errors of XploBox itself, with passwords removed. Never sent anywhere |
 | `config.json`, `running.json` | Windows program only: chosen port, and the copy that is running now |
 
 Router passwords, Wi-Fi passwords and VPN keys are not stored.
@@ -242,11 +245,10 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 ### What XploBox sends where
 
 - **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728) or a MAC connection (UDP port 20561, local network only), both not encrypted.
-- **To Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): the page loads the Inter and JetBrains Mono fonts if this computer is online, which tells Google your IP address. Offline, the page uses system fonts and works the same.
-- **To Telegram or your webhook**, only if you turn on notifications: alert texts (CPU, memory, internet lines, names and addresses of new devices, data limits). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
+- **To Telegram or your webhook**, only if you turn on notifications: alert texts (restarts, processor, memory, internet lines, names and addresses of new devices, data limits). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
 - **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. [Details](docs/AI.md#what-is-sent-and-what-is-not).
 - **Your MikroTik to Cloudflare** (`speed.cloudflare.com`), only when you press **Test speed**.
-- Nothing else: no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
+- Nothing else: the page loads nothing from the internet, and there are no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
 
 ## Troubleshooting
 
@@ -265,32 +267,33 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 | "Port 4444 is already in use" | The Windows program takes the next free port by itself. From source: install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
 | The Windows program stops answering | If you clicked inside its window, Windows pauses it while text is selected: click the window and press **Esc**. |
 | XploBox doesn't start | Windows program: read the message in its window. Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows from source: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
+| Something else doesn't work | **Settings → About · Help → Make a report**. It has no addresses or passwords in it. Read it, then send it to whoever helps you. |
 
 ## Screens
 
 <table>
 <tr>
-<td><img src="screenshots/01-login.png" width="420"/><br><sub>Login with router discovery</sub></td>
-<td><img src="screenshots/05-dhcp.png" width="420"/><br><sub>Devices: pause, rename, reserve</sub></td>
+<td><img src="screenshots/01-login.jpg" width="420"/><br><sub>Login with router discovery</sub></td>
+<td><img src="screenshots/05-dhcp.jpg" width="420"/><br><sub>Devices: pause, rename, reserve</sub></td>
 </tr>
 <tr>
-<td><img src="screenshots/26-internet-per-pc.png" width="420"/><br><sub>Internet per PC: line and backup</sub></td>
-<td><img src="screenshots/06-wan.png" width="420"/><br><sub>WAN and load balancing</sub></td>
+<td><img src="screenshots/26-internet-per-pc.jpg" width="420"/><br><sub>Internet per PC: line and backup</sub></td>
+<td><img src="screenshots/06-wan.jpg" width="420"/><br><sub>WAN and load balancing</sub></td>
 </tr>
 <tr>
-<td><img src="screenshots/27-office-vpn.png" width="420"/><br><sub>Office VPN: a backup tunnel per internet line</sub></td>
+<td><img src="screenshots/27-office-vpn.jpg" width="420"/><br><sub>Office VPN: a backup tunnel per internet line</sub></td>
 <td></td>
 </tr>
 <tr>
-<td><img src="screenshots/25-guest-network.png" width="420"/><br><sub>Guest network</sub></td>
-<td><img src="screenshots/03-firewall.png" width="420"/><br><sub>Firewall and site blocking</sub></td>
+<td><img src="screenshots/25-guest-network.jpg" width="420"/><br><sub>Guest network</sub></td>
+<td><img src="screenshots/03-firewall.jpg" width="420"/><br><sub>Firewall and site blocking</sub></td>
 </tr>
 <tr>
-<td><img src="screenshots/04-vpn.png" width="420"/><br><sub>VPN: WireGuard, L2TP, PPTP</sub></td>
-<td><img src="screenshots/24-settings.png" width="420"/><br><sub>Settings and RouterOS updates</sub></td>
+<td><img src="screenshots/04-vpn.jpg" width="420"/><br><sub>VPN: WireGuard, L2TP, PPTP</sub></td>
+<td><img src="screenshots/24-settings.jpg" width="420"/><br><sub>Settings and RouterOS updates</sub></td>
 </tr>
 <tr>
-<td><img src="screenshots/16-terminal.png" width="420"/><br><sub>RouterOS terminal</sub></td>
+<td><img src="screenshots/16-terminal.jpg" width="420"/><br><sub>RouterOS terminal</sub></td>
 </tr>
 </table>
 

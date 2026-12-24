@@ -1,6 +1,6 @@
 {
   "name": "xplobox",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "XploBox — Easy MikroTik Manager. Manages MikroTik/RouterOS devices (RB5009 and others) over SSH or the RouterOS API.",
   "main": "server-enhanced.js",
   "private": true,
@@ -8,11 +8,12 @@
     "start": "node server-enhanced.js",
     "dev": "node --watch server-enhanced.js",
     "build": "node build.js",
-    "test": "node --test test/unit/parse.test.js test/unit/terminal.test.js test/unit/contract.test.js test/unit/mac.test.js test/api/api.test.js test/api/ai.test.js test/api/launcher.test.js test/api/fuzz.test.js test/api/lines.test.js test/api/vpn.test.js test/api/vpn-backup.test.js test/api/mac.test.js test/api/features.test.js",
-    "test:e2e": "node --test test/e2e/screens.e2e.js test/e2e/mac.e2e.js test/e2e/features.e2e.js test/e2e/office-vpn.e2e.js",
+    "test": "node --test test/unit/parse.test.js test/unit/terminal.test.js test/unit/contract.test.js test/unit/mac.test.js test/api/api.test.js test/api/ai.test.js test/api/launcher.test.js test/api/fuzz.test.js test/api/lines.test.js test/api/vpn.test.js test/api/vpn-backup.test.js test/api/mac.test.js test/api/features.test.js test/api/production.test.js",
+    "test:e2e": "node --test test/e2e/screens.e2e.js test/e2e/mac.e2e.js test/e2e/features.e2e.js test/e2e/office-vpn.e2e.js test/e2e/looks.e2e.js",
     "lint": "node test/lint.js",
     "build:exe": "node packaging/build-exe.js",
-    "mock-router": "node test/mock-router.js"
+    "mock-router": "node test/mock-router.js",
+    "pictures": "node scripts/pictures.js"
   },
   "keywords": [
     "mikrotik",

@@ -6,6 +6,7 @@ Requires Node.js 20 or newer.
 npm install          # includes dev tools (ESLint, Playwright)
 npm run dev          # server with auto-restart on changes
 npm run mock-router  # a fake RB5009 on port 2222 (admin / test)
+npm run pictures     # makes the README pictures again after the page changed
 ```
 
 Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try every screen without a real MikroTik. The web page is rebuilt automatically when `xplobox-api-integrated.html` changes (or run `npm run build`).
@@ -17,7 +18,10 @@ Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try eve
 | `npm test` | Unit tests (parsers, escaping, plans) and API tests against the mock router, including the exact commands sent |
 | (part of `npm test`) `test/unit/contract.test.js` | Every request the page makes has a server route that reads every field it sends |
 | (part of `npm test`) `mac.test.js` (unit, api) | The MAC connection against `test/mock-mac.js`: keys compared with Node's own X25519, lost and repeated packets, every screen's data equal to SSH |
+| (part of `npm test`) `production.test.js` | Stopping during a change, damaged files, live updates, settings history, alerts of the router itself, the problem report |
 | `npm run test:e2e` | Playwright logs in through the login page and opens every screen in Simple and Expert mode on a desktop and a phone. Any page or console error fails. External hosts are blocked |
+| (part of `npm run test:e2e`) `looks.e2e.js` | Measures every screen, also with its forms open, on desktop, tablet and phone, light and dark, English and Urdu: contrast, text and button size, cut-off text, names for screen readers, things only a mouse can do |
+| (part of `npm run test:e2e`) `features.e2e.js` | Uses the features in the browser, and presses every form's button with the values it starts with |
 | `test/chr/` (GitHub Actions, `routeros.yml`) | The same server against **real RouterOS** in MikroTik's free virtual router (CHR), see below |
 | `npm run lint` | ESLint over the server, scripts, tests and the compiled `dist/app.js` (catches undefined variables in the page) |
 

@@ -19,6 +19,10 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `lib/safe-undo.js` | Timer on the router that takes a risky change back unless it is kept |
 | `lib/monitor.js`, `lib/router-store.js` | Watches lines, devices and data use in the background; what is remembered per router |
 | `lib/usage.js`, `lib/speed-test.js`, `lib/bedtime.js` | Data per device from the connection list; speed of one line; internet off at fixed hours |
+| `lib/settings-history.js` | Daily and "before a change" copies of `/export` in `history/`, and what differs between two of them |
+| `lib/live.js` | WebSocket: pushes what an open page shows when it changes |
+| `lib/lifecycle.js`, `lib/safe-file.js` | Stopping in order, `errors.log`; files written completely or not at all |
+| `lib/problem-report.js` | Text for a helper, without addresses, names and passwords |
 | `languages/*.json` | English text → other language. Numbers are written `#` |
 | `build.js` | Compiles the JSX ahead of time into `dist/` (no CDN, no in-browser Babel) |
 | `test/mock-router.js` | A fake RB5009 over SSH used by all tests |
@@ -42,7 +46,11 @@ Sessions are random 24-byte tokens sent in the `x-session-id` header (never in a
 
 The router password is only held in memory by the open connection; it is used again only to reconnect and to encrypt automatic safety backups. Error messages never contain the command that was sent (it can hold a password).
 
-WebSocket (`/ws`): the page opens the socket and sends `{"action":"auth","sessionId":…}` as the first message within a few seconds; a session id in the URL is refused. Host and Origin are checked like HTTP. Code 4001 means the session is gone, and the page stops reconnecting.
+WebSocket (`/ws`): the page opens the socket and sends `{"action":"auth","sessionId":…}` as the first message within a few seconds; a session id in the URL is refused. Host and Origin are checked like HTTP. Code 4001 means the session is gone, and the page stops reconnecting. A page subscribes to what it shows (`subscribe` / `unsubscribe`; the topics are listed where the server calls `createLive`); the server asks the router every 5 seconds only for topics somebody is looking at, never while the last question is still open, and sends only what changed. When the socket is down the page asks over HTTP.
+
+## Stopping and errors
+
+`createLifecycle` counts running changes. On SIGINT/SIGTERM, or `POST /api/stop` with the instance number of the running copy (Windows has no polite signal), new changes get 503, running ones get up to 8 seconds, then files are saved and logins end. The Docker and systemd limits are longer than that. Errors nobody caught go to `errors.log`.
 
 ## Reading from the router
 

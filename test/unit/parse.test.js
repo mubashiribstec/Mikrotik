@@ -180,7 +180,7 @@ test('item 5: multi-WAN plan for RouterOS 7 (PCC)', () => {
   assert.ok(!c.some(x => /out-interface=ether1 action=masquerade/.test(x)), 'ether1 already covered by WAN-list masquerade');
   // netwatch has real actions
   const nw = c.find(x => x.startsWith('/tool netwatch add host=1.1.1.1'));
-  assert.match(nw, /down-script="\/ip route disable \[find comment=\\"xplobox-lb-ether1-default\\"\]; \/ip dhcp-client set \[find interface=\\"ether1\\"\] default-route-distance=250"/);
+  assert.match(nw, /down-script=":delay 13s; :if \(\[\/tool netwatch get \[find comment=\\"xplobox-lb-ether1-watch\\"\] status\] = \\"down\\"\) do=\{ \/ip route disable \[find comment=\\"xplobox-lb-ether1-default\\"\]; \/ip dhcp-client set \[find interface=\\"ether1\\"\] default-route-distance=250 \}"/);
   assert.match(nw, /up-script="\/ip route enable /);
   assert.ok(c.includes('/ip route add dst-address=1.1.1.1/32 gateway=100.64.10.1 scope=10 comment="xplobox-lb-ether1-probe"'));
 });

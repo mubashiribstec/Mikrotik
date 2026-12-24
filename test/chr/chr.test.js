@@ -188,12 +188,20 @@ async function recover() {
   });
   await step('second line as backup, failure and return', async () => {
     await ok('/api/wan/apply-lb', { method: 'failover', wans: [{ name: 'ether1' }, { name: 'ether2' }], healthCheck: true }); await sleep(3000); assert.match(await leaves('104.16.134.229'), /^10\.0\.2\./);
+    // One lost ping (of one every 10 seconds) must not move the internet to the other line.
+    const watch = async () => /status="?down/.test(await raw('/tool netwatch print detail without-paging where comment="xplobox-lb-ether1-watch"')), off = async () => Number((await raw('/ip route print count-only where comment="xplobox-lb-ether1-probe"')).trim()) && /250/.test(await raw('/ip dhcp-client print detail without-paging where interface=ether1'));
+    let seen = false; for (let i = 0; i < 4 && !seen; i++) {
+      host('ip', 'addr', 'del', '1.1.1.1/32', 'dev', 'lo'); host('ip', 'route', 'replace', 'blackhole', '1.1.1.1/32'); const end = Date.now() + 8500; while (Date.now() < end) { await sleep(400); }
+      host('ip', 'route', 'del', 'blackhole', '1.1.1.1/32'); host('ip', 'addr', 'add', '1.1.1.1/32', 'dev', 'lo');
+      for (const stop = Date.now() + 16000; Date.now() < stop;) { seen = seen || await watch(); assert.ok(!(await off()), 'one lost ping switched the line off'); await sleep(700); }
+    }
+    assert.ok(seen, 'the lost ping was not seen');
     let t = Date.now(); host('ip', 'addr', 'del', '1.1.1.1/32', 'dev', 'lo'); host('ip', 'route', 'replace', 'blackhole', '1.1.1.1/32'); let n = 1;
     await until('the backup line takes over', async () => /^10\.0\.3\./.test(await leaves(`104.16.135.${n++}`)), 90000); console.log(`     on the backup after ${Math.round((Date.now() - t) / 1000)} s`);
     t = Date.now(); host('ip', 'route', 'del', 'blackhole', '1.1.1.1/32'); host('ip', 'addr', 'add', '1.1.1.1/32', 'dev', 'lo');
     await until('the first line is used again', async () => /^10\.0\.2\./.test(await leaves(`104.16.136.${n++}`)), 90000); console.log(`     back after ${Math.round((Date.now() - t) / 1000)} s`);
     await ok('/api/wan/remove-lb', {}); assert.doesNotMatch(await raw('/export'), /xplobox-lb/); await until('internet', () => online());
-  }, 240);
+  }, 330);
   await step('everything else that changes the router', async () => {
     const items = async (menu, name) => (await ok(menu)).find(x => x.name === name);
     await ok('/api/dns/static/add', { name: 'nas.lan', address: '192.168.88.9' }); await ok('/api/dns/static/remove', { id: (await items('/api/dns/static', 'nas.lan')).id, name: 'nas.lan' });
@@ -208,14 +216,35 @@ async function recover() {
     await ok('/api/netwatch/add', { host: '10.0.2.2', interval: '10s', upScript: ':log info "up name=x"' }); const nw = (await ok('/api/netwatch')).find(n => n.host === '10.0.2.2'); assert.equal(nw.upScript, ':log info "up name=x"');
     await ok('/api/nat/port-forward', { externalPort: 8080, internalIp: lan, internalPort: 80, protocol: 'tcp', comment: 'cam' });
     await ok('/api/dhcp/reserve', { mac: MAC, ip: '192.168.88.77' }); await ok('/api/devices/rename', { mac: MAC, name: 'Test PC' }); assert.equal((await ok('/api/dhcp-clients')).find(d => d.mac === MAC).hostname, 'Test PC');
-    if (!v6) await ok('/api/vpn/wireguard/create', { name: 'wg1', listenPort: 51820 });
+    if (!v6) {
+      await ok('/api/vpn/wireguard/create', { name: 'wg1', listenPort: 51820 });
+      const { publicKey } = await ok('/api/vpn/wireguard/generate-keys', {}); await ok('/api/vpn/peer/add', { name: 'Lost phone', allowedIps: '10.77.0.2/32', publicKey });
+      const phone = async () => (await ok('/api/vpn')).wireguard.peers.find(p => p.publicKey === publicKey);
+      let p = await phone(); assert.deepEqual([p.name, p.enabled, p.connected], ['Lost phone', true, false], 'never used, so not connected');
+      await ok('/api/vpn/peer/toggle', { publicKey, enabled: false }); p = await phone(); assert.equal(p.enabled, false); await ok('/api/vpn/peer/toggle', { publicKey, enabled: true }); p = await phone(); assert.equal(p.enabled, true);
+      await ok('/api/vpn/peer/remove', { publicKey }); assert.equal(await phone(), undefined);
+    }
     await ok('/api/vpn/l2tp/toggle', { enabled: true, ipsecSecret: 'Shared-key-123' }); await ok('/api/vpn/l2tp/user/add', { name: 'ali', password: 'Str0ng-pass-2' });
+    await ok('/api/vpn/l2tp/user/add', { name: 'left', password: 'Str0ng-pass-2' }); await ok('/api/vpn/ppp-secret/remove', { name: 'left' }); assert.ok(!JSON.stringify(await ok('/api/vpn/ppp-secrets')).includes('"left"'));
     await ok('/api/firewall/geo-block', { country: 'KP', block: true }); await ok('/api/firewall/geo-block', { country: 'KP', block: false });
     await ok('/api/config/snapshot', {}); const b = await ok('/api/backup/create', { name: 'xb1', password: 'Str0ng-pass-3' });
     const file = Buffer.from(await (await fetch(`${base}/api/backup/download?file=${encodeURIComponent(b.filename)}`, { headers: { 'x-session-id': sid } })).arrayBuffer()); console.log('     backup', b.filename, file.length, 'bytes, starts with', file.subarray(0, 4).toString('hex')); assert.ok(file.length > 2000 && !file.includes('Shared-key-123'));
     const text = JSON.stringify(await ok('/api/config/export')); assert.match(text, /xplobox-setup/); for (const secret of ['Shared-key-123', 'Str0ng-pass']) assert.ok(!text.includes(secret), `exported settings contain ${secret}`); assert.doesNotMatch(text, /private-key=/);
     await ok('/api/access/allowed-ip/add', { address: '192.168.88.0/24' }); await ok('/api/access/apply', { ports: [22, 8291], bruteForce: true, confirm: 'RESTRICT' }); await ok('/api/access/remove', {});
     await ok('/api/health-check'); await ok('/api/health-check/fix', { id: 'services' });
+  });
+  await step('the script examples do what they say', async () => {
+    const page = fs.readFileSync(path.join(__dirname, '../../xplobox-api-integrated.html'), 'utf8');
+    const examples = Object.values(new Function(`return (${/const SCRIPT_TEMPLATES = (\{[\s\S]*?\n\});/.exec(page)[1]})`)()); assert.ok(examples.length > 5);
+    const SAYS = { system_info: /CPU \d+%, free memory \d+ MB, up \d/, health_check: /The router is (fine|busy): CPU \d+%/, cleanup_logs: /The log was emptied by a script/, check_dns: /DNS (works: example\.com is \d|does not work)/, firewall_stats: /rule "[^"]*": \d+ packets, \d+ bytes/, dhcp_status: /Devices with an address: \d+/, vpn_check: /WireGuard devices connected: \d+/ };
+    for (const x of examples.filter(e => !(v6 && e.needs === 7))) {
+      await ok('/api/scripts/add', { name: x.name, source: x.source });
+      const { executionId } = await ok('/api/scripts/execute', { scriptName: x.name }), end = await until(`${x.name} to finish`, async () => { const r = await ok(`/api/scripts/${executionId}/output`); return r.status !== 'running' && r; });
+      assert.equal(end.status, 'done', `${x.name}: ${end.output}`); assert.ok(SAYS[x.name], `${x.name}: what does it say?`);
+      const line = await until(`${x.name} in the log`, async () => (SAYS[x.name].exec(await raw('/log print')) || [])[0], 10000); console.log(`     ${x.name}: ${line}`);
+      if (x.name === 'cleanup_logs') { assert.ok((await raw('/log print')).trim().split('\n').length < 12, 'the log is empty'); assert.doesNotMatch(await raw('/system logging action print terse where name=memory'), /memory-lines=1\b/); }
+      await ok('/api/scripts/remove', { name: x.name });
+    }
   });
   await step('guest network', async () => {
     const g = await ok('/api/guest'); console.log('     free ports', JSON.stringify(g.candidates.filter(p => p.usable).map(p => p.name)).slice(0, 200)); await ok('/api/guest/apply', { port: 'ether4' });

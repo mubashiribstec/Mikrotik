@@ -26,6 +26,7 @@ const ASSETS = [
   'node_modules/react/umd/react.production.min.js', 'node_modules/react-dom/umd/react-dom.production.min.js',
   'assets/brand/favicon.ico', 'assets/brand/xplobox-favicon-32.png', 'assets/brand/xplobox-apple-touch-icon-180.png',
   'assets/brand/xplobox-logo-transparent-1024.png', 'assets/brand/xplobox-icon-512.png',
+  'assets/fonts/inter.woff2', 'assets/fonts/jetbrains-mono.woff2',
 ];
 
 async function bundle() {
@@ -50,6 +51,7 @@ function licenses(inputs, nodeLicense) {
     const file = fs.readdirSync(at(d)).find(f => /^(licen[cs]e|copying)/i.test(f));
     parts.push(`${p.name} ${p.version} (${typeof p.license === 'string' ? p.license : 'see below'})\n\n${file ? fs.readFileSync(at(d, file), 'utf8') : `Licence text: ${(p.repository && p.repository.url) || p.homepage || 'not included by the package'}`}`);
   }
+  parts.push(fs.readFileSync(at('assets/fonts/OFL.txt'), 'utf8'));
   parts.push(`Node.js ${PIN.version}\n\n${nodeLicense}`);
   return parts.join(`\n\n${'='.repeat(78)}\n\n`);
 }

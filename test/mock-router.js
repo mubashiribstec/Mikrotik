@@ -129,7 +129,7 @@ function defaultConfig() {
       { name: 'read', policy: 'local,telnet,ssh,reboot,read,!write,!policy,test,winbox,password,web,sniff,!sensitive,api,romon,rest-api' },
     ],
     '/queue simple': [],
-    '/system scheduler': [],
+    '/system scheduler': [], '/system script': [], '/ip hotspot user': [],
     '/routing table': [{ name: 'main', _flags: 'D' }],
     '/tool netwatch': [],
     '/log': [
@@ -521,9 +521,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
         }
         let out = '';
         try { out = run(info.command); } catch (e) { out = `failure: mock error ${e.message}\n`; }
-        stream.write(out.replace(/\r?\n/g, '\r\n')); // like the real one
-        stream.exit(0);
-        stream.end();
+        const answer = () => { stream.write(out.replace(/\r?\n/g, '\r\n')); stream.exit(0); stream.end(); }; // like the real one
+        if (config._slow && config._slow.match.test(info.command)) setTimeout(answer, config._slow.ms); else answer();
       });
     }));
     client.on('error', () => {});

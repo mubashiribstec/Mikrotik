@@ -140,7 +140,14 @@ Environment=NODE_ENV=production
 ExecStart=$(command -v node) $APP_DIR/server-enhanced.js
 Restart=on-failure
 RestartSec=5
+# A change that is being made on a router is finished before XploBox stops.
+TimeoutStopSec=20
 NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target

@@ -41,7 +41,7 @@ test('login: what is refused and why', async () => {
   for (const host of ['192.168.88.1', '48:A9:8A', '01:00:5E:00:00:01', 'x"; /user']) assert.equal((await macLogin({ host })).status, 400, host);
   const other = await macLogin({ connectionType: 'ssh' }); assert.equal(other.status, 400); assert.match(other.body.error, /MAC address/);
   const wrong = await macLogin({ password: 'nope' }); assert.equal(wrong.status, 401); assert.match(wrong.body.error, /name or password/i);
-  const nobody = await macLogin({ host: '48-a9-8a-00-00-77' }); assert.equal(nobody.status, 401); assert.match(nobody.body.error, /No answer from 48:A9:8A:00:00:77.*LAN port/);
+  const nobody = await macLogin({ host: '48-a9-8a-00-00-77' }); assert.equal(nobody.status, 502); assert.match(nobody.body.error, /No answer from 48:A9:8A:00:00:77.*LAN port/);
   mac.opts.oldLogin = true;
   try {
     assert.match((await macLogin()).body.error, /Old RouterOS/);
@@ -50,7 +50,7 @@ test('login: what is refused and why', async () => {
 });
 
 test('every screen shows the same over MAC as over SSH', async () => {
-  const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !/discover|health$|qr$|ai\/|audit|version|stream/.test(p));
+  const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !/discover|health$|qr$|ai\/|audit|version|stream|problem-report/.test(p));
   assert.ok(paths.length > 30, `${paths.length} routes`);
   const clean = (v) => JSON.stringify(v, (k, x) => /^sessionHost$|^host$|^connectedVia$|time|stamp|uptime|date|^ts$|connection|session|latency|age|rate|bps/i.test(k) ? undefined : x);
   for (const p of paths) {

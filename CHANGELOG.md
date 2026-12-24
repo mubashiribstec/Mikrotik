@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.5.0 (24 Dec 2026)
+
+### New
+- **Settings history** (Backup screen): XploBox keeps one copy of the router's settings a day as text on this computer, without passwords, and shows what changed between two days. A copy is also made before every bigger change.
+- **Alert when the router restarted.** The alerts for a busy processor and full memory now also work without an open page, wait for three checks in a row, and say when it is over.
+- **Problem report** (Settings → About · Help): version, router model and the last errors, without addresses and passwords. It is not sent anywhere; you read it and decide who gets it.
+- **Switch off or remove a WireGuard device**, for example a lost phone. Until now that needed WinBox.
+- **New password** for every router account, also your own, on the Users screen.
+- The menu is grouped: Internet, Devices, Protection, Network, Router.
+- New screens for **scripts, IP addresses, routes, NAT and VLANs**. NAT rules are described in words, and rules the router made itself can't be removed by mistake.
+- Everything works with the keyboard, and every screen is measured for contrast, text size and button size on a phone, a tablet and a desktop.
+
+### Faster and calmer
+- The page is 5 times smaller to load, and it no longer uses Google Fonts: it loads nothing from the internet.
+- Live screens only ask the router for what you are looking at, wait for a slow router, and slow down in the background. The connection to the page comes back by itself.
+- DNS, Logs, Wi-Fi and Speed limits no longer flash empty every few seconds.
+
+### Safer
+- **Stopping XploBox** (Ctrl+C, `stop`, a service or Docker) lets a change that is being made finish first. A half-applied Quick Setup because the computer restarted can't happen that way any more.
+- Files are written completely or not at all; a damaged file is kept beside the new one.
+- Errors of XploBox itself are written to `errors.log`, without secrets.
+- Docker and the Linux service run with fewer rights.
+
+### Fixed
+- **The QR code of a WireGuard device never appeared.**
+- Every WireGuard device was shown as active and connected, also one that never connected. The VPN screen now shows when each device was last in contact.
+- Removing an L2TP or PPTP user left them connected until they hung up. The connection now ends at once.
+- **Adding a route failed** with the values the form starts with.
+- **Load balancing switched a line off after a single lost ping.** It now needs two in a row.
+- A router that was switched off or restarting locked you out of XploBox for 15 minutes, as if you had typed wrong passwords.
+- The NAT form could make a rule that sends every website to the router itself. Such rules are refused now.
+- The DNS screen could overwrite what you were typing.
+- Ready-made scripts that could never work were repaired or removed, and the "restart a dead port" task no longer restarts ports with nothing plugged in.
+- Failures that left a screen empty without a word now show a message.
+
 ## 2.4.0 (23 Dec 2026)
 
 ### New

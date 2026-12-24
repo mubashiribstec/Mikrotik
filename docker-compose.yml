@@ -13,6 +13,9 @@ services:
     volumes:
       - xplobox-data:/data
     restart: unless-stopped
+    stop_grace_period: 15s   # a change that is being made on a router is finished first
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     # "Find my MikroTik" listens for MikroTik broadcasts, which don't reach a container on the
     # default network. On Linux, replace the "ports:" section above with:
     #   network_mode: host

@@ -109,7 +109,7 @@ test('item 1: WebSocket auth is in the first message, never the URL', async () =
   const g = new WebSocket(wsUrl);
   const msgs = [];
   await new Promise((res, rej) => {
-    g.on('open', () => { g.send(JSON.stringify({ action: 'auth', sessionId: sid })); g.send(JSON.stringify({ action: 'subscribe', endpoint: '/api/system/stats' })); });
+    g.on('open', () => { g.send(JSON.stringify({ action: 'auth', sessionId: sid })); g.send(JSON.stringify({ action: 'subscribe', endpoint: '/api/wan-status' })); });
     g.on('message', (m) => { msgs.push(JSON.parse(m).type); if (msgs.length === 2) res(); });
     g.on('close', (c) => rej(new Error('closed ' + c)));
   });
@@ -606,6 +606,8 @@ const ENDPOINTS = [
   ['/api/bandwidth/queue/add', { name: 'q1', target: '192.168.88.50', down: '10M', up: '5M' }, ['name', 'target', 'down', 'up', 'priority']],
   ['/api/bandwidth/queue/remove', { name: 'q1' }, ['name']],
   ['/api/vpn/ppp-secret/remove', { name: 'nobody' }, ['name']],
+  ['/api/vpn/peer/toggle', { publicKey: 'B'.repeat(42) + 'A=', enabled: false }, ['publicKey', 'enabled']],
+  ['/api/vpn/peer/remove', { publicKey: 'B'.repeat(42) + 'A=' }, ['publicKey']],
   ['/api/dhcp/reserve', { mac: 'AA:BB:CC:00:00:02' }, ['mac', 'ip']],
   ['/api/scheduler/add', { name: 'task1', onEvent: ':log info "x"', startTime: '02:00:00', interval: '1d', comment: 'c' }, ['name', 'onEvent', 'startTime', 'interval', 'comment']],
   ['/api/scheduler/toggle', { name: 'task1', disabled: true }, ['name']],

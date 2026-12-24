@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const WebSocket = require('ws');
 const http = require('http');
 const https = require('https');
+const zlib = require('zlib');
 const { rateLimit } = require('express-rate-limit');
 const QRCode = require('qrcode');
 const { StringDecoder } = require('string_decoder');
@@ -14,6 +15,8 @@ const rosCommands = require('./lib/ros-commands.js');
 const rosSafety = require('./lib/ros-safety.js');
 const { createAuditLog } = require('./lib/audit-log.js');
 const { createChangeLog } = require('./lib/change-log.js');
+
+const APP_VERSION = require('./package.json').version;
 
 // ========== NOTIFICATION CONFIG ==========
 
@@ -32,33 +35,27 @@ const { createAccessRepair } = require('./lib/access-repair.js');
 const { createSafeUndo } = require('./lib/safe-undo.js');
 const { createBedtime } = require('./lib/bedtime.js');
 const { createSpeedTest } = require('./lib/speed-test.js');
+const { writePrivate, readJson } = require('./lib/safe-file.js');
 const { createRouterStore } = require('./lib/router-store.js');
 const { createMonitor } = require('./lib/monitor.js');
+const { createSettingsHistory, compare: compareSettings } = require('./lib/settings-history.js');
+const { createLive } = require('./lib/live.js');
+const { createLifecycle } = require('./lib/lifecycle.js');
+const { problemReport } = require('./lib/problem-report.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
 const changeLog = createChangeLog(DATA_DIR, { rosError: (o) => rosError(o), rosErrorLine: (o) => rosErrorLine(o), rosEscape: (v) => rosEscape(v) }); // the commands behind every button
+const lifecycle = createLifecycle({ dataDir: DATA_DIR, appDir: __dirname, version: APP_VERSION });
 let notifConfigCache = null;
 
 function loadNotifConfig() {
   if (notifConfigCache) return notifConfigCache;
-  try {
-    notifConfigCache = JSON.parse(fs.readFileSync(NOTIF_CONFIG_PATH, 'utf8'));
-  } catch {
-    notifConfigCache = {
-      type: 'none',
-      telegram: { token: '', chatId: '' },
-      webhook: { url: '' },
-      thresholds: { cpu: 90, memory: 95 },
-      events: { cpuHigh: true, memHigh: true, wanDown: true },
-    };
-  }
+  notifConfigCache = { type: 'none', telegram: { token: '', chatId: '' }, webhook: { url: '' }, thresholds: { cpu: 90, memory: 95 }, events: {}, ...readJson(NOTIF_CONFIG_PATH) };
   return notifConfigCache;
 }
 
 // Throws when the file can't be written: the caller reports it instead of claiming success.
 function saveNotifConfig(cfg) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(NOTIF_CONFIG_PATH, JSON.stringify(cfg, null, 2), { mode: 0o600 }); // holds a bot token
-  try { fs.chmodSync(NOTIF_CONFIG_PATH, 0o600); } catch {} // an older file may have been created 0644
+  writePrivate(NOTIF_CONFIG_PATH, JSON.stringify(cfg, null, 2)); // holds a bot token
   notifConfigCache = cfg;
 }
 
@@ -70,19 +67,14 @@ function saveNotifConfig(cfg) {
 const KNOWN_HOSTS_PATH = path.join(DATA_DIR, 'known-routers.json');
 let knownHostsCache = null;
 function loadKnownHosts() {
-  if (knownHostsCache) return knownHostsCache;
-  try { knownHostsCache = JSON.parse(fs.readFileSync(KNOWN_HOSTS_PATH, 'utf8')); }
-  catch { knownHostsCache = {}; }
-  if (!knownHostsCache || typeof knownHostsCache !== 'object' || Array.isArray(knownHostsCache)) knownHostsCache = {};
-  return knownHostsCache;
+  return (knownHostsCache ||= readJson(KNOWN_HOSTS_PATH) || {});
 }
 const pinKey = (kind, host, port) => `${kind}:${String(host).trim().toLowerCase()}:${port}`;
 function getPin(kind, host, port) { const p = loadKnownHosts()[pinKey(kind, host, port)]; return p && p.fingerprint || null; }
 function savePin(kind, host, port, fingerprint) {
   const all = loadKnownHosts();
   all[pinKey(kind, host, port)] = { fingerprint, trustedAt: new Date().toISOString() };
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(KNOWN_HOSTS_PATH, JSON.stringify(all, null, 2), { mode: 0o600 });
+  writePrivate(KNOWN_HOSTS_PATH, JSON.stringify(all, null, 2));
 }
 // OpenSSH-style fingerprint: "SHA256:" + unpadded base64 of the SHA-256 of the key blob.
 const sshFingerprint = (keyBlob) => 'SHA256:' + crypto.createHash('sha256').update(keyBlob).digest('base64').replace(/=+$/, '');
@@ -198,9 +190,6 @@ async function sendNotification(msg) {
   }
 }
 
-// Cooldown per alert type (global — avoids duplicate alerts across sessions)
-const alertCooldowns = new Map(); // alertType → lastSentMs
-
 // Escape a value for embedding inside a RouterOS double-quoted string.
 // Prevents breaking out of "..." via quotes or backslash.
 // Also escapes $ (variable substitution), ? (console help) and control characters, so a
@@ -289,6 +278,7 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(lifecycle.middleware);
 app.use(express.json({ limit: '2mb' }));
 // Express 5 leaves req.body undefined when there is no body; handlers destructure it.
 app.use((req, res, next) => { if (req.body === undefined || req.body === null) req.body = {}; next(); });
@@ -1003,7 +993,7 @@ const isMac = (conn) => conn instanceof RouterMacConnection;
 // matter what (a dashboard left open polls forever, so idle alone never ends it).
 const SESSION_IDLE_MS = Math.max(5, parseInt(process.env.XPLOBOX_SESSION_IDLE_MIN, 10) || 120) * 60 * 1000;
 const SESSION_MAX_MS = Math.max(1, parseFloat(process.env.XPLOBOX_SESSION_MAX_HOURS) || 12) * 3600 * 1000;
-let monitor = null; // set further down, once everything it needs exists
+let monitor = null, live = null; // set further down, once everything they need exists
 function sessionExpired(s, now = Date.now()) { return now - s.createdAt > SESSION_MAX_MS || now - s.lastActivity > SESSION_IDLE_MS; }
 
 // Ends a session everywhere: router connection closed, router password wiped from memory,
@@ -1019,13 +1009,7 @@ function endSession(sessionId, reason = 'Logged out') {
   connections.delete(sessionId);
   trafficHistory.delete(sessionId);
   statsHistory.delete(sessionId);
-  configSnapshots.delete(sessionId);
-  const sockets = typeof wsClients !== 'undefined' && wsClients.get(sessionId);
-  if (sockets) {
-    for (const ws of [...sockets]) { try { ws.close(4001, reason); } catch {} }
-    wsClients.delete(sessionId);
-  }
-  if (typeof wsManager !== 'undefined' && wsManager) wsManager.subscriptions.delete(sessionId);
+  if (live) live.end(sessionId, reason);
 }
 
 function getConnection(sessionId) {
@@ -1341,6 +1325,14 @@ function parseSize(v) {
   return Math.round(parseFloat(m[1]) * mult);
 }
 
+// "1w2d03:04:05", "1d2h3m4s" or "03:04:05" → seconds, or 0 when it can't be read
+function uptimeSeconds(text) {
+  const t = String(text || ''), clock = /(\d+):(\d+):(\d+)$/.exec(t);
+  let n = clock ? clock[1] * 3600 + clock[2] * 60 + Number(clock[3]) : 0;
+  for (const [, v, u] of t.matchAll(/(\d+)([wdhms])/g)) n += v * { w: 604800, d: 86400, h: 3600, m: 60, s: 1 }[u];
+  return n;
+}
+
 async function fetchSystemStats(conn, sessionId = null) {
   const output = await conn.execute('/system resource print');
   const kv = parseRouterOSKeyValue(output)[0] || {};
@@ -1650,6 +1642,8 @@ async function fetchVpn(conn) {
           rx: toCount(p.rx),
           tx: toCount(p.tx),
           enabled: !truthy(p.disabled),
+          // A device that is in use says hello every two minutes. WireGuard has no "connected" of its own.
+          connected: !truthy(p.disabled) && /\d/.test(p.last_handshake || '') && uptimeSeconds(p.last_handshake) <= 180,
           endpoint: host ? `${host}:${p.current_endpoint_port || p.endpoint_port || '51820'}` : '',
         };
       }),
@@ -1695,8 +1689,6 @@ async function fetchLogs(conn) {
 const trafficHistory = new Map();
 // CPU/memory history per session (28 points for sparklines)
 const statsHistory = new Map();
-// Config snapshots per session (max 10)
-const configSnapshots = new Map();
 
 async function fetchTraffic(sessionId, conn) {
   const ifaces = await printRows(conn, '/interface', { stats: true });
@@ -1767,6 +1759,7 @@ async function fetchTraffic(sessionId, conn) {
   return { rx: hist.rx, tx: hist.tx, perIface: perIfaceOut };
 }
 
+const WRONG_PASSWORD = /authentication|auth fail|cannot log in|invalid user name or password|login failure/i;
 // Turn low-level connection errors into advice a non-technical user can act on.
 function friendlyConnectError(err, { host, port, useApi, apiSsl, legacyAlgorithms, byMac }) {
   const m = String(err && err.message || err);
@@ -1780,7 +1773,7 @@ function friendlyConnectError(err, { host, port, useApi, apiSsl, legacyAlgorithm
   if (apiSsl && /no certificate|SSL|TLS|alert|wrong version/i.test(m)) {
     return `API-SSL on ${host} did not complete a secure connection. The router needs a certificate assigned to the api-ssl service (IP → Services → api-ssl). Use SSH if unsure.`;
   }
-  if (/authentication|auth fail|cannot log in|invalid user name or password|login failure/i.test(m)) return 'Wrong username or password.';
+  if (WRONG_PASSWORD.test(m)) return 'Wrong username or password.';
   if (/ECONNREFUSED/i.test(m)) return `${host} refused the connection. Check that ${via} is enabled on the MikroTik (IP → Services).`;
   if (/ETIMEDOUT|timed? ?out|EHOSTUNREACH|ENETUNREACH/i.test(m)) return `No answer from ${host}. Check the address and that this computer is on the same network as the MikroTik.`;
   if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return `Cannot find "${host}". Use the router's IP address, e.g. 192.168.88.1.`;
@@ -1893,7 +1886,10 @@ function targetLockedFor(key) {
   return TARGET_FAIL_WINDOW - (now - list[0]);
 }
 
-app.post('/api/login', loginLimiter, async (req, res) => {
+// All attempts, also those that never reach a password check: XploBox is not a tool to search a network with.
+const connectLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: Math.max(60, (parseInt(process.env.XPLOBOX_API_RATE_LIMIT, 10) || 600) / 10), message: { error: 'Too many connection attempts. Please wait a few minutes and try again.' }, standardHeaders: true, legacyHeaders: false });
+
+app.post('/api/login', connectLimiter, loginLimiter, async (req, res) => {
   try {
     const { port = 22, username, connectionType = 'ssh', apiPort = 8728 } = req.body || {};
     let { host, password } = req.body || {};
@@ -1961,8 +1957,11 @@ app.post('/api/login', loginLimiter, async (req, res) => {
           hostKey: h,
         });
       }
-      if (!(byMac && (err.noAnswer || err.oldLogin))) noteTargetFailure(targetKey); // nobody was asked for a password
-      return res.status(401).json({ error: friendlyConnectError(err, { host, port: pinPort, useApi, apiSsl, byMac, legacyAlgorithms: config.legacyAlgorithms }) });
+      // Only a refused password counts towards the lock. A router that is switched off or restarting
+      // must not lock its owner out for 15 minutes.
+      const refused = WRONG_PASSWORD.test(String(err.message)) || err.level === 'client-authentication';
+      if (refused) noteTargetFailure(targetKey);
+      return res.status(refused ? 401 : 502).json({ error: friendlyConnectError(err, { host, port: pinPort, useApi, apiSsl, byMac, legacyAlgorithms: config.legacyAlgorithms }) });
     }
 
     // Login worked: remember the key the user accepted, and stop honouring the one-time
@@ -2233,12 +2232,20 @@ app.get('/api/nat', setupGuard(async (req, res, conn) => {
     id: r.id || '', chain: r.chain || '', action: r.action || '', protocol: r.protocol || '',
     srcAddress: r.src_address || '', dstAddress: r.dst_address || '', dstPort: r.dst_port || '',
     toAddresses: r.to_addresses || '', toPort: r.to_ports || '', inInterface: r.in_interface || '',
-    outInterface: r.out_interface || '', disabled: !!r.disabled, comment: r.comment || '',
+    outInterface: r.out_interface || '', inList: r.in_interface_list || '', outList: r.out_interface_list || '',
+    disabled: !!r.disabled, dynamic: !!r.dynamic, comment: r.comment || '',
   })));
 }));
 
 app.post('/api/nat/add', setupGuard(async (req, res, conn) => {
-  const { chain, action, protocol, srcAddress, dstAddress, dstPort, toAddresses, toPort, inInterface, comment } = req.body;
+  const { chain, action, protocol, srcAddress, dstAddress, dstPort, toAddresses, toPort, inInterface, outInterface, comment } = req.body;
+  if (['masquerade', 'src-nat'].includes(action) && chain !== 'srcnat') throw badInput(`${action} works in the chain srcnat only`);
+  if (['dst-nat', 'redirect'].includes(action)) {
+    if (chain !== 'dstnat') throw badInput(`${action} works in the chain dstnat only`);
+    // Without this, every website a device opens would end up at the router or at one device.
+    if (!dstPort && !dstAddress && !(action === 'dst-nat' && inInterface)) throw badInput(`Give a port. Without one, ${action} would catch all traffic, and the internet stops for everybody`);
+    if (action === 'dst-nat' && !toAddresses && !toPort) throw badInput('Give the address of the device this goes to');
+  }
   let cmd = `/ip firewall nat add chain=${V.oneOf(chain, ['srcnat', 'dstnat'], 'Chain')} action=${V.oneOf(action, ['masquerade', 'src-nat', 'dst-nat', 'netmap', 'redirect', 'accept'], 'Action')}`;
   if (protocol)    cmd += ` protocol=${V.oneOf(protocol, ['tcp', 'udp', 'icmp'], 'Protocol')}`;
   if (srcAddress)  cmd += ` src-address=${V.addrOrRange(srcAddress, 'Source address')}`;
@@ -2248,6 +2255,7 @@ app.post('/api/nat/add', setupGuard(async (req, res, conn) => {
   if (toAddresses) cmd += ` to-addresses=${V.addrOrRange(toAddresses, 'To address')}`;
   if (toPort)      cmd += ` to-ports=${V.portList(toPort, 'To port')}`;
   if (inInterface) cmd += ` in-interface=${V.name(inInterface, 'In interface')}`;
+  if (outInterface) cmd += ` out-interface=${V.name(outInterface, 'Out interface')}`;
   if (comment)     cmd += ` comment=${V.text(comment, 'Comment')}`;
   await rosRun(conn, cmd, 'Add NAT rule');
   res.json({ success: true, message: 'NAT rule added' });
@@ -2556,13 +2564,18 @@ app.post('/api/dns/safe-search', setupGuard(async (req, res, conn) => {
   res.json({ success: true, enabled });
 }));
 
-const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return '0.0.0'; } })();
 
 // Public liveness check: deliberately no version number (don't help anyone fingerprint it).
 // The packaged program asks with its own random id to tell its running copy from any other server.
-let instanceId = null;
+let instanceId = process.env.XPLOBOX_INSTANCE || null;
+const isOwner = (req) => !!instanceId && req.headers['x-xplobox-instance'] === instanceId;
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString(), ...(instanceId && req.headers['x-xplobox-instance'] === instanceId ? { instance: true } : {}) });
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), ...(isOwner(req) ? { instance: true } : {}) });
+});
+// `XploBox --stop` and stop.bat: Windows has no polite way to end a program from outside.
+app.post('/api/stop', (req, res) => {
+  if (!isOwner(req)) return res.status(404).json({ error: 'Unknown API endpoint' });
+  res.json({ stopping: true }); lifecycle.stop();
 });
 
 app.get('/api/app-info', (req, res) => {
@@ -2570,6 +2583,15 @@ app.get('/api/app-info', (req, res) => {
   if (!sid || !sessions.has(sid)) return res.status(401).json({ error: 'Invalid session' });
   res.json({ app: 'XploBox', version: APP_VERSION });
 });
+
+// What to send when something doesn't work: see lib/problem-report.js. Shown to the user, sent nowhere.
+app.get('/api/problem-report', setupGuard(async (req, res, conn, session) => {
+  const [r, ident] = await Promise.all([conn.execute('/system resource print'), conn.execute('/system identity print')].map(p => p.then(t => parseRouterOSKeyValue(t)[0] || {}, () => ({}))));
+  res.json({ text: problemReport({
+    version: APP_VERSION, packaged, uptimeSeconds: process.uptime(), errors: lifecycle.errors(), changes: changeLog.list({ router: session.host, limit: 200 }),
+    router: { model: r.board_name, version: r.version, architecture: r.architecture_name, connection: session.connectionType }, known: [session.host, session.username.length > 3 && session.username !== 'admin' ? session.username : '', ident.name],
+  }) });
+}));
 
 // ========== ROUTEROS UPDATES ==========
 
@@ -2761,8 +2783,9 @@ app.post('/api/users/set-password', setupGuard(async (req, res, conn, session) =
   const count = await conn.execute(`:put [:len [/user find name="${n}"]]`);
   if (!(parseInt(count, 10) > 0)) throw badInput(`No user named "${n}"`);
   await rosRun(conn, `/user set [find name="${n}"] password=${pw}`, 'Set password');
-  // Our own account: keep the in-memory login in step so reconnects still work.
-  if (session && n === session.username && conn.config) conn.config.password = String(password);
+  // Logins of XploBox with this account: keep them in step, so that they can reconnect.
+  const watched = monitor && monitor.of(req.headers['x-session-id']);
+  for (const c of [...connections.values(), watched && watched.own]) if (c && c.config && c.config.password !== null && c.config.host === conn.config.host && c.config.username === n) c.config.password = String(password);
   res.json({ success: true, message: `Password updated for ${n}` });
 }));
 
@@ -2801,6 +2824,7 @@ function sendError(res, err) {
   const msg = String(err && err.message || err);
   if (/Invalid or expired session/.test(msg)) return res.status(401).json({ error: msg });
   if (err && Number.isInteger(err.status) && ((err.status >= 400 && err.status < 500) || err.status === 502)) return res.status(err.status).json({ error: msg });
+  if (lifecycle.isBug(err)) { lifecycle.logError('request', err); return res.status(500).json({ error: `Something went wrong inside XploBox (${msg}). Look at the router before you try again.` }); }
   return res.status(500).json({ error: msg });
 }
 function badInput(message) { const e = new Error(message); e.status = 400; return e; }
@@ -3477,6 +3501,27 @@ app.post('/api/vpn/peer/add', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
+// One WireGuard device, found by its public key: switched off for a while, or removed for good
+// (a lost phone). It must still be the device the user saw.
+const wireguardPeer = async (conn, publicKey) => {
+  if (typeof publicKey !== 'string' || !WG_KEY_RE.test(publicKey)) throw badInput('The device was not recognised. Reload the list.');
+  const p = (await rosPrint(conn, '/interface wireguard peers')).find(x => x.public_key === publicKey);
+  if (!p) throw conflict('This device is no longer on the router. Reload the list.');
+  return { name: p.comment || p.name || 'The device', find: `[find public-key="${publicKey}"]` };
+};
+app.post('/api/vpn/peer/toggle', setupGuard(async (req, res, conn) => {
+  const { publicKey, enabled } = req.body;
+  if (typeof enabled !== 'boolean') throw badInput('enabled must be true or false');
+  const p = await wireguardPeer(conn, publicKey);
+  await rosRun(conn, `/interface wireguard peers set ${p.find} disabled=${enabled ? 'no' : 'yes'}`, 'Switch the device');
+  res.json({ success: true, message: `${p.name} ${enabled ? 'can connect again' : 'can no longer connect'}` });
+}));
+app.post('/api/vpn/peer/remove', setupGuard(async (req, res, conn) => {
+  const { publicKey } = req.body, p = await wireguardPeer(conn, publicKey);
+  await rosRun(conn, `/interface wireguard peers remove ${p.find}`, 'Remove the device');
+  res.json({ success: true, message: `${p.name} was removed` });
+}));
+
 app.post('/api/vpn/wireguard/create', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
@@ -3610,6 +3655,8 @@ app.post('/api/vpn/ppp-secret/remove', setupGuard(async (req, res, conn) => {
   const count = await conn.execute(`:put [:len [/ppp secret find name="${rosEscape(n)}"]]`);
   if (!(parseInt(count, 10) > 0)) throw conflict(`"${n}" no longer exists. Reload the list.`);
   await rosRun(conn, `/ppp secret remove [find name="${rosEscape(n)}"]`, 'Remove VPN user');
+  // Without this somebody who is connected now stays connected until they hang up themselves.
+  await conn.execute(`/ppp active remove [find name="${rosEscape(n)}"]`);
   res.json({ success: true });
 }));
 
@@ -3911,13 +3958,18 @@ function buildMultiWanPlan(input, det) {
       const sel = `[find comment="${LB_TAG}-${w.name}-default"]`;
       // The DHCP/PPPoE route can't be disabled, so its priority is dropped to last instead.
       const client = w.kind === 'dhcp' ? `/ip dhcp-client set [find interface="${w.name}"]` : w.kind === 'pppoe' ? `/interface pppoe-client set [find name="${w.name}"]` : null;
-      const down = `/ip route disable ${sel}${client ? `; ${client} default-route-distance=250` : ''}`;
+      const watch = `${LB_TAG}-${w.name}-watch`;
+      const down = ifStillDown(watch, `/ip route disable ${sel}${client ? `; ${client} default-route-distance=250` : ''}`);
       const up = `/ip route enable ${sel}${client ? `; ${client} default-route-distance=${i + 1}` : ''}`;
-      add(`/tool netwatch add host=${host} interval=10s timeout=2s down-script="${rosEscape(down)}" up-script="${rosEscape(up)}" comment="${LB_TAG}-${w.name}-watch"`, `${w.name}: switch off when ${host} stops answering`);
+      add(`/tool netwatch add host=${host} interval=10s timeout=2s down-script="${rosEscape(down)}" up-script="${rosEscape(up)}" comment="${watch}"`, `${w.name}: switch off when ${host} does not answer twice in a row`);
     });
   }
   return { method, wans: wans.map(({ name, gateway, weight }) => ({ name, gateway, weight })), routerOs: det.version, notes, commands: plan };
 }
+
+// Netwatch reports "down" after one lost ping, which happens on every busy line. Wait for the next
+// ping (10 s later) and act only when that one is lost as well.
+function ifStillDown(comment, action) { return `:delay 13s; :if ([/tool netwatch get [find comment="${comment}"] status] = "down") do={ ${action} }`; }
 
 async function runMultiWanCommands(conn, cmds) {
   const done = [];
@@ -4013,6 +4065,13 @@ async function routerSerial(conn) {
   return (await read('/system routerboard', 'serial_number')) || (await read('/system license', 'software_id', 'system_id')) || `${conn.config.host}:${conn.config.port || conn.config.apiPort || ''}`;
 }
 
+// The name of this router's files in the data folder.
+const routerIds = new WeakMap();
+function routerIdOf(conn) {
+  if (!routerIds.has(conn)) { const p = routerSerial(conn).then(routerStore.idFor); routerIds.set(conn, p); p.catch(() => routerIds.delete(conn)); }
+  return routerIds.get(conn);
+}
+
 // Every device on the home side: address, MAC address, name. `wan` = names of the internet lines.
 async function fetchLanDevices(conn, wan) {
   const [leases, arp, members] = await Promise.all([rosPrintSafe(conn, '/ip dhcp-server lease'), rosPrint(conn, '/ip arp'), rosPrintSafe(conn, '/interface list member')]);
@@ -4040,8 +4099,12 @@ monitor = process.env.XPLOBOX_MONITOR_MS === 'off' ? null : createMonitor({
   // A connection of its own, with the same login, after the session has ended ("Keep watching").
   reopen: (conn) => new conn.constructor({ ...conn.config, acceptFingerprint: undefined, replacePin: false }),
   notify: sendNotification, notifySettings: loadNotifConfig,
+  systemStats: async (conn) => { const s = await fetchSystemStats(conn); return { cpu: s.cpu, memory: s.memory, uptimeSec: uptimeSeconds(s.uptime) }; },
+  canCopySettings: (conn) => conn instanceof RouterConnection,
+  copySettings: async (conn, id) => settingsHistory.save(id, await exportConfig(conn), 'Daily copy', { unlessSame: true }),
 });
 process.once('exit', () => { if (monitor) monitor.stopAll(); });
+lifecycle.atStop(() => { if (monitor) monitor.stopAll(); for (const id of [...sessions.keys()]) endSession(id, 'XploBox was stopped'); });
 
 const speedTest = createSpeedTest({ rosRun, rosError, rosErrorLine, rosToken, resolveName, fetchWanStatus, badInput, conflict });
 const bedtime = createBedtime({ rosPrint, rosPrintSafe, rosRun, rosEscape, normMac, placeBefore, hasIpv6, routerClock, badInput, endConnections });
@@ -4057,8 +4120,8 @@ app.get('/api/monitor', watched(async (req, res, conn, w) => { res.json(monitor.
 
 // "Keep watching" keeps this login in memory after you log out; "usage" counts data per device.
 app.post('/api/monitor/settings', watched(async (req, res, conn, w, session) => {
-  const { usage, keepWatching } = req.body, next = {};
-  for (const [k, v] of Object.entries({ usage, keepWatching })) if (v !== undefined) { if (typeof v !== 'boolean') throw badInput(`${k} must be true or false`); next[k] = v; }
+  const { usage, keepWatching, history } = req.body, next = {};
+  for (const [k, v] of Object.entries({ usage, keepWatching, history })) if (v !== undefined) { if (typeof v !== 'boolean') throw badInput(`${k} must be true or false`); next[k] = v; }
   if (!Object.keys(next).length) throw badInput('Nothing to change');
   monitor.setSettings(w, next, session.username);
   res.json({ success: true, ...monitor.view(w) });
@@ -4270,9 +4333,9 @@ async function buildRecipe(conn, recipeId) {
         : '/log warning "XploBox: internet check failed (no WAN interface to restart)"';
       return {
         scripts: [{ name: 'xplobox-wan-down', source: down }],
-        netwatch: { host: '1.1.1.1', interval: '10s', comment: 'xplobox-wan-health', up: '/log info "XploBox: internet is back"', down: '/system script run xplobox-wan-down' },
+        netwatch: { host: '1.1.1.1', interval: '10s', comment: 'xplobox-wan-health', up: '/log info "XploBox: internet is back"', down: ifStillDown('xplobox-wan-health', '/system script run xplobox-wan-down') },
         legacy: ['nf-wan-down'],
-        steps: ['Netwatch: pings 1.1.1.1 every 10s', wanName ? `When it fails: restarts ${wanName}` : 'When it fails: writes a warning to the log (no WAN interface found to restart)'],
+        steps: ['Netwatch: pings 1.1.1.1 every 10s', wanName ? `When two pings in a row fail: restarts ${wanName}` : 'When two pings in a row fail: writes a warning to the log (no WAN interface found to restart)'],
       };
     }
     case 'log-rotation':
@@ -4296,13 +4359,20 @@ async function buildRecipe(conn, recipeId) {
         steps: [`Blocks ${domains.length} YouTube/Facebook/TikTok domains for LAN devices`, 'Active Mon–Fri 09:00–17:00 (router clock: check System → Clock)'],
       };
     }
-    case 'interface-watchdog':
+    case 'interface-watchdog': {
+      // Only the ports of the internet lines. A PC that is switched off or an empty port is
+      // "not running" as well, and restarting those every minute helps nobody.
+      const [lines, clients, ifaces] = await Promise.all([fetchWanStatus(conn), rosPrintSafe(conn, '/interface pppoe-client'), printRows(conn, '/interface')]);
+      const under = (n) => (clients.find(c => c.name === n) || {}).interface || n;
+      const ports = [...new Set(lines.map(l => under(l.name)))].filter(n => rosToken(n) && ifaces.some(i => i.name === n && /^(ether|sfp|qsfp|combo)/.test(i.type || i.name)));
+      if (!ports.length) throw badInput('No internet line on a cable or fibre port was found. Set up your internet connection first.');
       return {
-        scripts: [{ name: 'xplobox-iface-watchdog', source: ':foreach i in=[/interface find type=ether disabled=no] do={\n  :if ([/interface get $i running] = false) do={\n    /interface disable $i\n    :delay 3s\n    /interface enable $i\n    /log warning ("XploBox: restarted interface " . [/interface get $i name])\n  }\n}' }],
-        schedulers: [{ name: 'xplobox-iface-watchdog', onEvent: 'xplobox-iface-watchdog', startTime: 'startup', interval: '1m', comment: 'XploBox: interface watchdog' }],
+        scripts: [{ name: 'xplobox-iface-watchdog', source: `:foreach n in={${ports.map(n => `"${n}"`).join(';')}} do={\n  :local i [/interface find name=$n disabled=no]\n  :if ([:len $i] > 0) do={\n    :if ([/interface get $i running] = false) do={\n      /interface disable $i\n      :delay 3s\n      /interface enable $i\n      /log warning ("XploBox: restarted port " . $n)\n    }\n  }\n}` }],
+        schedulers: [{ name: 'xplobox-iface-watchdog', onEvent: 'xplobox-iface-watchdog', startTime: 'startup', interval: '5m', comment: 'XploBox: internet port watchdog' }],
         legacy: ['nf-iface-watchdog'],
-        steps: ['Checks every enabled Ethernet port every 60s', 'Restarts a port that is not running (also ports with nothing plugged in)'],
+        steps: [`Checks the port${ports.length > 1 ? 's' : ''} of your internet: ${ports.join(', ')}, every 5 minutes`, 'Restarts a port that has no link'],
       };
+    }
     case 'bandwidth-alert':
       return {
         scripts: [{ name: 'xplobox-resource-alert', policy: 'read,write,test', source: ':local cpu [/system resource get cpu-load]\n:local free [/system resource get free-memory]\n:local total [/system resource get total-memory]\n:local used (100 - (($free * 100) / $total))\n:if ($cpu > 85) do={ /log warning ("XploBox CPU alert: " . $cpu . "%") }\n:if ($used > 90) do={ /log warning ("XploBox memory alert: " . $used . "%") }' }],
@@ -5073,48 +5143,39 @@ async function exportConfig(conn) {
   return out;
 }
 
-// Save a text export of the router config (used for Config Diff and as a safety net).
+// Copies of the settings on this computer: lib/settings-history.js. A copy before a bigger change
+// is a safety net; the callers go on when it can't be made (an API login can't export).
+const settingsHistory = createSettingsHistory(DATA_DIR);
 async function takeConfigSnapshot(conn, sessionId, label) {
-  const out = await exportConfig(conn);
-  const snaps = configSnapshots.get(sessionId) || [];
-  const snap = { id: Date.now().toString(), ts: new Date().toISOString(), size: out.length, text: out };
-  if (label) snap.label = label;
-  snaps.unshift(snap);
-  if (snaps.length > 10) snaps.pop();
-  configSnapshots.set(sessionId, snaps);
-  return snap;
+  if (conn.isStandIn) return null; // the AI assistant saves its own copy before a plan
+  return settingsHistory.save(await routerIdOf(conn), await exportConfig(conn), label, { unlessSame: true });
 }
+const copyOf = async (conn, id) => { const text = settingsHistory.read(await routerIdOf(conn), String(id)); if (text === null) { const e = new Error('This copy was not found'); e.status = 404; throw e; } return text; };
 
-app.post('/api/config/snapshot', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const snap = await takeConfigSnapshot(getConnection(sessionId), sessionId);
-    res.json({ id: snap.id, ts: snap.ts, size: snap.size, lines: snap.text.split('\n').length });
-  } catch (err) { sendError(res, err); }
-});
+app.post('/api/config/snapshot', setupGuard(async (req, res, conn) => {
+  const label = String(req.body.label ?? '').replace(/\p{C}/gu, ' ').trim();
+  const c = settingsHistory.save(await routerIdOf(conn), await exportConfig(conn), label || 'Saved by you', { unlessSame: true });
+  if (c.problem) throw new Error(`The copy could not be saved in ${settingsHistory.root}: ${c.problem}`);
+  const when = new Date(c.ts).getTime();
+  res.json({ success: true, id: c.id, ts: c.ts, size: c.size, same: c.same, at: when, added: c.diff ? c.diff.added.length : null, removed: c.diff ? c.diff.removed.length : null,
+    message: c.same ? 'Nothing changed since the last copy, so no new one was needed.' : 'The settings were saved on this computer.' });
+}));
 
-app.get('/api/config/snapshots', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    getConnection(sessionId);
-    const snaps = configSnapshots.get(sessionId) || [];
-    res.json(snaps.map(({ id, ts, size }) => ({ id, ts, size })));
-  } catch (err) { sendError(res, err); }
-});
+app.get('/api/config/snapshots', setupGuard(async (req, res, conn) => { res.json(settingsHistory.list(await routerIdOf(conn))); }));
 
-app.get('/api/config/snapshot/:id', async (req, res) => {
-  try {
-    const sessionId = req.headers['x-session-id'];
-    if (!sessionId) return res.status(401).json({ error: 'No session' });
-    getConnection(sessionId);
-    const snaps = configSnapshots.get(sessionId) || [];
-    const snap = snaps.find(s => s.id === req.params.id);
-    if (!snap) return res.status(404).json({ error: 'Snapshot not found' });
-    res.json({ id: snap.id, ts: snap.ts, text: snap.text });
-  } catch (err) { sendError(res, err); }
-});
+app.get('/api/config/snapshot/:id', setupGuard(async (req, res, conn) => { res.json({ id: req.params.id, text: await copyOf(conn, req.params.id) }); }));
+
+app.post('/api/config/snapshot/delete', setupGuard(async (req, res, conn) => {
+  await copyOf(conn, req.body.id);
+  if (!settingsHistory.remove(await routerIdOf(conn), String(req.body.id)) && settingsHistory.read(await routerIdOf(conn), String(req.body.id)) !== null) throw new Error('The copy could not be deleted');
+  res.json({ success: true, message: 'The copy was deleted.' });
+}));
+
+// What changed from one copy to another, or to the settings of this moment (to=now).
+app.get('/api/config/compare', setupGuard(async (req, res, conn) => {
+  const from = await copyOf(conn, req.query.from), to = !req.query.to || req.query.to === 'now' ? await exportConfig(conn) : await copyOf(conn, req.query.to);
+  res.json(compareSettings(from, to));
+}));
 
 // ========== NOTIFICATIONS ==========
 
@@ -5134,7 +5195,7 @@ async function requireRouterAdmin(conn, session, what = 'change notification set
 
 const maskWebhook = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}/…`; } catch { return ''; } };
 
-const NOTIF_EVENTS = ['wanDown', 'vpn', 'newDevice', 'dataLimit', 'cpuHigh', 'memHigh'];
+const NOTIF_EVENTS = ['wanDown', 'vpn', 'restart', 'newDevice', 'dataLimit', 'cpuHigh', 'memHigh'];
 app.get('/api/notifications/settings', setupGuard(async (req, res, conn, session) => {
   const cfg = loadNotifConfig();
   let canEdit = true;
@@ -5937,7 +5998,7 @@ app.post('/api/guest/disable', setupGuard(async (req, res, conn) => {
 // ========== AI ASSISTANT (item 21) ==========
 // Registered after the routes it may use: each AI operation runs through one of them.
 registerAssistant(app, {
-  dataDir: DATA_DIR, sessions, connections, configSnapshots, newId: newSecureId, setupGuard, auditLog, rosError, rosErrorLine, parseVersion,
+  dataDir: DATA_DIR, sessions, connections, newId: newSecureId, setupGuard, auditLog, rosError, rosErrorLine, parseVersion,
   requireAdmin: requireRouterAdmin, services: BLOCK_SERVICE_DOMAINS, rows: rosPrintSafe,
   // Menus with one set of values (/system resource, /ip dns): keys like cpu_load.
   one: async (conn, menu) => { try { return parseRouterOSKeyValue(await conn.execute(`${menu} print`))[0] || {}; } catch { return {}; } },
@@ -5990,10 +6051,19 @@ try {
   console.warn('Frontend build failed, falling back to in-browser compilation (needs internet):', err.message);
 }
 
-// A file of the app: from disk, or from inside the packaged program.
-function sendAppFile(res, file) {
-  if (!packaged) return res.sendFile(file);
-  res.type(path.extname(file)).send(asset(path.relative(__dirname, file).split(path.sep).join('/')));
+// A file of the app: from disk, or from inside the packaged program. Text is compressed once and
+// kept in memory (the app is 5 times smaller that way, which a phone on weak Wi-Fi notices).
+const appFiles = new Map();
+function sendAppFile(req, res, file) {
+  const at = packaged ? 0 : fs.statSync(file).mtimeMs;
+  let f = appFiles.get(file);
+  if (!f || f.at !== at) {
+    const raw = packaged ? Buffer.from(asset(path.relative(__dirname, file).split(path.sep).join('/'))) : fs.readFileSync(file);
+    f = { at, raw, gz: /\.(js|html)$/.test(file) ? zlib.gzipSync(raw, { level: 9 }) : null }; appFiles.set(file, f);
+  }
+  res.type(path.extname(file));
+  if (f.gz) { res.vary('Accept-Encoding'); if (req.acceptsEncodings('gzip')) { res.setHeader('Content-Encoding', 'gzip'); return res.send(f.gz); } }
+  return res.send(f.raw);
 }
 
 const VENDOR_FILES = {
@@ -6004,24 +6074,31 @@ app.get('/vendor/:file', (req, res) => {
   const f = VENDOR_FILES[req.params.file];
   if (!f) return res.status(404).end();
   res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
-  sendAppFile(res, f);
+  sendAppFile(req, res, f);
 });
 
 // Logo files from the XploBox logo pack, served unchanged.
 const BRAND_DIR = path.join(__dirname, 'assets', 'brand');
 const BRAND_FILES = new Set(['favicon.ico', 'xplobox-favicon-32.png', 'xplobox-apple-touch-icon-180.png', 'xplobox-logo-transparent-1024.png', 'xplobox-icon-512.png']);
-app.get('/favicon.ico', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=86400'); sendAppFile(res, path.join(BRAND_DIR, 'favicon.ico')); });
+app.get('/favicon.ico', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=86400'); sendAppFile(req, res, path.join(BRAND_DIR, 'favicon.ico')); });
 app.get('/brand/:file', (req, res) => {
   if (!BRAND_FILES.has(req.params.file)) return res.status(404).end();
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  sendAppFile(res, path.join(BRAND_DIR, req.params.file));
+  sendAppFile(req, res, path.join(BRAND_DIR, req.params.file));
+});
+
+// The two fonts of the page (SIL Open Font License, see assets/fonts/OFL.txt).
+app.get('/fonts/:file', (req, res) => {
+  if (!['inter.woff2', 'jetbrains-mono.woff2'].includes(req.params.file)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=2592000');
+  sendAppFile(req, res, path.join(__dirname, 'assets', 'fonts', req.params.file));
 });
 
 const APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
   "img-src 'self' data: blob:",
   "connect-src 'self' ws: wss:",
   "frame-ancestors 'none'",
@@ -6029,15 +6106,14 @@ const APP_CSP = [
   "form-action 'self'",
 ].join('; ');
 
-if (packaged) app.get('/app.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); sendAppFile(res, path.join(DIST_DIR, 'app.js')); });
-else if (builtOk) app.use(express.static(DIST_DIR, { index: false, maxAge: 0 }));
+if (builtOk) app.get('/app.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); sendAppFile(req, res, path.join(DIST_DIR, 'app.js')); });
 
 app.get('/{*splat}', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Unknown API endpoint' });
   res.setHeader('Cache-Control', 'no-cache');
   if (builtOk) {
     res.setHeader('Content-Security-Policy', APP_CSP);
-    return sendAppFile(res, path.join(DIST_DIR, 'index.html'));
+    return sendAppFile(req, res, path.join(DIST_DIR, 'index.html'));
   }
   res.sendFile(SOURCE_HTML);
 });
@@ -6047,131 +6123,10 @@ app.get('/{*splat}', (req, res) => {
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
   if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large' });
-  console.error(err);
+  if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: 'Bad request' });
+  lifecycle.logError('request', err); console.error(err);
   res.status(500).json({ error: 'Internal server error' });
 });
-
-// ========== WEBSOCKET SERVER ==========
-
-const wsClients = new Map();
-const lastDataCache = new Map();
-const MAX_CACHE_SIZE = 1000;
-let cacheSize = 0;
-
-class WebSocketManager {
-  constructor(wss) {
-    this.wss = wss;
-    this.subscriptions = new Map();
-    this.startBroadcaster();
-  }
-
-  addClient(sessionId, ws) {
-    if (!wsClients.has(sessionId)) wsClients.set(sessionId, new Set());
-    wsClients.get(sessionId).add(ws);
-    if (!this.subscriptions.has(sessionId)) this.subscriptions.set(sessionId, new Set());
-  }
-
-  removeClient(sessionId, ws) {
-    const clients = wsClients.get(sessionId);
-    if (clients) {
-      clients.delete(ws);
-      if (clients.size === 0) {
-        wsClients.delete(sessionId);
-        this.subscriptions.delete(sessionId);
-      }
-    }
-  }
-
-  subscribe(sessionId, endpoint) {
-    if (!this.subscriptions.has(sessionId)) this.subscriptions.set(sessionId, new Set());
-    this.subscriptions.get(sessionId).add(endpoint);
-  }
-
-  async broadcast(sessionId, endpoint, data) {
-    const clients = wsClients.get(sessionId);
-    if (!clients || !data) return;
-
-    const cacheKey = `${sessionId}:${endpoint}`;
-    const currentStr = JSON.stringify(data);
-    const cached = lastDataCache.get(cacheKey);
-
-    if (cached && cached.str === currentStr) return; // no change
-
-    lastDataCache.set(cacheKey, { str: currentStr });
-    cacheSize++;
-    if (cacheSize > MAX_CACHE_SIZE) {
-      lastDataCache.delete(lastDataCache.keys().next().value);
-      cacheSize--;
-    }
-
-    const message = JSON.stringify({ type: endpoint, timestamp: Date.now(), data });
-
-    clients.forEach(ws => {
-      if (ws.readyState === WebSocket.OPEN) {
-        const subs = this.subscriptions.get(sessionId);
-        if (subs && subs.has(endpoint)) {
-          ws.send(message, err => { if (err) console.error('WS send error:', err); });
-        }
-      }
-    });
-  }
-
-  startBroadcaster() {
-    // unref: this timer alone must not keep Node running (tests import this module)
-    this.broadcaster = setInterval(async () => {
-      for (const [sessionId, conn] of connections.entries()) {
-        if (!conn.isConnected) continue;
-
-        // Map each WebSocket endpoint to the real data-fetcher
-        const fetchers = [
-          ['/api/system-stats',  () => fetchSystemStats(conn, sessionId)],
-          ['/api/interfaces',    () => fetchInterfaces(conn)],
-          ['/api/wan-status',    () => fetchWanStatus(conn)],
-          ['/api/firewall',      () => fetchFirewall(conn)],
-          ['/api/bandwidth',     () => fetchBandwidth(conn)],
-          ['/api/dhcp-clients',  () => fetchDhcpClients(conn)],
-          ['/api/wireless',      () => fetchWireless(conn)],
-          ['/api/vpn',           () => fetchVpn(conn)],
-          ['/api/logs',          () => fetchLogs(conn)],
-        ];
-
-        for (const [endpoint, fetcher] of fetchers) {
-          try {
-            const data = await fetcher();
-            if (data != null) await this.broadcast(sessionId, endpoint, data);
-          } catch (err) {
-            // Don't crash the broadcaster if one endpoint fails
-          }
-        }
-
-        // Server-side threshold alert checker
-        try {
-          const cfg = loadNotifConfig();
-          if (cfg.type !== 'none') {
-            const sh = statsHistory.get(sessionId);
-            const COOLDOWN = 5 * 60 * 1000;
-            const now = Date.now();
-            const check = (key, condition, msg) => {
-              if (condition && (now - (alertCooldowns.get(key) || 0)) > COOLDOWN) {
-                alertCooldowns.set(key, now);
-                sendNotification(msg).catch(() => {});
-              }
-            };
-            if (sh) {
-              const lastCpu = sh.cpu[sh.cpu.length - 1] || 0;
-              const lastMem = sh.memory[sh.memory.length - 1] || 0;
-              check('cpu-high', cfg.events?.cpuHigh && lastCpu >= (cfg.thresholds?.cpu || 90),    `⚠️ CPU at ${lastCpu}% (threshold: ${cfg.thresholds?.cpu || 90}%)`);
-              check('mem-high', cfg.events?.memHigh && lastMem >= (cfg.thresholds?.memory || 95), `⚠️ Memory at ${lastMem}% (threshold: ${cfg.thresholds?.memory || 95}%)`);
-            }
-          }
-        } catch {}
-      }
-    }, 5000);
-    this.broadcaster.unref();
-  }
-}
-
-let wsManager;
 
 // ========== STARTUP ==========
 
@@ -6193,66 +6148,13 @@ function createServer() {
 }
 const server = createServer();
 const USING_TLS = server instanceof https.Server;
-const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 256 * 1024 });
-// ws repeats errors of the HTTP server here. Without a listener a used port would crash the
-// process before start() can report it.
-wss.on('error', () => {});
-
-wsManager = new WebSocketManager(wss);
-
-// WebSocket auth: the session id comes in the FIRST message ({action:'auth', sessionId}),
-// never in the URL, where it would end up in logs, history and Referer headers.
-const WS_AUTH_TIMEOUT = 5000;
-wss.on('connection', (ws, req) => {
-  // Refuse cross-site WebSocket connections (another website opened in the browser).
-  // Same Host/Origin rules as HTTP (DNS rebinding, other websites).
-  if (!isAllowedHostHeader(req.headers.host)) { ws.close(4003, 'Host not allowed'); return; }
-  const origin = req.headers.origin;
-  if (origin && !isSameOrigin(origin, req.headers.host)) { ws.close(4003, 'Origin not allowed'); return; }
-
-  const url = new URL(req.url, 'http://localhost');
-  if (url.searchParams.has('sessionId')) {
-    ws.close(4001, 'Session id in URL not allowed; send it in the first message');
-    return;
-  }
-
-  let sessionId = null;
-  ws.isAlive = true;
-  const authTimer = setTimeout(() => { if (!sessionId) ws.close(4001, 'Authentication timeout'); }, WS_AUTH_TIMEOUT);
-  authTimer.unref();
-
-  ws.on('message', (msg) => {
-    let data;
-    try { data = JSON.parse(msg); } catch { return; }
-    if (!sessionId) {
-      let valid = false;
-      if (data && data.action === 'auth' && typeof data.sessionId === 'string') { try { getConnection(data.sessionId); valid = true; } catch {} }
-      if (valid) {
-        sessionId = data.sessionId;
-        clearTimeout(authTimer);
-        ws.sessionId = sessionId;
-        wsManager.addClient(sessionId, ws);
-        ws.send(JSON.stringify({ type: 'auth-ok' }));
-      } else {
-        ws.close(4001, 'Invalid session');
-      }
-      return;
-    }
-    if (data.action === 'subscribe' && typeof data.endpoint === 'string') {
-      wsManager.subscribe(sessionId, data.endpoint);
-      ws.send(JSON.stringify({ type: 'subscribed', endpoint: data.endpoint }));
-    } else if (data.action === 'terminal-run' || data.action === 'terminal-stop') {
-      terminalSocketMessage(ws, sessionId, data);
-    }
-  });
-
-  ws.on('pong', () => { ws.isAlive = true; });
-  ws.on('close', () => {
-    clearTimeout(authTimer);
-    if (ws.terminalRun) ws.terminalRun.run.stop('stopped'); // nobody is watching any more
-    if (sessionId) wsManager.removeClient(sessionId, ws);
-  });
-  ws.on('error', (err) => { console.error('WS error:', err.message); });
+live = createLive({
+  server, getConnection, isAllowedHostHeader, isSameOrigin, onTerminal: terminalSocketMessage,
+  // What a page can ask to be kept up to date about.
+  topics: {
+    '/api/system-stats': (conn, sessionId) => fetchSystemStats(conn, sessionId), '/api/interfaces': fetchInterfaces, '/api/wan-status': fetchWanStatus, '/api/firewall': fetchFirewall,
+    '/api/bandwidth': fetchBandwidth, '/api/dhcp-clients': fetchDhcpClients, '/api/wireless': fetchWireless, '/api/vpn': fetchVpn, '/api/logs': fetchLogs,
+  },
 });
 
 function lanAddresses() {
@@ -6278,20 +6180,7 @@ function announce(host, port) {
   }
 }
 
-let heartbeat = null;
 function start(port = PORT, host = HOST, { quiet = false } = {}) {
-  // Heartbeat: drop dead connections
-  if (!heartbeat) {
-    heartbeat = setInterval(() => {
-      wss.clients.forEach(ws => {
-        if (!ws.isAlive) { ws.terminate(); return; }
-        ws.isAlive = false;
-        ws.ping();
-      });
-    }, 30000);
-    heartbeat.unref();
-  }
-
   return new Promise((resolve, reject) => {
     const failed = (err) => { server.off('listening', ready); reject(err); };
     const ready = () => {
@@ -6305,15 +6194,16 @@ function start(port = PORT, host = HOST, { quiet = false } = {}) {
   });
 }
 
-module.exports = { app, server, start, announce, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, _internals: {
+module.exports = { app, server, start, announce, install: lifecycle.install, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, _internals: {
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
-  rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
+  rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, uptimeSeconds, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
   TERMINAL_LIMITS, auditLog, get monitor() { return monitor; },
 } };
 
 if (require.main === module) {
+  lifecycle.install();
   start().catch(err => {
     if (err.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Is XploBox already running? Set PORT=xxxx to use another port.`);
     else console.error('Failed to start:', err.message);

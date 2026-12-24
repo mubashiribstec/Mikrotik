@@ -106,9 +106,69 @@ test('several routers in one window', async () => {
   await page.reload(); await main.waitFor(); await go('Routers'); assert.equal(await main.locator('[data-router]').count(), 2);
   // Logging out of one leaves the other open.
   await main.getByRole('button', { name: 'Log out' }).nth(1).click(); await main.locator('[data-router]').nth(1).waitFor({ state: 'detached' });
-  await add(); await page.getByTitle('Logout').click(); // a change is waiting: asked first
+  await add(); await page.getByTitle('Log out').click(); // a change is waiting: asked first
   const ask = page.getByRole('alertdialog', { name: 'Log out now?' }); await ask.getByRole('button', { name: 'Cancel' }).click(); await main.getByRole('button', { name: 'Keep the change' }).click(); await page.getByText('The change is kept').last().waitFor();
-  await main.getByText('Does everything still work?').waitFor({ state: 'detached' }); await page.getByTitle('Logout').click(); await page.locator('.xb-login-form').waitFor(); assert.equal(await page.getByText('Go back to').count(), 0);
+  await main.getByText('Does everything still work?').waitFor({ state: 'detached' }); await page.getByTitle('Log out').click(); await page.locator('.xb-login-form').waitFor(); assert.equal(await page.getByText('Go back to').count(), 0);
+  assert.deepEqual(errors, []); await ctx.close();
+});
+
+// Forms start with values of their own. Whoever only fills in what is empty must get a result, not a refusal.
+test('every form does its job with the values it starts with', async () => {
+  const { ctx, page, errors, main, go, login } = await open({ viewport: { width: 1366, height: 900 } }); await login(two); const c = two.config;
+  await page.locator('aside').getByText('Expert', { exact: true }).click();
+  const last = (menu) => (c[menu] || []).at(-1) || {}, gets = async (menu, want) => { const end = Date.now() + 5000; for (;;) { const r = last(menu); if (Object.entries(want).every(([k, v]) => String(r[k]) === v)) return; assert.ok(Date.now() < end, `${menu}: ${JSON.stringify(r)} instead of ${JSON.stringify(want)}. The page says: ${(await main.innerText()).slice(0, 1500)}`); await page.waitForTimeout(50); } };
+  const button = (name) => main.getByRole('button', { name, exact: true }), keep = async () => { const k = button('Keep the change'); await k.waitFor({ timeout: 500 }).catch(() => {}); if (await k.isVisible()) { await k.click(); await k.waitFor({ state: 'detached' }); } };
+
+  await go('IP Addresses'); await button('Add address').click(); await main.getByLabel('Address', { exact: true }).fill('192.168.50.1/24'); await main.getByLabel('Port or interface').selectOption('ether3'); await button('Add').click(); await gets('/ip address', { address: '192.168.50.1/24', interface: 'ether3' }); await keep();
+  await main.getByText('192.168.50.1/24', { exact: true }).waitFor(); assert.equal(await main.getByLabel('Port or interface').count(), 0, 'the form closes');
+  await go('Routes'); await button('Add route').click(); await main.getByLabel('Network').fill('192.168.77.0/24'); await main.getByLabel(/^Gateway/).fill('192.168.88.2'); await button('Add').click(); await gets('/ip route', { 'dst-address': '192.168.77.0/24', gateway: '192.168.88.2', distance: '1' }); await keep();
+  await go('NAT'); await button('Add rule').click(); await button('Add').click(); await page.getByText('Give a port.').waitFor();
+  await main.getByLabel('Port', { exact: true }).fill('8080'); await main.getByLabel('Address of the device').fill('192.168.88.10'); await button('Add').click(); await gets('/ip firewall nat', { chain: 'dstnat', action: 'dst-nat', protocol: 'tcp', 'dst-port': '8080', 'to-addresses': '192.168.88.10' }); await keep(); await main.getByText('tcp 8080 goes to 192.168.88.10').waitFor();
+  await button('Add rule').click(); await main.getByLabel('What should it do?').selectOption('masquerade'); await main.getByLabel('Internet port').selectOption('ether1'); await button('Add').click(); await gets('/ip firewall nat', { chain: 'srcnat', action: 'masquerade', 'out-interface': 'ether1' }); await keep();
+  await go('VLANs'); await button('Add VLAN').click(); await main.getByLabel('On port or bridge').selectOption('ether3'); await button('Add').click(); await gets('/interface vlan', { name: 'vlan10', 'vlan-id': '10' }); await keep();
+  await go('Bandwidth'); await button('+ New queue').click(); await main.getByLabel(/^Name/).fill('TV'); await main.getByLabel(/^Target/).fill('192.168.88.21'); await button('Add queue').click(); await gets('/queue simple', { name: 'TV' }); await keep();
+  await go('DNS'); await button('+ Add entry').click(); await main.getByPlaceholder(/hostname or domain/).fill('ads.example.com'); await button('Add').first().click(); await gets('/ip dns static', { name: 'ads.example.com' }); await keep();
+  await go('NetworkHealth'); await main.getByRole('button', { name: /^Netwatch/ }).click(); await main.getByPlaceholder(/Host to monitor/).fill('192.0.2.1'); await button('Add monitor').click(); await gets('/tool netwatch', { host: '192.0.2.1' }); await keep();
+  await go('Automation'); await button('+ Custom task').click(); await main.getByLabel(/^Task name/).fill('night'); await main.getByLabel('RouterOS script').fill('/log info night'); await main.getByLabel(/^Interval/).fill('often'); await button('Create task').click(); await main.getByText(/✗/).waitFor(); assert.equal(c['/system script'].length, 0, 'nothing is left behind');
+  await main.getByLabel(/^Interval/).fill('1h'); await button('Create task').click(); await gets('/system scheduler', { name: 'night' }); await keep();
+  await go('PortForward'); await main.getByLabel(/^External port/).fill('8443'); await main.getByLabel(/^Internal IP/).fill('192.168.88.10'); await button('Create port forward').click(); await gets('/ip firewall nat', { 'dst-port': '8443', 'to-addresses': '192.168.88.10' }); await keep();
+  await go('VPN'); await button('+ Create WG interface').click(); await main.getByLabel(/^Interface name/).fill('wgtest'); await button('Create').first().click(); await gets('/interface wireguard', { name: 'wgtest', 'listen-port': '51820' }); await keep();
+  await button('+ New peer').click(); await main.getByLabel(/^Peer name/).fill('Phone of Ali'); await main.getByLabel(/^Tunnel address/).waitFor(); await button('Create').last().click(); await main.getByLabel(/^Router's public address/).fill('vpn.example.com'); await keep();
+  await button('Show QR code').click(); const qr = page.getByRole('img', { name: 'QR code' }); await qr.waitFor(); assert.match(await qr.getAttribute('src'), /^data:image/); await page.keyboard.press('Escape');
+  // The phone never connected, and the screen says so. Later it is lost: switched off, on again, then removed.
+  const peer = c['/interface wireguard peers'].find(p => p.comment === 'Phone of Ali'); await main.getByText('Not connected', { exact: true }).waitFor();
+  const seen = async (ago, text) => { peer['last-handshake'] = ago; await go('Users'); await go('VPN'); await main.getByText(text, { exact: true }).waitFor(); }; await seen('1m2s', 'Connected'); await seen('5m', 'Not connected');
+  await button('Switch off').click(); await main.getByText('Switched off', { exact: true }).waitFor(); assert.match(peer._flags || '', /X/); await button('Switch on').click(); await main.getByText('Not connected', { exact: true }).waitFor();
+  await button('Remove').last().click(); await page.getByRole('alertdialog', { name: 'Remove this device?' }).getByRole('button', { name: 'Remove' }).click(); await main.getByText('No WireGuard peers configured').waitFor(); assert.ok(!c['/interface wireguard peers'].includes(peer)); await keep();
+  await go('Hotspot'); await button('+ New User').click(); await main.getByLabel('Username').fill('guest1'); await main.getByRole('button', { name: 'Auto' }).click(); await button('Create').click(); await gets('/ip hotspot user', { name: 'guest1' }); await keep();
+
+  // Users: add one, then give the own account a new password without losing the connection.
+  await go('Users'); await button('+ Add user').click(); await main.getByLabel(/^Username/).fill('ali'); await main.getByLabel(/^Password/).fill('Str0ng-pass-1'); await button('Add').click(); await gets('/user', { name: 'ali', group: 'read' }); await keep();
+  await main.getByText('(you)').waitFor(); await main.getByRole('button', { name: 'New password' }).first().click(); await main.getByLabel('New password', { exact: true }).fill('Str0ng-pass-2'); await main.getByText('The two passwords differ.').waitFor(); assert.ok(await button('Change password').isDisabled());
+  await main.getByLabel('New password again').fill('Str0ng-pass-2'); await main.getByText(/You use this account now/).waitFor(); await button('Change password').click(); await page.getByText('The password of admin is changed.').waitFor(); assert.equal(c['/user'].find(u => u.name === 'admin').password, 'Str0ng-pass-2');
+  assert.deepEqual(errors.filter(e => !/status of 400 .*scheduler\/add/.test(e)), []); // refused on purpose, above
+  await ctx.close();
+});
+
+test('scripts, settings history and the problem report', async () => {
+  const { ctx, page, errors, main, go, login } = await open({ viewport: { width: 1280, height: 860 } }); await login(one); const c = one.config;
+  await page.locator('aside').getByText('Expert', { exact: true }).click();
+  // An example goes to the router, runs, and gets a time.
+  await go('Scripts'); await main.getByRole('button', { name: /Count the devices/ }).click(); await main.getByRole('button', { name: 'Save on the router' }).click(); await main.getByRole('button', { name: 'Run now' }).click(); await main.getByText('Finished').waitFor();
+  const own = c['/system script'].find(x => x.name === 'dhcp_status'); assert.match(own.source, /Devices with an address/);
+  await main.getByLabel('When it runs by itself').selectOption('1d'); await main.getByLabel('Time').fill('04:15'); await main.getByRole('button', { name: 'Save', exact: true }).click(); await main.getByText(/^Now: every .* at 04:15/).waitFor();
+  const task = () => c['/system scheduler'].find(x => x.name === 'sched-dhcp_status'); assert.equal(task()['start-time'], '04:15:00');
+  await main.getByRole('button', { name: 'Edit' }).click(); await main.getByLabel('RouterOS commands').fill('/log info "changed"'); await main.getByRole('button', { name: 'Save on the router' }).click(); await main.getByText('/log info "changed"').waitFor();
+  await main.getByRole('button', { name: 'Delete' }).click(); await page.getByRole('alertdialog').getByRole('button').last().click(); await main.getByRole('button', { name: /Count the devices/ }).waitFor(); assert.equal(task(), undefined, 'its time is gone too');
+
+  // Two copies of the settings, and what is different.
+  c._answers = { '/export': '/ip dns\nset servers=8.8.8.8\n' };
+  await go('Backup'); await main.getByRole('button', { name: 'Settings history' }).click(); await main.getByLabel('Note (optional)').fill('before the change'); await main.getByRole('button', { name: 'Save a copy now' }).click(); await main.getByText('before the change').waitFor();
+  c._answers['/export'] = '/ip dns\nset servers=9.9.9.9\n'; await main.getByRole('button', { name: 'Changed since then' }).first().click(); await main.getByText('set servers=9.9.9.9').waitFor(); await main.getByText('set servers=8.8.8.8').waitFor(); delete c._answers;
+
+  await go('Settings'); await main.getByText('About · Help').click(); await main.getByRole('button', { name: 'Make a report' }).click(); const report = main.getByLabel('Problem report'); await report.waitFor();
+  assert.match(await report.innerText(), /XploBox problem report[\s\S]*RouterOS 7/); assert.doesNotMatch(await report.innerText(), /127\.0\.0\.1/);
+  const [file] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: 'Download' }).click()]); assert.equal(file.suggestedFilename(), 'xplobox-problem.txt');
   assert.deepEqual(errors, []); await ctx.close();
 });
 

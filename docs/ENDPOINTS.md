@@ -46,7 +46,7 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/routes/add` | destination → cidr, gateway → ipv4 or name, distance → int 1–255, comment → text | |
 | `POST /api/routes/remove` | id → id, destination → cidr | id+dst-address check |
 | `POST /api/dns/update` | servers → ipv4/ipv6 (1–10), allowRemoteRequests → bool | remote requests only together with the WAN port-53 drop |
-| `POST /api/nat/add` | chain/action/protocol → oneOf, addresses → addrOrRange, ports → portList, inInterface → name, comment → text | ports need a protocol |
+| `POST /api/nat/add` | chain/action/protocol → oneOf, addresses → addrOrRange, ports → portList, inInterface/outInterface → name, comment → text | ports need a protocol; 400 for an action in the wrong chain, dst-nat without a target, and dst-nat/redirect that would catch all traffic (no port, no address) |
 | `POST /api/nat/remove` | id → id, action → oneOf | id+action check |
 | `POST /api/dns/static/add` | name → hostname, type → oneOf A/AAAA/CNAME, address → ipv4/ipv6/hostname, ttl → duration, comment → text | |
 | `POST /api/dns/static/remove` | id → id, name | id+name check |
@@ -61,11 +61,11 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/scripts/execute` | scriptName → name | must exist; router error → status `error` |
 | `POST /api/users/add` | name → name, password → secret (8+), group → name, comment → text | |
 | `POST /api/users/remove` | name → name | not your own account; not the last enabled full user |
-| `POST /api/users/set-password` | name → name, password → secret (8+) | own account: session keeps working |
+| `POST /api/users/set-password` | name → name, password → secret (8+) | own account: every login of XploBox with it keeps working |
 | `POST /api/bandwidth/queue/add` | name → name, target → cidr/name list, down/up → rate, priority → oneOf, burst/pcq → bool | max-limit in RouterOS order (upload/download) |
 | `POST /api/bandwidth/queue/remove` | name → name | existence check |
 | `POST /api/vpn/pptp/user/add`, `/l2tp/user/add` | name → text, password → secret (8+), profile → name | |
-| `POST /api/vpn/ppp-secret/remove` | name (≤64, escaped) | existence check |
+| `POST /api/vpn/ppp-secret/remove` | name (≤64, escaped) | existence check; also ends the connection that is open now |
 | `POST /api/dhcp/reserve` | mac → mac, ip → ipv4 | lease must exist |
 | `POST /api/scheduler/add` | name → name, onEvent → text (≤4000), startTime → HH:MM:SS/startup, interval → duration, comment → text | |
 | `POST /api/scheduler/remove`, `/toggle` | name → name | existence check |
@@ -84,6 +84,7 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/firewall/service/toggle` | serviceId → known service, blockMethod → oneOf, applyTo must be `all` | rollback (items 3, 6, 7) |
 | `POST /api/firewall/block-domain` | domain → hostname | full-domain L7 (item 3) |
 | `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
+| `POST /api/vpn/peer/toggle`, `/remove` | publicKey → WireGuard key of a device the router has now, enabled → bool | 409 when the device is gone |
 | `POST /api/internet-lines/assign` | target.type → oneOf, target.id → must be one the router has now, primary/backup → one of the router's own lines or null | undo when a step fails |
 | `POST /api/access-repair/preview`, `/apply` | addAddress/ssh/allow → bool, address → cidr (prefix required, private), interface → one of the listed inside ports | only over a MAC connection; 409 when the network is already used |
 | `POST /api/undo/start` | minutes → 5, 10 or 30 | 409 when something is already waiting; nothing changed when the backup or timer fails |
@@ -109,6 +110,11 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/access/unblock-ip` | id → id, address → addrOrRange | id+address check |
 | `POST /api/access/remove` | — | checked remove |
 | `GET /api/backups` | — | real sizes (bytes), kind binary/export, automatic flag |
+| `POST /api/config/snapshot` | label → text (≤60) | copy of `/export` in the data folder; not over the API or a MAC connection (409) |
+| `GET /api/config/snapshots`, `/snapshot/:id`, `/compare?from=&to=` | id → `YYYYMMDD-HHMMSSmmm-xxxx` of this router, to → id or `now` | read-only; other routers' copies → 404 |
+| `POST /api/config/snapshot/delete` | id → as above | only the file on this computer |
+| `GET /api/problem-report` | none | text without addresses, names, passwords; sent nowhere |
+| `POST /api/stop` | header `x-xplobox-instance` | the random number of the running copy, which only the user's own files hold; without it → 404 |
 | `POST /api/backup/create` | name → `[A-Za-z0-9._-]` ≤64, password → secret (8+) unless `unencrypted: true` | 409 if the name exists (unless overwrite); router refusal → 500; file must appear in `/file` |
 | `GET /api/backup/download?file=` | file → existing `.backup`/`.rsc` name | SFTP over the SSH session; 404 if missing; API mode → 400 |
 | `POST /api/backup/restore` | filename → existing `.backup`, password → secret, confirm → must equal `RESTORE` | text snapshot first; answers RouterOS's y/N prompt; wrong password → 500 with the router's line |

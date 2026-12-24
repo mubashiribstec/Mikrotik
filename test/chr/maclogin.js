@@ -17,7 +17,9 @@ async function login(username, password) {
   ip('addr', 'add', '192.168.88.50/24', 'dev', 'xbtap0');
   const ssh = new Client(); await new Promise((yes, no) => ssh.on('ready', yes).on('error', no).connect({ host: '192.168.88.1', username: 'admin', password: '', readyTimeout: 10000 }));
   const run = (cmd) => new Promise((yes, no) => ssh.exec(cmd, (e, s) => { if (e) return no(e); let o = ''; s.on('data', d => { o += d; }).on('close', () => yes(o)); }));
-  let bad = 0;
+  // Is the router still there when it does not answer a MAC login? Printed, never an excuse: the login stays wrong.
+  const alive = () => Promise.race([run(':put ("up " . [/system resource get uptime] . ", processor " . [/system resource get cpu-load] . "%, free memory " . [/system resource get free-memory])'), sleep(6000).then(() => 'no answer over SSH either')]).catch(e => e.message).then(t => t.trim());
+  let bad = 0, asked = 0;
   const tell = (name, answers, good) => { const wrong = answers.filter(a => !good(a)); bad += wrong.length + (answers.length ? 0 : 1); console.log(`${wrong.length || !answers.length ? 'FAIL' : 'ok  '} ${name}: ${answers.length} logins, ${wrong.length} wrong ${[...new Set(wrong)].join(' | ')}`); };
   const fine = (a) => a === '', refused = (a) => /invalid user name or password/.test(a);
   await run('/user add name=stay group=full password="Str0ng-pass-5"'); await sleep(2000);
@@ -31,7 +33,7 @@ async function login(username, password) {
   tell('a user made a moment ago', fresh, fine);
   await run(':for i from=1 to=1500 do={/user add name=("u" . $i) group=full password="Str0ng-pass-7"}'); await sleep(5000);
   const users = [], stop = Date.now() + 150000; let next = 1;
-  await Promise.all([1, 2, 3].map(async () => { while (Date.now() < stop && next <= 1500) { const u = `u${next++}`, a = await login(u, 'Str0ng-pass-7'); users.push(a); if (a) console.log(`     ${u}: ${a}; again: ${await login(u, 'Str0ng-pass-7') || 'fine'}`); } }));
+  await Promise.all([1, 2, 3].map(async () => { while (Date.now() < stop && next <= 1500) { const u = `u${next++}`, a = await login(u, 'Str0ng-pass-7'); users.push(a); if (a) console.log(`     login ${users.length} ${u}: ${a}; again: ${await login(u, 'Str0ng-pass-7') || 'fine'}${asked++ < 5 ? `; the router: ${await alive()}` : ''}`); } }));
   tell('many different users', users, fine);
   ssh.end(); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('FAIL', e.message); process.exit(1); });

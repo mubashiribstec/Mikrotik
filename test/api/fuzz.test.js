@@ -72,6 +72,8 @@ const VALID = {
   '/api/firewall/service/toggle': [{ serviceId: 'tiktok', block: true }, { serviceId: 'tiktok', block: true, blockMethod: 'comprehensive' }, { serviceId: 'tiktok', block: false }, { serviceId: 'torrents', block: true }],
   '/api/bandwidth/queue/remove': { row: ['/queue simple', { name: 'q1', target: '192.168.88.20/32' }], as: r => ({ name: r.name }) },
   '/api/vpn/peer/add': { name: 'Phone', allowedIps: '10.0.0.2/32', publicKey: KEY, setupNetwork: true },
+  '/api/vpn/peer/toggle': { row: ['/interface wireguard peers', { interface: 'wg1', 'public-key': 'B'.repeat(42) + 'A=', 'allowed-address': '10.0.0.9/32' }], as: r => ({ publicKey: r['public-key'], enabled: false }) },
+  '/api/vpn/peer/remove': { row: ['/interface wireguard peers', { interface: 'wg1', 'public-key': 'C'.repeat(42) + 'A=', 'allowed-address': '10.0.0.8/32' }], as: r => ({ publicKey: r['public-key'] }) },
   '/api/vpn/pptp/toggle': { enabled: true, acknowledgeInsecure: true },
   '/api/vpn/ppp-secret/remove': { row: ['/ppp secret', { name: 'vpn1' }], as: r => ({ name: r.name }) },
   '/api/backup/restore': { row: ['/file', { name: 'a.backup', type: 'backup' }], as: r => ({ confirm: 'RESTORE', filename: r.name }) },
@@ -114,7 +116,7 @@ const VALID = {
   '/api/guest/disable': { row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest', comment: 'xplobox-guest' }], as: () => ({}) },
 };
 // Nothing on the router can refuse these: they only read, or only change XploBox itself.
-const NO_WRITE = new Set(['/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
+const NO_WRITE = new Set(['/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/config/snapshot/delete', '/api/stop', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
 
 // The router refuses every change. A route that tried one and still answers "OK" is lying.
 test('13: no changing route reports success when the router refuses its change', async () => {
@@ -240,7 +242,7 @@ test('every screen shows the same over an SSH and an API login', async () => {
   const { sessionId } = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', apiPort: api.port, connectionType: 'api', username: 'admin', password: 'test' }) }).then(r => r.json());
   const get = async (session, p) => { const r = await fetch(base + p, { headers: { 'x-session-id': session }, signal: AbortSignal.timeout(8000) }); return { status: r.status, body: await r.json() }; };
   // The API can't export; its login has another name, and other login ports it can do without.
-  const OTHER = /discover|system-stats|\/ai\/|\/app\/|terminal\/info|config\/|setup\/detect|health-check|\/api\/health$|audit|\/api\/undo/;
+  const OTHER = /discover|system-stats|\/ai\/|\/app\/|terminal\/info|config\/|setup\/detect|health-check|\/api\/health$|audit|\/api\/undo|problem-report/;
   const paths = [...SOURCE.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(p => !OTHER.test(p));
   assert.ok(paths.length > 35);
   const ids = (x) => JSON.stringify(x, (k, v) => (k === 'id' && /^(\d+|\*[0-9A-F]+)$/.test(v) ? '' : k === 'clock' && v ? { ...v, time: '' } : v)); // the router's clock goes on between two questions
