@@ -110,7 +110,7 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/access/unblock-ip` | id → id, address → addrOrRange | id+address check |
 | `POST /api/access/remove` | — | checked remove |
 | `GET /api/backups` | — | real sizes (bytes), kind binary/export, automatic flag |
-| `POST /api/config/snapshot` | label → text (≤60) | copy of `/export` in the data folder; not over the API or a MAC connection (409) |
+| `POST /api/config/snapshot` | label → text (≤80) | copy of `/export` in the data folder; not over the API or a MAC connection (409) |
 | `GET /api/config/snapshots`, `/snapshot/:id`, `/compare?from=&to=` | id → `YYYYMMDD-HHMMSSmmm-xxxx` of this router, to → id or `now` | read-only; other routers' copies → 404 |
 | `POST /api/config/snapshot/delete` | id → as above | only the file on this computer |
 | `GET /api/problem-report` | none | text without addresses, names, passwords; sent nowhere |

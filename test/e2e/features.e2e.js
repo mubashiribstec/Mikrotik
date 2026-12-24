@@ -142,6 +142,9 @@ test('every form does its job with the values it starts with', async () => {
   await button('Remove').last().click(); await page.getByRole('alertdialog', { name: 'Remove this device?' }).getByRole('button', { name: 'Remove' }).click(); await main.getByText('No WireGuard peers configured').waitFor(); assert.ok(!c['/interface wireguard peers'].includes(peer)); await keep();
   await go('Hotspot'); await button('+ New User').click(); await main.getByLabel('Username').fill('guest1'); await main.getByRole('button', { name: 'Auto' }).click(); await button('Create').click(); await gets('/ip hotspot user', { name: 'guest1' }); await keep();
 
+  await go('Clients'); const rename = page.getByRole('dialog', { name: 'Rename device' }); await button('Rename').first().click(); await rename.waitFor(); await page.keyboard.press('Escape'); await rename.waitFor({ state: 'detached' });
+  await button('Rename').first().click(); await rename.getByLabel('Name', { exact: true }).fill("Sara's laptop"); await rename.getByRole('button', { name: 'Save' }).click(); await main.getByText("Sara's laptop").first().waitFor(); await keep();
+
   // Users: add one, then give the own account a new password without losing the connection.
   await go('Users'); await button('+ Add user').click(); await main.getByLabel(/^Username/).fill('ali'); await main.getByLabel(/^Password/).fill('Str0ng-pass-1'); await button('Add').click(); await gets('/user', { name: 'ali', group: 'read' }); await keep();
   await main.getByText('(you)').waitFor(); await main.getByRole('button', { name: 'New password' }).first().click(); await main.getByLabel('New password', { exact: true }).fill('Str0ng-pass-2'); await main.getByText('The two passwords differ.').waitFor(); assert.ok(await button('Change password').isDisabled());
