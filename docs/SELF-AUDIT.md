@@ -134,6 +134,7 @@ This time the question was not "does the feature work" but "what happens on a ba
 | Measuring every screen for contrast, text size, button size, names for screen readers, things only a mouse can do, and overflow | About 200 findings in the first run, 0 now. It is a test (`test/e2e/looks.e2e.js`), also with the forms opened |
 | Looking for failures nobody sees | Firewall, Hotspot and the home screen stayed empty without a word when the router refused. They say it now |
 | The example scripts and ready-made tasks | Several could never do what their text said. Each script example now runs on the virtual router, which found one more: the firewall counters came without the names of the rules |
+| Thousands of logins by MAC address on the virtual router | About 1 in 6000 failed. A connection number that is used again right after it ended gives this error on RouterOS 6.49 and 7.25, so numbers no longer come back soon. A second message, "did not finish the login in time" (3 times in about 33,000 logins), could not be repeated on purpose |
 
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.

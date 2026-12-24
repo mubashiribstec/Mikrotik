@@ -34,6 +34,7 @@
 - The DNS screen could overwrite what you were typing.
 - Ready-made scripts that could never work were repaired or removed, and the "restart a dead port" task no longer restarts ports with nothing plugged in.
 - Failures that left a screen empty without a word now show a message.
+- A login by MAC address could fail with "The MAC connection to the router was lost", about once in thousands of logins: XploBox had picked the number of a connection the router was still closing.
 
 ## 2.4.0 (23 Dec 2026)
 
