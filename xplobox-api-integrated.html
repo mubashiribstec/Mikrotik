@@ -409,6 +409,7 @@ class WebSocketManagerClass {
       if (ev.code === 4001) {
         this.close();
         if (/expired/i.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:session-expired', { detail: this.sessionId }));
+        if (/was stopped/.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:stopped'));
       }
       if (!this.closed) this.timer = setTimeout(() => this.connect(), Math.min(30000, 1000 * 2 ** this.tries++));
     };
@@ -7078,6 +7079,25 @@ const SETTINGS_NAV = [
 // ========== NOTIFICATIONS PANEL ==========
 
 // Settings → About: a text for whoever helps. Nothing leaves this computer by itself.
+// XploBox.exe has no console to close; it also runs without a window when a router is watched.
+const StopProgram = ({ sessionId }) => {
+  const [busy, setBusy] = React.useState(false);
+  const stop = async () => {
+    if (!(await UI.confirm('Your router keeps working the way it is set. XploBox itself stops: no alerts and no watching until you open it again.', { title: 'Stop XploBox?', okLabel: 'Stop XploBox' }))) return;
+    setBusy(true);
+    try { await API.call(sessionId, '/api/app/stop', { method: 'POST' }); window.dispatchEvent(new CustomEvent('xplobox:stopped')); } catch (e) { UI.toast(e.message, 'bad'); setBusy(false); }
+  };
+  return (
+    <ACard pad={20} style={{ marginTop: 14 }}>
+      <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Stop XploBox</div>
+      <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.6, marginBottom: 12 }}>
+        Closing the window normally stops XploBox. It goes on in the background when “Keep watching after I log out” is on, when Windows started it at sign-in, or while a page is open in another browser. Open it again to see it, or stop it here.
+      </div>
+      <ABtn kind="secondary" onClick={stop} disabled={busy}>{busy ? 'Stopping…' : 'Stop XploBox'}</ABtn>
+    </ACard>
+  );
+};
+
 const ProblemReport = ({ sessionId }) => {
   const [text, setText] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -7802,7 +7822,7 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
         <div style={{ fontSize: 14, fontWeight: 600, color: A.text, marginBottom: 10 }}>Messages on your phone</div>
         <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, marginBottom: 12 }}>{view.notifications === 'none' ? 'XploBox can send a Telegram message when a line fails or comes back.' : 'XploBox sends you a message when a line fails, switches or comes back.'}</div>
         <div style={{ marginBottom: 12 }}><ABtn kind={view.notifications === 'none' ? 'primary' : 'secondary'} onClick={() => { Prefs.set('settingsSection', 'notifications'); onNavigate('Settings'); }}>{view.notifications === 'none' ? 'Set up Telegram' : 'Change messages'}</ABtn></div>
-        <AToggleRow label="Keep watching after I log out" sub="XploBox keeps your login in memory until it is closed. It is never saved on disk." on={view.settings.keepWatching} onChange={v => run('keep', () => API.saveMonitor(sessionId, { keepWatching: v }), () => (v ? 'XploBox keeps watching after you log out' : 'XploBox stops watching when you log out'))} />
+        <AToggleRow label="Keep watching after I log out" sub="XploBox keeps your login in memory until it is stopped, also after you close its window. It is never saved on disk." on={view.settings.keepWatching} onChange={v => run('keep', () => API.saveMonitor(sessionId, { keepWatching: v }), () => (v ? 'XploBox keeps watching after you log out' : 'XploBox stops watching when you log out'))} />
         <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 10, lineHeight: 1.5 }}>XploBox can only watch while it runs. If this computer is off, or if every line is down, a message comes later or not at all.</div>
       </ACard>
     </div>
@@ -8130,12 +8150,13 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
   const [confirmDel, setConfirmDelState]  = React.useState(() => Prefs.get('confirmDestructive', true));
   const [themePref, setThemePref]         = React.useState(Theme.get());
   const [appVersion, setAppVersion]       = React.useState('');
+  const [canStop, setCanStop]             = React.useState(false);
   const setStartPage = (v) => { setStartPageState(v); Prefs.set('startPage', v); };
   const [safeUndo, setSafeUndoState]      = React.useState(() => Prefs.get('safeUndo', true));
   const setSafeUndo = (v) => { setSafeUndoState(v); Prefs.set('safeUndo', v); };
   const setConfirmDel = (v) => { setConfirmDelState(v); Prefs.set('confirmDestructive', v); };
   const setTheme = (v) => { setThemePref(v); Theme.set(v); };
-  React.useEffect(() => { API.call(sessionId, '/api/app-info').then(d => setAppVersion(d.version || '')).catch(() => {}); }, [sessionId]);
+  React.useEffect(() => { API.call(sessionId, '/api/app-info').then(d => { setAppVersion(d.version || ''); setCanStop(!!d.canStop); }).catch(() => {}); }, [sessionId]);
   // connection fields
   const [host, setHost]         = React.useState(router?.host || '');
   const [port, setPort]         = React.useState(router?.port || 22);
@@ -8278,6 +8299,7 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
               </div>
             </ACard>
             <ProblemReport sessionId={sessionId} />
+            {canStop && <StopProgram sessionId={sessionId} />}
           </>)}
         </div>
       </div>
@@ -9232,6 +9254,16 @@ const App = () => {
     const t = setInterval(() => { fetch('/api/health').then(r => { if (r.ok) setServerDown(false); }).catch(() => {}); }, 4000);
     return () => clearInterval(t);
   }, [serverDown]);
+  // The program was ended (from the page, by an update or with --stop). Its own window goes with it.
+  const [stopped, setStopped] = React.useState(''); // '', 'yes', or 'still' after a try to go on too early
+  const goOn = async () => { try { if ((await fetch('/api/health')).ok) return window.location.reload(); } catch {} setStopped('still'); };
+  React.useEffect(() => {
+    const onStop = () => { setStopped('yes'); if (window.matchMedia('(display-mode: standalone)').matches) window.close(); };
+    window.addEventListener('xplobox:stopped', onStop);
+    return () => window.removeEventListener('xplobox:stopped', onStop);
+  }, []);
+  // Several windows are easier to tell apart in the taskbar with the router's address.
+  React.useEffect(() => { document.title = sessionId && router && router.host ? `${router.host} — XploBox` : 'XploBox — Easy MikroTik Manager'; }, [sessionId, router]);
   const navigate = (p) => { setPage(p); setDrawerOpen(false); };
   React.useEffect(() => { currentScreen = page === 'Login' ? '' : page; }, [page]);
   const cycleTheme = () => Theme.set(Theme.resolve(themePref) === 'dark' ? 'light' : 'dark');
@@ -9377,6 +9409,15 @@ const App = () => {
     }
   };
 
+  if (stopped) return (
+    <div role="status" style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24, textAlign: 'center', background: A.bgLayered, color: A.text, fontFamily: A.ui }}>
+      <XploBoxLogo size={56} />
+      <h1 style={{ fontSize: 20, fontWeight: 600, margin: 0 }}>XploBox was stopped</h1>
+      <div style={{ fontSize: 13.5, color: A.textDim, lineHeight: 1.6, maxWidth: 420 }}>Your router keeps working. You can close this page. To go on, start XploBox again, then press the button.</div>
+      <ABtn kind="primary" onClick={goOn}>Open XploBox</ABtn>
+      {stopped === 'still' && <div role="alert" style={{ fontSize: 13, color: 'var(--warn-text)' }}>XploBox is not running yet. Start it first.</div>}
+    </div>
+  );
   if (page === 'Login') return <>{renderScreen()}<DialogHost /></>;
 
   const pageLabelMap = Object.fromEntries(NAV_ITEMS.map(i => [i.page, simpleMode && i.simple ? i.simple[0] : i.label]));

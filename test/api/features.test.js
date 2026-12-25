@@ -196,8 +196,9 @@ test('keep watching: a login of its own after logging out, only when asked, gone
   for (const id of [...I2.sessions.keys()]) I2.endSession(id);
   const from = router.log.length; await until('still asking the router', async () => router.log.slice(from).some(c => /ping address/.test(c)));
   sid = await login(); const v = await until('back', async () => { const x = await call('/api/monitor'); return x.status === 200 && x.body; });
+  assert.equal(require('../../server-enhanced.js').neededBy(), 'watching'); // closing the window must not end XploBox now
   assert.equal(v.settings.keepWatching, true); assert.equal(v.settings.keepUser, 'admin');
-  assert.equal((await call('/api/monitor/settings', { keepWatching: false })).status, 200);
+  assert.equal((await call('/api/monitor/settings', { keepWatching: false })).status, 200); assert.equal(require('../../server-enhanced.js').neededBy(), '');
   I2.endSession(sid); await sleep(200); const quiet = router.log.length; await sleep(400); assert.equal(router.log.length, quiet, 'silent after the last logout');
   sid = await login();
 });

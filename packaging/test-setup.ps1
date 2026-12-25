@@ -17,7 +17,17 @@ function Need($cond, $m) { if (-not $cond) { throw "FAILED: $m" }; Ok $m }
 function Show-State {
   if (Test-Path "$env:TEMP\xb-setup.log") { Get-Content "$env:TEMP\xb-setup.log" -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  log: $_" } }
   Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'XploBox|unins|_iu|\.tmp$' } | ForEach-Object { Write-Host "  running: $($_.ProcessId), started by $($_.ParentProcessId): $($_.CommandLine)" }
+  Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host "  window: '$($_.MainWindowTitle)' of $($_.ProcessName) $($_.Id)" }
+  if (Test-Path "$data\errors.log") { Get-Content "$data\errors.log" -Tail 10 | ForEach-Object { Write-Host "  error: $_" } }
 }
+function Wait-For($what, $seconds, $test) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while ($clock.Elapsed.TotalSeconds -lt $seconds) { if (& $test) { Ok "$what ($([math]::Round($clock.Elapsed.TotalSeconds, 1)) s)"; return }; Start-Sleep -Milliseconds 250 }
+  Show-State; throw "FAILED: $what, not after $seconds s"
+}
+function Get-OwnWindow { Get-Process | Where-Object { $_.MainWindowTitle -like '*XploBox*' } }
+function Close-OwnWindow { Get-OwnWindow | ForEach-Object { [void]$_.CloseMainWindow() } }
+function Get-Running { if (Test-Path "$data\running.json") { Get-Content "$data\running.json" -Raw | ConvertFrom-Json } }
 function Run-Limited($file, $arguments, $what) {
   $p = Start-Process $file -ArgumentList $arguments -PassThru
   $null = $p.Handle # without this the exit code stays empty
@@ -52,8 +62,29 @@ Need (-not (Test-Path $autostart)) 'start with Windows is off by default'
 $v = (Get-Item $exe).VersionInfo
 Need ($v.ProductName -eq 'XploBox') "version details: $($v.FileDescription) $($v.ProductVersion)"
 
+# As a double-click does it: a window of its own, no console, and closing it ends the program.
+Start-Process $exe
+Wait-For 'opened a window of its own' 40 { Get-OwnWindow }
+$w = Get-OwnWindow | Select-Object -First 1
+Need ($w.ProcessName -match '^(msedge|chrome)$') "'$($w.MainWindowTitle)' is drawn by $($w.ProcessName)"
+$own = Get-Running
+Need (-not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($own.pid)")) 'no console window'
+if ($round -eq 1) {
+  Start-Process $exe
+  Start-Sleep -Seconds 4
+  Need ((Get-Running).pid -eq $own.pid) 'a second double-click uses the same program'
+}
+Wait-For 'the window closes' 20 { Close-OwnWindow; -not (Get-OwnWindow) }
+Wait-For 'closing the window stopped XploBox' 30 { -not (Get-Process -Id $own.pid -ErrorAction SilentlyContinue) }
+if ($round -eq 1) {
+  Start-Process $exe -ArgumentList '--nonsense'
+  Wait-For 'a mistake is shown in a message, as there is no console' 30 { Get-OwnWindow }
+  Wait-For 'the message closes' 20 { Close-OwnWindow; -not (Get-OwnWindow) }
+}
+
 $first = Start-Xplo
-Ok "installed program runs on port $($first.port)"
+Ok "started for the background: runs on port $($first.port)"
+Need (-not (Get-OwnWindow)) 'without a window'
 Set-Content "$data\keep-me.txt" 'user data'
 Run-Setup @('/TASKS=desktopicon,startup')
 Need (-not (Get-Process -Id $first.pid -ErrorAction SilentlyContinue)) 'upgrade stopped the running copy'

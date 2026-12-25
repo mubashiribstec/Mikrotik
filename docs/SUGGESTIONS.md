@@ -30,7 +30,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B7 | **Built-in self-signed certificate generation** (would need `node-forge`, about 1.6 MB, or `selfsigned`) | New dependency | Medium / low |
 | B8 | **Move the frontend off the single 7,000-line JSX file** (Vite + modules) | Architecture change | Medium / high |
 | B9 | **AI tool-calling (function calling)** instead of plan-from-JSON once providers are stable | Architecture | Medium / medium |
-| B10 | **Electron/Tauri tray app** | Runtime change, forbidden | — |
+| B10 | **Electron/Tauri tray app**. Not needed for a window of its own any more (B19). It would add a tray icon and about 100 MB (Electron), and a browser inside XploBox that must be updated for every security hole; Edge updates itself | Runtime change, forbidden | — |
 | B11 | **Multi-router dashboard** (several routers at once) | New feature | High / high |
 | B12 | **Telemetry/crash reporting** | Privacy decision; currently none, keep it that way unless the owner decides otherwise | — |
 | B13 | **Pricing/licensing keys for selling** | Money | — |
@@ -39,7 +39,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B16 | **Daily-backup recipe** now writes `/export` (no secrets) instead of a binary backup, because an unattended binary backup would need the router password stored in a script on the router. If the owner wants binary backups on a schedule, that needs a decision on where the password lives | Security trade-off | Medium / low |
 | B17 | **`XPLOBOX_API_RATE_LIMIT`** (default 600 requests/minute per IP, minimum 60) exists so the test suite can raise it. Document it as a support-only setting, or keep it undocumented | Docs wording | Low / trivial |
 | B18 | **New build-only packages** (not in the product, not installed for users): `esbuild` 0.28.2 (MIT, about 12 MB installed) and `resedit` 3.1.1 (MIT, 0.2 MB) for the icon and version details. Both exact versions. Injecting into `node.exe` uses Node's own `--build-sea`, so the old `postject` package isn't needed | Listed because the prompt asks for every new dependency | — |
-| B19 | **No console window** for the Windows program (a small tray icon instead). Today the window is the honest "it's running" sign, but clicking into its text can pause XploBox until you press Esc: Windows stops a program's output while text is selected | Needs a native helper or B10 | Medium / medium |
+| B19 | **Done in 2.6.0, asked for by the owner: a window of its own, drawn by Edge or Chrome, without a tray icon.** **No console window** for the Windows program (a small tray icon instead). Today the window is the honest "it's running" sign, but clicking into its text can pause XploBox until you press Esc: Windows stops a program's output while text is selected | Needs a native helper or B10 | Medium / medium |
 | B20 | **Publish releases** from the `v*` tag build (upload the two files and checksums) | Publishing is the owner's decision | High / low |
 | B21 | **ssh2 2.0.0** came out on 18 Dec 2026. Stay on 1.17.0 until it has been in use for some weeks: every router login depends on it | New major version | Medium / low |
 | B22 | **Babel 8** needs Node 22.18 or newer; XploBox supports Node 20. It builds the page correctly in a trial. Move when Node 20 support is dropped | Drops a supported version | Low / trivial |

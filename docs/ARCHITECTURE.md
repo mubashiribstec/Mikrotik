@@ -113,7 +113,7 @@ Inside the page: `API.call` adds the session header, asks for confirmation on de
 
 ## Running from source or as one program
 
-`npm start` runs `server-enhanced.js` directly. The Windows program starts in `lib/launcher.js` (one copy at a time, port, browser, `--stop`), which then loads the same server. `lib/runtime.js` is the only place that knows the difference. How it is built: [DEVELOPMENT.md](DEVELOPMENT.md#the-windows-program).
+`npm start` runs `server-enhanced.js` directly. The Windows program starts in `lib/launcher.js` (one copy at a time, port, window, `--stop`), which then loads the same server. `lib/app-window.js` opens the page in a window of its own: Edge or Chrome in app mode with a separate profile. The lock the browser keeps in that profile tells whether the window is open; when it is closed, the launcher asks the server whether anybody still needs it (`neededBy()`), and stops it if not. `lib/runtime.js` is the only place that knows the difference. How it is built: [DEVELOPMENT.md](DEVELOPMENT.md#the-windows-program).
 
 ## AI assistant
 

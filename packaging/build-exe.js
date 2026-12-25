@@ -61,6 +61,7 @@ function licenses(inputs, nodeLicense) {
 async function brandWindowsExe(source, target) {
   const { NtExecutable, NtExecutableResource, Resource, Data } = await import('resedit');
   const exe = NtExecutable.from(fs.readFileSync(source), { ignoreCert: true });
+  exe.newHeader.optionalHeader.subsystem = 2; // a window program: Windows opens no console for it
   const res = NtExecutableResource.from(exe);
   const lang = 1033, codepage = 1200;
   const groups = Resource.IconGroupEntry.fromEntries(res.entries);

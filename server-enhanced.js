@@ -2574,10 +2574,26 @@ app.post('/api/stop', (req, res) => {
   res.json({ stopping: true }); lifecycle.stop();
 });
 
+// Only as XploBox.exe (lib/launcher.js): no console to close, so the page can end the program.
+let program = null;
+// A second double-click opens one more window: don't stop in this moment.
+app.post('/api/window', (req, res) => {
+  if (!isOwner(req) || !program) return res.status(404).json({ error: 'Unknown API endpoint' });
+  program.expectWindow(); res.json({ ok: true });
+});
+app.post('/api/app/stop', (req, res) => {
+  const sid = req.headers['x-session-id'];
+  if (!sid || !sessions.has(sid)) return res.status(401).json({ error: 'Invalid session' });
+  if (!program || !isLoopbackReq(req)) return res.status(403).json({ error: 'XploBox can only be stopped on the computer it runs on.' });
+  res.json({ stopping: true }); lifecycle.stop();
+});
+// Why the program must go on after its window was closed; '' when nobody needs it.
+const neededBy = () => (live && live.wss.clients.size ? 'page' : monitor && monitor.keeps() ? 'watching' : '');
+
 app.get('/api/app-info', (req, res) => {
   const sid = req.headers['x-session-id'];
   if (!sid || !sessions.has(sid)) return res.status(401).json({ error: 'Invalid session' });
-  res.json({ app: 'XploBox', version: APP_VERSION });
+  res.json({ app: 'XploBox', version: APP_VERSION, canStop: !!program && isLoopbackReq(req) });
 });
 
 // What to send when something doesn't work: see lib/problem-report.js. Shown to the user, sent nowhere.
@@ -6193,7 +6209,7 @@ function start(port = PORT, host = HOST, { quiet = false } = {}) {
   });
 }
 
-module.exports = { app, server, start, announce, install: lifecycle.install, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, _internals: {
+module.exports = { app, server, start, announce, install: lifecycle.install, stop: lifecycle.stop, neededBy, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, setProgram: (p) => { program = p; }, _internals: {
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
   rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, uptimeSeconds, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,

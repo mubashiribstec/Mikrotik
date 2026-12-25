@@ -116,7 +116,7 @@ const VALID = {
   '/api/guest/disable': { row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest', comment: 'xplobox-guest' }], as: () => ({}) },
 };
 // Nothing on the router can refuse these: they only read, or only change XploBox itself.
-const NO_WRITE = new Set(['/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/config/snapshot/delete', '/api/stop', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
+const NO_WRITE = new Set(['/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/config/snapshot/delete', '/api/stop', '/api/window', '/api/app/stop', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
 
 // The router refuses every change. A route that tried one and still answers "OK" is lying.
 test('13: no changing route reports success when the router refuses its change', async () => {

@@ -32,7 +32,8 @@ const step = (t) => console.log(`ok  ${t}`);
   try {
     assert.equal(run('--version').out.trim(), require('../package.json').version); step('--version');
     const lic = run('--licenses').out; for (const n of ['Node.js', 'ssh2', 'express', 'ws ', 'qrcode', 'react']) assert.ok(lic.includes(n), `licence of ${n}`); step('--licenses');
-    assert.equal(run('--nonsense').code, 1); step('unknown option refused');
+    const bad = run('--nonsense'); assert.equal(bad.code, 1); assert.match(bad.out, /Unknown option/); step('unknown option refused; its text can be read by other programs');
+    if (process.platform === 'win32') { const b = fs.readFileSync(prog), pe = b.readUInt32LE(0x3c); assert.equal(b.readUInt16LE(pe + 24 + 68), 2); step('a window program: Windows opens no console'); }
 
     const t0 = Date.now();
     child = spawn(prog, ['--no-browser', '--port', String(taken)], { env, cwd: home });
@@ -77,7 +78,9 @@ const step = (t) => console.log(`ok  ${t}`);
     const second = run('--no-browser'); assert.equal(second.code, 0); assert.match(second.out, /already running/); assert.equal(child.exitCode, null); step('second start finds the running copy');
     for (const f of fs.readdirSync(data)) if (fs.statSync(path.join(data, f)).isFile()) assert.doesNotMatch(fs.readFileSync(path.join(data, f), 'utf8'), /"password"|"test"/, f);
     step(`no router password in the data folder (${fs.readdirSync(data).join(', ')})`);
-    assert.match(run('--stop').out, /was stopped/);
+    // Not spawnSync: on Linux an ended child stays visible until this process gets time to collect it.
+    const stop = await new Promise((r) => { const c = spawn(prog, ['--stop'], { env }); let t = ''; c.stdout.on('data', d => { t += d; }); c.stderr.on('data', d => { t += d; }); c.on('close', () => r(t)); });
+    assert.match(stop, /was stopped/);
     for (let i = 0; i < 50 && child.exitCode === null && child.signalCode === null; i++) await sleep(100);
     assert.ok(child.exitCode !== null || child.signalCode !== null); assert.ok(!fs.existsSync(path.join(data, 'running.json'))); step('--stop');
     assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')).port, taken); step('chosen port remembered');

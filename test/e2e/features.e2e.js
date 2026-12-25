@@ -13,7 +13,8 @@ let one, two, srv, base, browser;
 before(async () => {
   one = await startMockRouter({ port: 0 }); two = await startMockRouter({ port: 0 });
   two.config._answers = { '/system identity print': '  name: Branch office\n', '/system routerboard print': '  routerboard: yes\n  model: hAP\n  serial-number: SECOND\n' };
-  srv = await require('../../server-enhanced.js').start(0, '127.0.0.1', { quiet: true });
+  const app = require('../../server-enhanced.js'); app.setProgram({ expectWindow() {} }); // as XploBox.exe: the page can stop it
+  srv = await app.start(0, '127.0.0.1', { quiet: true });
   base = `http://127.0.0.1:${srv.address().port}`; browser = await chromium.launch(executablePath ? { executablePath } : {});
 });
 after(async () => { await browser?.close(); srv?.closeAllConnections?.(); srv?.close(); one?.close(); two?.close(); setTimeout(() => process.exit(process.exitCode || 0), 200).unref(); });
@@ -172,6 +173,12 @@ test('scripts, settings history and the problem report', async () => {
   await go('Settings'); await main.getByText('About · Help').click(); await main.getByRole('button', { name: 'Make a report' }).click(); const report = main.getByLabel('Problem report'); await report.waitFor();
   assert.match(await report.innerText(), /XploBox problem report[\s\S]*RouterOS 7/); assert.doesNotMatch(await report.innerText(), /127\.0\.0\.1/);
   const [file] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: 'Download' }).click()]); assert.equal(file.suggestedFilename(), 'xplobox-problem.txt');
+
+  // Stop XploBox: asks first, then says how to go on. (The answer is made up here: the real one would end this test.)
+  await page.route('**/api/app/stop', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"stopping":true}' }));
+  await main.getByRole('button', { name: 'Stop XploBox' }).click(); const ask = page.getByRole('alertdialog'); await ask.getByRole('button', { name: 'Cancel' }).click();
+  await main.getByRole('button', { name: 'Stop XploBox' }).click(); await ask.getByRole('button', { name: 'Stop XploBox' }).click();
+  await page.getByRole('heading', { name: 'XploBox was stopped' }).waitFor(); await page.getByRole('button', { name: 'Open XploBox' }).click(); await page.getByRole('heading', { name: 'XploBox was stopped' }).waitFor({ state: 'detached' });
   assert.deepEqual(errors, []); await ctx.close();
 });
 

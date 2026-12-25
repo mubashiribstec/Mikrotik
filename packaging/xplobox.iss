@@ -33,7 +33,7 @@ OutputBaseFilename=XploBox-Setup
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"
-Name: "startup"; Description: "Start XploBox when I sign in to Windows (minimised, this computer only)"; Flags: unchecked
+Name: "startup"; Description: "Start XploBox in the background when I sign in to Windows (no window, this computer only)"; Flags: unchecked
 
 [Files]
 Source: "..\build\XploBox.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -46,7 +46,7 @@ Type: files; Name: "{userstartup}\XploBox.lnk"; Tasks: not startup
 [Icons]
 Name: "{userprograms}\XploBox"; Filename: "{app}\XploBox.exe"; Comment: "Easy MikroTik Manager"
 Name: "{userdesktop}\XploBox"; Filename: "{app}\XploBox.exe"; Comment: "Easy MikroTik Manager"; Tasks: desktopicon
-Name: "{userstartup}\XploBox"; Filename: "{app}\XploBox.exe"; Parameters: "--no-browser"; Flags: runminimized; Tasks: startup
+Name: "{userstartup}\XploBox"; Filename: "{app}\XploBox.exe"; Parameters: "--no-browser"; Tasks: startup
 
 [Run]
 Filename: "{app}\XploBox.exe"; Description: "Open XploBox now"; Flags: nowait postinstall skipifsilent
@@ -81,6 +81,10 @@ begin
                 'This folder holds alert settings, your AI key (encrypted), the list of known routers, the activity log and saved copies of router settings. ' +
                 'Your router is not changed. Choose No if you plan to install XploBox again.',
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
         DelTree(Data, True, True, True);
+        // What the browser keeps for XploBox's window: theme, language, list of routers.
+        DelTree(ExpandConstant('{localappdata}\XploBox'), True, True, True);
+      end;
   end;
 end;

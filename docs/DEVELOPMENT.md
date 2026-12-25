@@ -47,6 +47,7 @@ iscc /DAppVersion=2.0.0 packaging\xplobox.iss # XploBox-Setup.exe, on Windows wi
 - **How it's made.** esbuild bundles the server and its packages into one script. Node's own `--build-sea` puts it into a copy of `node.exe`. The page, scripts and logo are embedded and read from memory (`lib/runtime.js`); nothing is unpacked to disk.
 - **Exact Node version:** 26.15.0 (LTS), pinned with its SHA-256 in `packaging/node.json`. Node calls this feature "active development", so after changing the version, run the Windows workflow.
 - **No native add-ons inside.** `ssh2` and `ws` use their JavaScript/WebAssembly code instead. The smoke test logs in over SSH with the built program.
+- **No console.** `build-exe.js` marks the exe as a window program (PE subsystem 2). Its output is only seen when another program reads it (`XploBox.exe --help | more`); otherwise short texts and errors are shown in a message. `node lib/launcher.js --window` tries the window from source.
 - **New files:** a file the server must serve needs an entry in `ASSETS` in `packaging/build-exe.js`.
 - **Icon.** `assets/windows/xplobox.ico` has the images of `favicon.ico` plus 64, 128 and 256 px reductions of `xplobox-icon-512.png`.
 - **Workflow:** `.github/workflows/windows.yml` runs the tests, builds both files, tests the built exe and Setup, and attaches them with checksums and sizes to the run. It runs when packaging files change and for `v*` tags. The manual *Run workflow* button only appears once the file is on the default branch. It never publishes a release.

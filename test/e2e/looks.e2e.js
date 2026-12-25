@@ -13,7 +13,8 @@ const executablePath = process.env.CHROMIUM_PATH || (fs.existsSync(BUNDLED) && f
 let home, office, srv, base, browser;
 before(async () => {
   home = await startMockRouter({ port: 0 }); office = await startMockRouter({ port: 0 }); officeRouter(office.config);
-  srv = await require('../../server-enhanced.js').start(0, '127.0.0.1', { quiet: true });
+  const app = require('../../server-enhanced.js'); app.setProgram({ expectWindow() {} }); // as XploBox.exe: the page can stop it
+  srv = await app.start(0, '127.0.0.1', { quiet: true });
   base = `http://127.0.0.1:${srv.address().port}`; browser = await chromium.launch(executablePath ? { executablePath } : {});
 });
 after(async () => { await browser?.close(); srv?.closeAllConnections?.(); srv?.close(); home?.close(); office?.close(); setTimeout(() => process.exit(process.exitCode || 0), 200).unref(); });

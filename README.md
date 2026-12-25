@@ -43,11 +43,15 @@ You need a computer on the same network as your MikroTik: Windows, Linux, macOS,
 
 > **Not published yet.** These files are built and tested automatically but there is no public release. Until there is one, use *Windows: from source* below, or, signed in to GitHub, open **Actions → Windows build**, choose the latest run and download the file under *Artifacts*.
 
-1. Download **`XploBox-Setup.exe`** (about 28 MB) and double-click it. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**, about 99 MB: the same program without installing.)
+1. Download **`XploBox-Setup.exe`** (about 28 MB) and double-click it. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**, about 99 MB: the same program as one portable file, without installing.)
 2. Windows shows **"Windows protected your PC"**, because XploBox is not code-signed. Click **More info → Run anyway**. To be sure the file is the real one, compare it with `SHA256SUMS.txt` from the same place: `certutil -hashfile XploBox-Setup.exe SHA256`.
-3. XploBox opens in your browser. A small window stays open while it runs; **close that window to stop XploBox**.
+3. XploBox opens in **its own window**, like WinBox. **Close the window to stop XploBox.**
 
-Double-clicking again only opens the browser. If port 4444 is used by another program, XploBox takes the next free one. Only this computer can open it. The installer can also start XploBox when you sign in to Windows (off unless you tick it). `XploBox.exe --help` lists the options, for example `--port 5000`, `--stop` and `--lan` (for that run only; read *LAN mode* first).
+The window is drawn by Microsoft Edge, which is part of Windows 10 and 11 (or by Chrome, if Edge is missing), with a profile of its own: your normal browser, its history and its add-ons are not touched. Without either, XploBox opens in your normal browser. Double-clicking again opens one more window of the same program, for example for a second router.
+
+XploBox goes on without a window while **Keep watching after I log out** is on, while a page is open in another browser or on a phone, or when Windows started it at sign-in (the installer offers that; off unless you tick it). To see it, open XploBox again; to end it, press **Settings → About · Help → Stop XploBox**.
+
+If port 4444 is used by another program, XploBox takes the next free one. Only this computer can open it. `XploBox.exe --help` lists the options, for example `--browser` (use your normal browser), `--port 5000`, `--stop` and `--lan` (for that run only; read *LAN mode* first).
 
 Settings are kept in `%APPDATA%\XploBox`, see [what is stored](#what-xplobox-stores). Installing a newer version keeps them. Uninstall from Windows **Settings → Apps**; it asks before deleting your settings.
 
@@ -188,7 +192,7 @@ It is on unless you switch it off in **Settings → General**.
 
 ## Alerts, quality and data use: details
 
-- XploBox looks at the router every 20 seconds while you are logged in. Turn on **Keep watching after I log out** (Internet quality) to go on until XploBox is closed; your login then stays in memory, never on disk.
+- XploBox looks at the router every 20 seconds while you are logged in. Turn on **Keep watching after I log out** (Internet quality) to go on until XploBox is stopped, also after you close its window; your login then stays in memory, never on disk.
 - XploBox must be running. If this computer is off, nothing is watched, counted or sent. If every line is down, the message is sent when the internet is back, with its time.
 - Some lines are first only checked up to the provider's box. **Turn on full checks** adds one small route per line, so a failure behind the box is seen too.
 - A speed test downloads up to 50 MB from Cloudflare's public speed test over the chosen line. It only runs when you press the button.
@@ -239,6 +243,7 @@ Everything is in one folder on this computer: `%APPDATA%\XploBox` (Windows progr
 | `changes.log` | The RouterOS commands behind every button (screen "What changed"), with passwords replaced by `***` |
 | `errors.log` | Errors of XploBox itself, with passwords removed. Never sent anywhere |
 | `config.json`, `running.json` | Windows program only: chosen port, and the copy that is running now |
+| `%LOCALAPPDATA%\XploBox\window` | Windows program only: what Edge keeps for XploBox's window, such as language, theme and the list of recent routers. Like any browser, Edge may offer to save the password you type; it does so only if you agree |
 
 Router passwords, Wi-Fi passwords and VPN keys are not stored.
 

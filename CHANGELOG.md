@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.6.0 (25 Dec 2026)
+
+### New
+- **The Windows program opens in its own window, like WinBox**: no black console window, no address bar, no browser tabs. This is the same for the portable `XploBox.exe` and the installed one. The window is drawn by Microsoft Edge, which Windows 10 and 11 already have, so the program did not get bigger.
+- **Closing the window stops XploBox.** It goes on without a window only when somebody needs it: "Keep watching after I log out" is on, a page is open in another browser or on a phone, or Windows started it at sign-in.
+- **Stop XploBox** in Settings → About · Help, and a clear page when it was stopped.
+- The title of the window shows the router's address, so several windows are easy to tell apart.
+- `XploBox.exe --browser` opens it in your normal browser, as before.
+
+### Good to know
+- The window has its own memory: choose the language and theme once more, and the list of recent routers starts empty.
+- If XploBox can't start, it says why in a message.
+
 ## 2.5.1 (24 Dec 2026)
 
 ### Fixed
