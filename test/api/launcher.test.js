@@ -77,7 +77,7 @@ test('own window: Edge first, then Chrome; a profile of its own, no first-run pa
   assert.equal(findBrowser(env, 'win32', f => [edge, chrome].includes(f)), edge);
   assert.equal(findBrowser(env, 'win32', f => f === chrome), chrome);
   assert.equal(findBrowser(env, 'win32', () => false), null);
-  const a = windowArgs('/d', 'http://localhost:4444', false);
+  const a = windowArgs('/d', 'http://localhost:4444', '');
   assert.ok(a.includes('--app=http://localhost:4444') && a.includes('--user-data-dir=/d') && a.includes('--no-first-run')); assert.ok(!a.some(x => x.startsWith('--window-size')));
   assert.equal(lockHeld(path.join(tmp, 'nothing')), false);
 });
@@ -105,6 +105,7 @@ test('own window: closing it ends XploBox, unless somebody still needs it', { sk
 
   const first = await start('--window', '--port', port).ready; assert.match(first.log, /close its window/);
   assert.ok(await until(() => lockHeld(win))); assert.deepEqual(opened(), [`http://localhost:${port}`]);
+  const hasty = start('--window'); await hasty.done; assert.match(hasty.log, /just opening/); await later(3000); assert.equal(opened().length, 1);
   const second = start('--window'); await second.done; assert.match(second.log, /already running/); assert.ok(await until(() => opened().length === 2)); assert.equal(first.exitCode, null);
   // The second double-click was a moment ago: a window that is still on its way must find the program.
   await close(); assert.ok(await until(() => !lockHeld(win))); await later(1000); assert.equal(first.exitCode, null);

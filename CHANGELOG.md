@@ -11,7 +11,7 @@
 
 ### Good to know
 - The window has its own memory: choose the language and theme once more, and the list of recent routers starts empty.
-- If XploBox can't start, it says why in a message.
+- If XploBox can't start, a small window says why.
 
 ## 2.5.1 (24 Dec 2026)
 

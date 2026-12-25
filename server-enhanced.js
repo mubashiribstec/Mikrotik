@@ -2579,7 +2579,7 @@ let program = null;
 // A second double-click opens one more window: don't stop in this moment.
 app.post('/api/window', (req, res) => {
   if (!isOwner(req) || !program) return res.status(404).json({ error: 'Unknown API endpoint' });
-  program.expectWindow(); res.json({ ok: true });
+  res.json({ ok: true, opening: !!program.expectWindow() });
 });
 app.post('/api/app/stop', (req, res) => {
   const sid = req.headers['x-session-id'];

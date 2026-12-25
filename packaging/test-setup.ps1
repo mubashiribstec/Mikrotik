@@ -70,6 +70,7 @@ Need ($w.ProcessName -match '^(msedge|chrome)$') "'$($w.MainWindowTitle)' is dra
 $own = Get-Running
 Need (-not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($own.pid)")) 'no console window'
 if ($round -eq 1) {
+  Start-Sleep -Seconds 4
   Start-Process $exe
   Start-Sleep -Seconds 4
   Need ((Get-Running).pid -eq $own.pid) 'a second double-click uses the same program'
@@ -78,7 +79,7 @@ Wait-For 'the window closes' 20 { Close-OwnWindow; -not (Get-OwnWindow) }
 Wait-For 'closing the window stopped XploBox' 30 { -not (Get-Process -Id $own.pid -ErrorAction SilentlyContinue) }
 if ($round -eq 1) {
   Start-Process $exe -ArgumentList '--nonsense'
-  Wait-For 'a mistake is shown in a message, as there is no console' 30 { Get-OwnWindow }
+  Wait-For 'a mistake is shown in a window, as there is no console' 30 { Get-OwnWindow }
   Wait-For 'the message closes' 20 { Close-OwnWindow; -not (Get-OwnWindow) }
 }
 
