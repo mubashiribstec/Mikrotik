@@ -49,24 +49,46 @@ jobs:
           if (-not $iscc) { throw 'Inno Setup 6 is not on this machine' }
           & $iscc /Qp "/DAppVersion=${{ steps.pin.outputs.version }}" packaging\xplobox.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+      - name: The old Setup, to prove that the new test finds the fault
+        run: |
+          $t = Get-Content packaging/xplobox.iss -Raw
+          $t = $t -replace 'CloseApplications=no', 'CloseApplications=yes' -replace "if WaitUntilFree\(ExpandConstant\('[^']*'\)\) then", 'if True then'
+          Set-Content packaging/old.iss $t
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          & $iscc /Qp /FOld-Setup "/DAppVersion=${{ steps.pin.outputs.version }}" packaging\old.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+          if ((Select-String packaging/old.iss -Pattern 'if True then|CloseApplications=yes').Count -ne 2) { throw 'old.iss is not the old one' }
       - uses: actions/upload-artifact@v4
         with:
           name: stress
-          path: build/XploBox-Setup.exe
+          path: build/*-Setup.exe
           retention-days: 1
+  old:
+    name: The old Setup closes the reader
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: stress
+          path: build
+      - shell: pwsh
+        run: |
+          Move-Item build/Old-Setup.exe build/XploBox-Setup.exe -Force
+          try { ./packaging/test-setup.ps1 } catch { "RESULT with the old Setup: $_"; exit 0 }
+          throw 'The new test does not find the old fault'
   stress:
     name: ${{ matrix.variant }} ${{ matrix.n }}
     needs: build
     runs-on: windows-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      checks: write     # the watcher reports as a check of this commit
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5]
-        variant: [asis, noclose, before, stoponly]
+        n: [1, 2, 3, 4, 5, 6]
+        variant: [asis, before]
     defaults:
       run:
         shell: pwsh
@@ -76,13 +98,6 @@ jobs:
         with:
           name: stress
           path: build
-      - name: Start the watcher
-        env:
-          T: ${{ github.token }}
-        run: |
-          Set-Content "$env:RUNNER_TEMP\t.txt" $env:T
-          $c = "pwsh -NoProfile -File `"$pwd\.github\stress\watch.ps1`" -Token `"$env:RUNNER_TEMP\t.txt`" -Repo $env:GITHUB_REPOSITORY -Sha $env:GITHUB_SHA -Name `"watch ${{ matrix.variant }} ${{ matrix.n }}`""
-          $r = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = $c }; "watcher: $($r.ProcessId), $($r.ReturnValue)"
       - name: part 1
         timeout-minutes: 3
         run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
@@ -110,5 +125,3 @@ jobs:
       - name: part 9
         timeout-minutes: 3
         run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
-      - run: Set-Content "$env:TEMP\xb-done" 1; Start-Sleep -Seconds 4
-        if: ${{ !cancelled() }}

@@ -6,8 +6,8 @@ $exe = "$env:LOCALAPPDATA\Programs\XploBox\XploBox.exe"; $data = "$env:APPDATA\X
 function Note($m) { Write-Host $m; Add-Content "$env:TEMP\xb-progress.log" "$((Get-Date).ToString('HH:mm:ss.f')) $m" }
 function Limited($file, $arguments) { $p = Start-Process $file -ArgumentList $arguments -PassThru; $null = $p.Handle; if (-not $p.WaitForExit(60000)) { throw "$file $arguments : no end after 60 s" }; $p.ExitCode }
 function Setup($tasks) {
-  $a = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:TEMP\xb-setup.log", "/TASKS=$tasks"); if ($Variant -eq 'noclose') { $a += '/NOCLOSEAPPLICATIONS' }
-  Note "setup $tasks"; $c = Limited $setup $a; Note "setup ended: $c"
+  $a = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$env:TEMP\xb-setup.log", "/TASKS=$tasks")
+  Note "setup $tasks"; $c = Limited $setup $a; Note "setup ended: $c"; if ($c -ne 0) { Get-Content "$env:TEMP\xb-setup.log" -Tail 30; throw "Setup failed: $c" }
   Select-String "$env:TEMP\xb-setup.log" -Pattern 'found|Shutting|in use' | Where-Object { $_.Line -notmatch 'found no app' } | ForEach-Object { Note $_.Line.Substring(26) }
 }
 function Start-Xplo {

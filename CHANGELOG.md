@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.1 (26 Dec 2026)
+
+### Fixed
+- **Updating with `XploBox-Setup.exe` could close another program**, if that program was reading `XploBox.exe` at that moment (for example a virus scanner or a backup). This was so since 2.0.0. Setup now stops only XploBox and waits until the file is free. If it stays in use, Setup says so and changes nothing.
+- `XploBox --stop` can no longer end another program that got the process number of the XploBox that just ended.
+
 ## 2.6.0 (25 Dec 2026)
 
 ### New

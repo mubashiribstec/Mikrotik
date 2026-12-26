@@ -26,8 +26,9 @@ UninstallDisplayName=XploBox
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-CloseApplications=yes
-RestartApplications=no
+; Not "yes": Windows would also close any other program that reads XploBox.exe at that moment,
+; such as a virus scanner or a backup. PrepareToInstall stops XploBox itself.
+CloseApplications=no
 OutputDir=..\build
 OutputBaseFilename=XploBox-Setup
 
@@ -60,10 +61,34 @@ begin
     Exec(ExpandConstant('{app}\XploBox.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+// Waits up to 15 seconds until no program uses the file.
+function WaitUntilFree(const FileName: String): Boolean;
+var
+  I: Integer;
+  F: TFileStream;
+begin
+  Result := not FileExists(FileName);
+  I := 0;
+  while not Result and (I < 60) do
+  begin
+    I := I + 1;
+    try
+      F := TFileStream.Create(FileName, 18); // 18: read and write, shared with nobody
+      F.Free;
+      Result := True;
+    except
+      Sleep(250);
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopXploBox();
-  Result := '';
+  if WaitUntilFree(ExpandConstant('{app}\XploBox.exe')) then
+    Result := ''
+  else
+    Result := 'XploBox.exe is still in use. Close XploBox, wait a moment and try again. Nothing was changed.';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

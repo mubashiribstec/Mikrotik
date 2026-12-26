@@ -64,6 +64,18 @@ test('20b: another program that answers on the remembered port is not taken for 
   srv.close();
 });
 
+test('20b: --stop never ends another program that got the number of the ended XploBox', async () => {
+  const dir = path.join(tmp, 'reused'); fs.mkdirSync(dir);
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']); started.push(other);
+  // Answers like XploBox, and is gone after the stop request; its number now belongs to the other program.
+  const srv = require('http').createServer((q, s) => { s.setHeader('connection', 'close'); s.end(q.url === '/api/health' ? '{"instance":true}' : '{"stopping":true}'); if (q.url === '/api/stop') srv.close(); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  fs.writeFileSync(path.join(dir, 'running.json'), JSON.stringify({ pid: other.pid, id: 'y'.repeat(32), port: srv.address().port }));
+  const stop = run(dir, '--stop'); await stop.done;
+  assert.match(stop.log, /was stopped/); assert.equal(other.exitCode, null); assert.equal(other.signalCode, null);
+  assert.ok(!fs.existsSync(path.join(dir, 'running.json')));
+});
+
 test('21a: Windows protects the AI key with DPAPI and can read it back', { skip: process.platform !== 'win32' }, () => {
   const dir = path.join(tmp, 'c');
   createAiStore(dir, {}).save({ provider: 'groq', model: 'm', key: 'win-key-123456789' });
