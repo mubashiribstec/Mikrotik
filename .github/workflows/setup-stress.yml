@@ -4,7 +4,7 @@ name: Setup stress
 on:
   push:
     branches: ['claude/**']
-    paths: ['.github/workflows/setup-stress.yml']
+    paths: ['.github/workflows/setup-stress.yml', '.github/stress/**']
 
 permissions:
   contents: read
@@ -55,14 +55,18 @@ jobs:
           path: build/XploBox-Setup.exe
           retention-days: 1
   stress:
-    name: Stress ${{ matrix.n }}
+    name: ${{ matrix.variant }} ${{ matrix.n }}
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write     # the watcher reports as a check of this commit
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        n: [1, 2, 3, 4, 5]
+        variant: [asis, noclose, before, stoponly]
     defaults:
       run:
         shell: pwsh
@@ -72,105 +76,39 @@ jobs:
         with:
           name: stress
           path: build
-      - name: 1 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 1 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 1 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 1 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 2 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 2 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 2 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 2 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 3 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 3 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 3 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 3 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 4 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 4 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 4 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 4 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 5 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 5 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 5 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 5 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 6 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 6 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 6 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 6 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 7 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 7 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 7 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 7 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: 8 install
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part install
-      - name: 8 window
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part window
-      - name: 8 upgrade
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part upgrade
-      - name: 8 uninstall
-        timeout-minutes: 3
-        run: ./packaging/test-setup.ps1 -Part uninstall
-      - name: State of the machine
-        if: always()
+      - name: Start the watcher
+        env:
+          T: ${{ github.token }}
         run: |
-          Get-WinEvent -FilterHashtable @{ LogName = 'System','Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-20) } -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $($_.Id): $(($_.Message -split "`n")[0])" }
-          Get-CimInstance Win32_OperatingSystem | ForEach-Object { "free memory: $([math]::Round($_.FreePhysicalMemory / 1MB, 1)) GB" }
-          Get-Process msedge, XploBox -ErrorAction SilentlyContinue | Group-Object ProcessName | ForEach-Object { "$($_.Name): $($_.Count)" }
+          Set-Content "$env:RUNNER_TEMP\t.txt" $env:T
+          $c = "pwsh -NoProfile -File `"$pwd\.github\stress\watch.ps1`" -Token `"$env:RUNNER_TEMP\t.txt`" -Repo $env:GITHUB_REPOSITORY -Sha $env:GITHUB_SHA -Name `"watch ${{ matrix.variant }} ${{ matrix.n }}`""
+          $r = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = $c }; "watcher: $($r.ProcessId), $($r.ReturnValue)"
+      - name: part 1
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 2
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 3
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 4
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 5
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 6
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 7
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 8
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - name: part 9
+        timeout-minutes: 3
+        run: ./.github/stress/run.ps1 -Variant ${{ matrix.variant }}
+      - run: Set-Content "$env:TEMP\xb-done" 1; Start-Sleep -Seconds 4
+        if: ${{ !cancelled() }}
