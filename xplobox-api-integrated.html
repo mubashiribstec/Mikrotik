@@ -226,8 +226,9 @@ const useIsMobile = (breakpoint = 860) => {
 };
 
 // ========== DIALOGS & TOASTS ==========
-// UI.toast('Saved', 'good')            — short message at the bottom of the screen
-// await UI.confirm('Remove it?', {...}) — modal yes/no, resolves true/false
+// UI.toast('Saved', 'good')  — short message at the bottom of the screen, with "Undo" when there is a way back
+// await UI.confirm('…', {…}) — yes or no, resolves true/false
+// Changes are not confirmed in advance: the server checks them and answers 428 when something can go wrong.
 const CANCELLED = 'Cancelled';
 const MAC_RE = /^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i;
 const Prefs = {
@@ -247,12 +248,17 @@ const UI = {
     this._loadErrSeen.set(key, now);
     this.toast(`Couldn't load ${what}: ${msg}`, 'bad');
   },
-  toast(message, tone = 'info') {
+  // opts.what: { label, name } is a second line, opts.action: { label, run } a button such as "Undo".
+  toast(message, tone = 'info', opts = {}) {
     if (!message || message === CANCELLED) return;
-    window.dispatchEvent(new CustomEvent('xplobox:toast', { detail: { message: String(message), tone } }));
+    window.dispatchEvent(new CustomEvent('xplobox:toast', { detail: { ...opts, message: String(message), tone } }));
   },
+  // What can go wrong with a change (lib/impact.js). Resolves to true for "Do it anyway".
+  risk(check, sessionId) {
+    return new Promise(resolve => window.dispatchEvent(new CustomEvent('xplobox:confirm', { detail: { check, sessionId, resolve } })));
+  },
+  // Only for things without a way back that the check above can't know.
   confirm(message, opts = {}) {
-    if (opts.destructive !== false && Prefs.get('confirmDestructive', true) === false) return Promise.resolve(true);
     return new Promise(resolve => {
       window.dispatchEvent(new CustomEvent('xplobox:confirm', { detail: { message, title: opts.title, okLabel: opts.okLabel, danger: opts.danger !== false, resolve } }));
     });
@@ -265,51 +271,97 @@ const UI = {
   },
 };
 
+// A line for each thing that can go wrong, the worst first.
+const RiskList = ({ risks }) => (
+  <div>
+    {risks.map((r, i) => (
+      <div key={r.id} style={{ display: 'flex', gap: 10, padding: '10px 0', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+        <span aria-hidden="true" style={{ flexShrink: 0, width: 20, height: 20, borderRadius: 999, background: r.level === 'bad' ? A.bad : A.warn, color: r.level === 'bad' ? '#fff' : '#111827', fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>!</span>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, color: A.text, lineHeight: 1.5 }}>{r.text}</div>
+          {r.detail && <div translate="no" dir="auto" style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, marginTop: 2, overflowWrap: 'anywhere' }}>{r.detail}</div>}
+        </div>
+      </div>
+    ))}
+  </div>
+);
+const WAY_BACK = {
+  router: 'If something goes wrong, do nothing: the router takes the change back by itself after 5 minutes.',
+  undo: 'You can take it back afterwards with one click on “Undo”.',
+  none: 'There is no “Undo” button for this.',
+};
+const SAYS_NO_UNDO = new Set(['restore', 'update', 'account-gone', 'copy-gone']); // the text says it already
+
+const Message = ({ t, onClose }) => {
+  const [hold, setHold] = React.useState(false), [busy, setBusy] = React.useState(false);
+  const tone = { good: A.good, bad: A.bad, warn: A.warn, info: A.accent }[t.tone] || A.accent;
+  const close = React.useRef(onClose); close.current = onClose;
+  React.useEffect(() => { if (hold || busy) return; const x = setTimeout(() => close.current(), t.action ? 10000 : t.tone === 'bad' ? 6500 : 4000); return () => clearTimeout(x); }, [hold, busy, t.action, t.tone]);
+  return (
+    <div role={t.tone === 'bad' ? 'alert' : 'status'} onPointerEnter={e => { if (t.action && e.pointerType === 'mouse') setHold(true); }} onPointerLeave={() => setHold(false)}
+      style={{ pointerEvents: 'auto', display: 'flex', gap: 10, alignItems: 'center', padding: '10px 14px', borderRadius: 10, background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderInlineStart: `4px solid ${tone}`, boxShadow: '0 8px 30px rgba(0,0,0,0.35)', fontSize: 13, lineHeight: 1.45, animation: 'slideIn 0.2s ease-out' }}>
+      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+        <span>{t.message}</span>
+        {t.what && <span style={{ display: 'block', fontSize: 12, color: A.textDim }}><span>{t.what.label}</span>{t.what.name && <>{': '}<span translate="no">{t.what.name}</span></>}</span>}
+      </span>
+      {t.action && <ABtn kind="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await t.action.run(); } finally { onClose(); } }}>{t.action.label}</ABtn>}
+      <button aria-label="Dismiss" onClick={onClose} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>×</button>
+    </div>
+  );
+};
+
 const DialogHost = () => {
   const [toasts, setToasts] = React.useState([]);
-  const [dialog, setDialog] = React.useState(null);
+  const [queue, setQueue] = React.useState([]); // one question at a time, in order
+  const dialog = queue[0], check = dialog && dialog.check, bad = !!check && check.risks.some(r => r.level === 'bad');
   const okRef = React.useRef(null);
+  const cancelRef = React.useRef(null);
   const inputRef = React.useRef(null);
   React.useEffect(() => {
     let seq = 0;
     const onToast = (e) => {
-      const id = ++seq;
-      setToasts(t => [...t.slice(-3), { id, ...e.detail }]);
-      setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), e.detail.tone === 'bad' ? 6500 : 4000);
+      const d = e.detail, id = ++seq, at = Date.now();
+      setToasts(t => {
+        // The screen's own "done" and the Undo button of the same change belong together.
+        const i = d.tone === 'good' && !d.action && !d.alone ? t.findIndex(x => x.action && x.own && at - x.at < 5000) : -1;
+        return i < 0 ? [...(d.action || d.alone ? t.filter(x => !x.action) : t).slice(-3), { ...d, id, at }] : t.map((x, n) => (n === i ? { ...x, message: d.message, what: null, own: false } : x));
+      });
     };
-    const onConfirm = (e) => setDialog(e.detail);
+    const onConfirm = (e) => setQueue(q => [...q, e.detail]);
+    const onUndoable = (e) => { const { sessionId, id, label, name } = e.detail; UI.toast('Done', 'good', { what: { label, name }, own: true, action: { label: 'Undo', run: () => undoOne(sessionId, id) } }); };
     window.addEventListener('xplobox:toast', onToast);
     window.addEventListener('xplobox:confirm', onConfirm);
-    return () => { window.removeEventListener('xplobox:toast', onToast); window.removeEventListener('xplobox:confirm', onConfirm); };
+    window.addEventListener('xplobox:undoable', onUndoable);
+    return () => { window.removeEventListener('xplobox:toast', onToast); window.removeEventListener('xplobox:confirm', onConfirm); window.removeEventListener('xplobox:undoable', onUndoable); };
   }, []);
   React.useEffect(() => {
     if (!dialog) return;
-    setTimeout(() => { const el = inputRef.current || okRef.current; if (el) el.focus(); }, 0);
+    setTimeout(() => { const el = inputRef.current || (bad && cancelRef.current) || okRef.current; if (el) el.focus(); }, 0);
     const onKey = (e) => { if (e.key === 'Escape') close(false); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dialog]);
-  const close = (answer) => { if (dialog) dialog.resolve(answer && dialog.input !== undefined ? { text: inputRef.current.value.trim() } : answer); setDialog(null); };
-  const toneColor = { good: A.good, bad: A.bad, warn: A.warn, info: A.accent };
+  const close = (answer) => { if (dialog) dialog.resolve(answer && dialog.input !== undefined ? { text: inputRef.current.value.trim() } : answer); setQueue(q => q.slice(1)); };
+  const button = (kind) => ({ padding: '8px 14px', borderRadius: 8, border: kind ? 'none' : `1px solid ${A.borderStrong}`, cursor: 'pointer', fontWeight: kind ? 600 : 500, fontSize: 12.5, fontFamily: A.ui, color: kind ? '#fff' : A.text, background: kind === 'bad' ? '#DC2626' : kind ? A.fill : A.surface });
   return (
     <>
       <div aria-live="polite" style={{ position: 'fixed', left: '50%', bottom: 20, transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', gap: 8, zIndex: 10001, width: 'min(440px, calc(100vw - 32px))', pointerEvents: 'none' }}>
-        {toasts.map(t => (
-          <div key={t.id} role={t.tone === 'bad' ? 'alert' : 'status'} style={{ pointerEvents: 'auto', display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 14px', borderRadius: 10, background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderLeft: `3px solid ${toneColor[t.tone] || A.accent}`, boxShadow: '0 10px 30px rgba(0,0,0,0.35)', fontSize: 13, lineHeight: 1.45, animation: 'slideIn 0.2s ease' }}>
-            <span style={{ flex: 1, wordBreak: 'break-word' }}>{t.message}</span>
-            <button aria-label="Dismiss" onClick={() => setToasts(x => x.filter(y => y.id !== t.id))} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>×</button>
-          </div>
-        ))}
+        {toasts.map(t => <Message key={t.id} t={t} onClose={() => setToasts(x => x.filter(y => y.id !== t.id))} />)}
       </div>
       {dialog && (
         <div onClick={() => close(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000, padding: 16, animation: 'fadeIn 0.15s ease' }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="xb-dlg-title" onClick={e => e.stopPropagation()} style={{ width: 'min(420px, 100%)', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 20, boxShadow: '0 24px 60px rgba(0,0,0,0.45)' }}>
-            <div id="xb-dlg-title" style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>{dialog.title || 'Are you sure?'}</div>
-            <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.5, marginBottom: 18, whiteSpace: 'pre-wrap' }}>{dialog.message}</div>
-            {dialog.input !== undefined && <input ref={inputRef} defaultValue={dialog.input} maxLength={40} aria-labelledby="xb-dlg-title" onKeyDown={e => { if (e.key === 'Enter') close(true); }} style={{ width: '100%', padding: '9px 12px', marginBottom: 18, background: A.input, border: `1px solid ${A.borderStrong}`, borderRadius: 9, fontSize: 14, color: A.text, outline: 'none', boxSizing: 'border-box' }} />}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <ABtn kind="secondary" onClick={() => close(false)}>Cancel</ABtn>
-              <button ref={okRef} onClick={() => close(true)} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: '#fff', background: dialog.danger ? A.bad : A.accent }}>{dialog.okLabel || (dialog.danger ? 'Remove' : 'OK')}</button>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="xb-dlg-title" aria-describedby="xb-dlg-text" onClick={e => e.stopPropagation()} style={{ width: `min(${check ? 480 : 420}px, 100%)`, maxHeight: '85vh', overflow: 'auto', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 20, boxShadow: '0 20px 60px rgba(0,0,0,0.45)' }}>
+            <div id="xb-dlg-title" style={{ fontSize: 15, fontWeight: 600, marginBottom: check ? 4 : 8 }}>{check ? (bad ? 'This can cause a problem' : 'Good to know first') : dialog.title || 'Are you sure?'}</div>
+            {check ? (
+              <div id="xb-dlg-text" style={{ marginBottom: 18 }}>
+                <RiskList risks={check.risks} />
+                {!check.risks.some(r => SAYS_NO_UNDO.has(r.id)) && <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, paddingTop: 10, borderTop: `1px solid ${A.border}` }}>{WAY_BACK[check.wayBack] || WAY_BACK.none}</div>}
+              </div>
+            ) : <div id="xb-dlg-text" style={{ fontSize: 13, color: A.textDim, lineHeight: 1.5, marginBottom: 18, whiteSpace: 'pre-wrap' }}>{dialog.message}</div>}
+            {dialog.input !== undefined && <input ref={inputRef} defaultValue={dialog.input} maxLength={40} aria-labelledby="xb-dlg-title" onKeyDown={e => { if (e.key === 'Enter') close(true); }} style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${A.borderStrong}`, background: A.input, color: A.text, fontSize: 13, fontFamily: A.ui, marginBottom: 18 }} />}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              <button ref={cancelRef} onClick={() => close(false)} style={button('')}>Cancel</button>
+              <button ref={okRef} onClick={() => close(true)} style={button(check ? (bad ? 'bad' : 'ok') : dialog.danger ? 'bad' : 'ok')}>{check ? 'Do it anyway' : dialog.okLabel || 'OK'}</button>
             </div>
           </div>
         </div>
@@ -317,15 +369,11 @@ const DialogHost = () => {
     </>
   );
 };
-
-// Destructive API calls ask for confirmation in one place, for every screen.
-const CONFIRM_RULES = [
-  { re: /\/interfaces\/reset-mac$/, title: 'Reset MAC address?', msg: 'The interface gets its factory MAC address back. Devices that rely on the current MAC (for example your ISP) may need to relearn it.', ok: 'Reset' },
-  { re: /\/access\/remove$/,        title: 'Remove all access rules?', msg: 'All router services become reachable from every address that the firewall allows.', ok: 'Remove all' },
-  { re: /\/vpn-backup\/remove$/,     title: 'Remove the backup?', msg: 'Automatic switching stops, and the VPN is set up again as it was before XploBox. The tunnels themselves stay.', ok: 'Remove' },
-  { re: /\/vpn\/peer\/remove$/,      title: 'Remove this device?', msg: 'It can never connect with its key again. To let it back in, add it as a new device. If you are connected through it now, you lose this connection.', ok: 'Remove' },
-  { re: /\/remove(-recipe)?$/,      title: 'Remove from the router?', msg: 'This deletes it from your MikroTik. A backup can bring it back.', ok: 'Remove' },
-];
+// One of the last changes, taken back with one click (lib/safe-undo.js).
+const undoOne = async (sessionId, id) => {
+  try { const r = await API.call(sessionId, '/api/undo/last', { method: 'POST', body: JSON.stringify({ id }) }); UI.toast(r.message, 'good', { alone: true }); window.dispatchEvent(new CustomEvent('xplobox:undo')); window.dispatchEvent(new CustomEvent('xplobox:refresh')); }
+  catch (e) { UI.toast(e.message, 'bad'); }
+};
 
 // ========== CONTEXT ==========
 // The login that is open: { sessionId, router: { host, username, … } }
@@ -488,17 +536,7 @@ const API = {
       throw new Error('No session. Please login first.');
     }
 
-    const method = (options.method || 'GET').toUpperCase();
-    if (method !== 'GET' && !options.skipConfirm) {
-      const rule = CONFIRM_RULES.find(r => r.re.test(endpoint.split('?')[0]));
-      if (rule) {
-        let label = '';
-        try { const b = JSON.parse(options.body || '{}'); label = b.name || b.address || b.domain || ''; } catch (e) {}
-        const ok = await UI.confirm(label ? `“${label}” — ${rule.msg}` : rule.msg, { title: rule.title, okLabel: rule.ok });
-        if (!ok) throw new Error(CANCELLED);
-      }
-    }
-
+    const { accepted = [], quiet, ...request } = options, method = (options.method || 'GET').toUpperCase();
     const url = `${this.baseUrl}${endpoint}`;
     const headers = {
       'Content-Type': 'application/json',
@@ -508,13 +546,17 @@ const API = {
     if (sessionId) {
       headers['x-session-id'] = sessionId;
     }
-    // The router gets a timer that takes a risky change back unless it is kept (see UndoBanner).
-    if (method !== 'GET' && Prefs.get('safeUndo', true)) headers['X-Safe-Undo'] = '1';
+    if (method !== 'GET' && sessionId) {
+      headers['X-Check'] = '1'; // what can go wrong? (answer 428, see below)
+      if (accepted.length) headers['X-Accept-Risk'] = accepted.join(); // risks the screen itself has shown
+      // The router gets a timer that takes a risky change back unless everything still works (see UndoBanner).
+      if (Prefs.get('safeUndo', true)) headers['X-Safe-Undo'] = '1';
+    }
     if (method !== 'GET' && currentScreen) headers['X-Screen'] = currentScreen; // for "What changed"
 
     let response;
     try {
-      response = await fetch(url, { ...options, headers });
+      response = await fetch(url, { ...request, headers });
     } catch (e) {
       // The XploBox server itself is unreachable (stopped, or this device left the network)
       window.dispatchEvent(new CustomEvent('xplobox:offline'));
@@ -530,6 +572,13 @@ const API = {
       throw new Error('Session expired. Please login again.');
     }
 
+    // Nothing was done yet: the person decides, once, and then it is sent again.
+    if (response.status === 428) {
+      const { check } = await response.json();
+      if (!(await UI.risk(check, sessionId))) throw new Error(CANCELLED);
+      return this.call(sessionId, endpoint, { ...options, accepted: [...new Set([...accepted, ...check.risks.map(r => r.id)])] });
+    }
+
     if (!response.ok) {
       const err = await response.json().catch(() => ({ error: response.statusText }));
       const e = new Error(err.error || response.statusText);
@@ -537,7 +586,9 @@ const API = {
       throw e;
     }
 
-    return await response.json();
+    const data = await response.json();
+    if (!quiet && data && data.canUndo && response.headers.get('X-Undo-Id')) window.dispatchEvent(new CustomEvent('xplobox:undoable', { detail: { sessionId, ...data.canUndo } }));
+    return data;
   },
 
   // extra: { acceptFingerprint, replacePin, legacyAlgorithms } (router key trust, old SSH).
@@ -633,8 +684,8 @@ const API = {
     return this.call(sessionId, `/api/system/update${check ? '?check=1' : ''}`);
   },
 
-  async installUpdate(sessionId, withoutBackup = false) {
-    return this.call(sessionId, '/api/system/update/install', { method: 'POST', body: JSON.stringify({ confirm: true, withoutBackup }) });
+  async installUpdate(sessionId, withoutBackup = false, accepted = []) {
+    return this.call(sessionId, '/api/system/update/install', { method: 'POST', accepted, body: JSON.stringify({ confirm: true, withoutBackup }) });
   },
 
   async testDomain(sessionId, domain) {
@@ -696,8 +747,9 @@ const API = {
   async createBackup(sessionId, { name, password, unencrypted } = {}) {
     return this.call(sessionId, '/api/backup/create', { method: 'POST', body: JSON.stringify({ name: name || undefined, password: password || undefined, unencrypted: !!unencrypted }) });
   },
-  async restoreBackup(sessionId, filename, password, confirm) {
-    return this.call(sessionId, '/api/backup/restore', { method: 'POST', skipConfirm: true, body: JSON.stringify({ filename, password: password || undefined, confirm }) });
+  // The screen shows what a restore does right above the button.
+  async restoreBackup(sessionId, filename, password) {
+    return this.call(sessionId, '/api/backup/restore', { method: 'POST', accepted: ['restore'], body: JSON.stringify({ filename, password: password || undefined, confirm: 'RESTORE' }) });
   },
   // Downloads go through fetch (the session travels in a header, never in a URL).
   async downloadBackup(sessionId, filename) {
@@ -902,11 +954,11 @@ const API = {
       body: JSON.stringify({ name, source, policy }),
     });
   },
-  async removeScript(sessionId, name, skipConfirm) {
+  async removeScript(sessionId, name, quiet) {
     return this.call(sessionId, '/api/scripts/remove', {
       method: 'POST',
       body: JSON.stringify({ name }),
-      skipConfirm,
+      quiet,
     });
   },
 
@@ -938,8 +990,8 @@ const API = {
   async addScheduler(sessionId, name, onEvent, startTime, interval, comment) {
     return this.call(sessionId, '/api/scheduler/add', { method: 'POST', body: JSON.stringify({ name, onEvent, startTime, interval, comment }) });
   },
-  async removeScheduler(sessionId, name, skipConfirm) {
-    return this.call(sessionId, '/api/scheduler/remove', { method: 'POST', body: JSON.stringify({ name }), skipConfirm });
+  async removeScheduler(sessionId, name, quiet) {
+    return this.call(sessionId, '/api/scheduler/remove', { method: 'POST', body: JSON.stringify({ name }), quiet });
   },
   async toggleScheduler(sessionId, name, disabled) {
     return this.call(sessionId, '/api/scheduler/toggle', { method: 'POST', body: JSON.stringify({ name, disabled }) });
@@ -2215,8 +2267,6 @@ const HealthCard = ({ sessionId, onNavigate }) => {
   React.useEffect(() => { if (sessionId) load(); }, [sessionId, load]);
 
   const fix = async (c) => {
-    const msg = (c.warning ? c.warning + '\n\n' : '') + 'XploBox saves a copy of the current settings first.';
-    if (!(await UI.confirm(msg, { title: `${c.fixLabel || 'Fix'}?`, okLabel: c.fixLabel || 'Fix', danger: false }))) return;
     setFixing(c.id);
     try { await API.healthFix(sessionId, c.fix); UI.toast('Done', 'good'); await load(); }
     catch (e) { UI.toast(e.message, 'bad'); }
@@ -2257,6 +2307,7 @@ const HealthCard = ({ sessionId, onNavigate }) => {
               <div style={{ flex: 1, minWidth: 200 }}>
                 <div style={{ fontSize: 13, fontWeight: 500 }}>{c.title}</div>
                 {c.detail && <div style={{ fontSize: 12, color: A.textDim, marginTop: 2 }}>{c.detail}</div>}
+                {c.fix && c.warning && <div style={{ fontSize: 12, color: 'var(--warn-text)', marginTop: 2 }}>{c.warning}</div>}
               </div>
               {c.fix && <ABtn kind="primary" disabled={!!fixing} onClick={() => fix(c)}>{fixing === c.id ? 'Working…' : (c.fixLabel || 'Fix it')}</ABtn>}
               {!c.fix && c.action === 'setup' && <ABtn kind="secondary" onClick={() => go('setup')}>Open Quick Setup</ABtn>}
@@ -2765,8 +2816,6 @@ const WANScreen = ({ sessionId }) => {
   };
 
   const handleApply = async () => {
-    const ok = await UI.confirm(`Apply ${lbMethod.toUpperCase()} on ${selectedWans.map(w => w.name).join(' + ')}? XploBox saves a configuration snapshot first. If any step fails, everything is undone.`, { title: 'Apply multi-WAN', okLabel: 'Apply', destructive: false, danger: false });
-    if (!ok) return;
     setApplying(true); setApplyMsg('Applying…'); setApplyFail(null);
     try {
       const result = await API.applyLoadBalance(sessionId, wansWithWeights, lbMethod, healthCheck);
@@ -2780,8 +2829,6 @@ const WANScreen = ({ sessionId }) => {
   };
 
   const handleRemove = async () => {
-    const ok = await UI.confirm('Remove all multi-WAN rules XploBox added (routes, marking, health checks)? DHCP/PPPoE route priorities go back to 1.', { title: 'Remove multi-WAN', okLabel: 'Remove' });
-    if (!ok) return;
     try { const r = await API.removeLoadBalance(sessionId); setApplyMsg('✓ ' + r.message); setApplyFail(null); }
     catch (e) { setApplyMsg('✗ ' + e.message); }
   };
@@ -3012,7 +3059,6 @@ const LinesScreen = ({ sessionId }) => {
   };
 
   const removeAll = async () => {
-    if (!(await UI.confirm('Every device and VPN goes back to the automatic line, and XploBox removes its rules for this from the router.', { title: 'Set everything to automatic?', okLabel: 'Set to automatic' }))) return;
     try { const r = await API.removeInternetLines(sessionId); setNotes(null); UI.toast(r.message, 'good'); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
   const rename = async (l) => {
@@ -3578,7 +3624,6 @@ const ClientsScreen = ({ sessionId }) => {
 
   const togglePause = async (c) => {
     const pausing = !c.paused;
-    if (pausing && !(await UI.confirm(`${nameOf(c)} won't be able to use the internet until you resume it. It stays connected to your network.`, { title: 'Pause internet?', okLabel: 'Pause', danger: false }))) return;
     setBusy(c.mac);
     try {
       await API.pauseDevice(sessionId, c.mac, c.ip, pausing);
@@ -3701,7 +3746,6 @@ const GuestScreen = ({ sessionId }) => {
     setWorking(false);
   };
   const turnOff = async () => {
-    if (!(await UI.confirm(`${info.ports.join(', ')} goes back to being a normal home network port.`, { title: 'Turn off the guest network?', okLabel: 'Turn off' }))) return;
     setWorking(true);
     try { await API.call(sessionId, '/api/guest/disable', { method: 'POST', body: '{}' }); UI.toast('Guest network is off', 'good'); await load(); }
     catch (e) { UI.toast(e.message, 'bad'); }
@@ -4363,10 +4407,6 @@ const VpnScreen = ({ sessionId }) => {
   const handlePptpToggle = async () => {
     setServerMsg('Applying…');
     try {
-      if (!pptpEnabled) {
-        const ok = await UI.confirm('PPTP is broken encryption (MS-CHAPv2): anyone who captures the traffic can recover the password and read the VPN. Use WireGuard or L2TP/IPsec instead. Enable PPTP anyway?', { title: 'PPTP is not secure', okLabel: 'Enable anyway', destructive: false });
-        if (!ok) { setServerMsg(''); return; }
-      }
       const r = await API.togglePptpServer(sessionId, !pptpEnabled, { localAddress: pptpLocal, remoteStart: pptpStart, remoteEnd: pptpEnd, acknowledgeInsecure: !pptpEnabled });
       setPptpEnabled(!pptpEnabled);
       setServerMsg('✓ ' + r.message);
@@ -4896,7 +4936,7 @@ const ScriptsScreen = ({ sessionId }) => {
     if (edit.isNew && own.some(s => s.name === name)) throw new Error(`There is already a script "${name}". Choose another name, or open that one and press Edit.`);
     await API.addScript(sessionId, name, edit.source, edit.policy || undefined); await load(); setEdit(null); setSel(name); UI.toast('Script saved on your router.', 'good');
   });
-  const remove = (name) => act('remove', async () => { await API.removeScript(sessionId, name); if (tasks.some(t => t.name === `sched-${name}`)) await API.removeScheduler(sessionId, `sched-${name}`, true); setSel(''); await load(); });
+  const remove = (name) => act('remove', async () => { await API.removeScript(sessionId, name); if (tasks.some(t => t.name === `sched-${name}`)) await API.removeScheduler(sessionId, `sched-${name}`); setSel(''); await load(); });
   const saveWhen = () => act('when', async () => {
     const w = RUN_WHEN.find(x => x.id === when.id), name = `sched-${mine.name}`;
     if (task) await API.removeScheduler(sessionId, name, true);
@@ -5095,7 +5135,6 @@ const BackupScreen = ({ sessionId }) => {
   const [bkPlain, setBkPlain]     = React.useState(false);
   const [restoreOf, setRestoreOf] = React.useState(null);   // filename being restored
   const [rsPw, setRsPw]           = React.useState('');
-  const [rsWord, setRsWord]       = React.useState('');
   const [rsBusy, setRsBusy]       = React.useState(false);
 
   const load = React.useCallback(async () => {
@@ -5131,9 +5170,9 @@ const BackupScreen = ({ sessionId }) => {
   const handleRestore = async () => {
     setRsBusy(true);
     try {
-      const r = await API.restoreBackup(sessionId, restoreOf, rsPw, rsWord.trim());
+      const r = await API.restoreBackup(sessionId, restoreOf, rsPw);
       UI.toast(r.message, 'good');
-      setRestoreOf(null); setRsPw(''); setRsWord('');
+      setRestoreOf(null); setRsPw('');
     } catch (e) { UI.toast(e.message, 'bad'); }
     setRsBusy(false);
   };
@@ -5213,7 +5252,7 @@ const BackupScreen = ({ sessionId }) => {
                     </td>
                     <td style={{ padding: '10px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <ABtn kind="secondary" onClick={() => handleDownload(b)}>Download</ABtn>{' '}
-                      {b.kind === 'binary' && <ABtn kind="secondary" onClick={() => { setRestoreOf(restoreOf === b.filename ? null : b.filename); setRsPw(''); setRsWord(''); }}>Restore…</ABtn>}
+                      {b.kind === 'binary' && <ABtn kind="secondary" onClick={() => { setRestoreOf(restoreOf === b.filename ? null : b.filename); setRsPw(''); }}>Restore…</ABtn>}
                     </td>
                   </tr>
                   {restoreOf === b.filename && (
@@ -5224,8 +5263,7 @@ const BackupScreen = ({ sessionId }) => {
                         </div>
                         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                           <AInput label="Backup password (blank if it has none)" type="password" value={rsPw} onChange={e => setRsPw(e.target.value)} />
-                          <AInput label="Type RESTORE to confirm" value={rsWord} onChange={e => setRsWord(e.target.value)} placeholder="RESTORE" />
-                          <ABtn kind="danger" onClick={handleRestore} disabled={rsBusy || rsWord.trim() !== 'RESTORE'}>{rsBusy ? 'Restoring…' : 'Restore and restart'}</ABtn>
+                          <ABtn kind="danger" onClick={handleRestore} disabled={rsBusy}>{rsBusy ? 'Restoring…' : 'Restore and restart'}</ABtn>
                           <ABtn kind="secondary" onClick={() => setRestoreOf(null)}>Cancel</ABtn>
                         </div>
                       </td>
@@ -5852,7 +5890,6 @@ const AccessControlScreen = ({ sessionId }) => {
   const [msg, setMsg]               = React.useState(null);
   const [selPorts, setSelPorts]     = React.useState([8291, 22, 80, 443, 8728]);
   const [bruteForce, setBruteForce] = React.useState(true);
-  const [confirmText, setConfirmText] = React.useState('');
   const [newIp, setNewIp]           = React.useState('');
   const [newComment, setNewComment] = React.useState('');
   const [addMsg, setAddMsg]         = React.useState(null);
@@ -5867,15 +5904,13 @@ const AccessControlScreen = ({ sessionId }) => {
 
   const togglePort = (p) => setSelPorts(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]);
 
-  const confirmWord = status?.confirmWord || 'RESTRICT';
-  const canApply = selPorts.length > 0 && status?.ownAddressAllowed && confirmText.trim() === confirmWord;
+  const canApply = selPorts.length > 0 && status?.ownAddressAllowed;
   const handleApply = async () => {
     setApplying(true); setMsg(null);
     try {
-      const r = await API.applyAccessControl(sessionId, selPorts, bruteForce, confirmText.trim());
+      const r = await API.applyAccessControl(sessionId, selPorts, bruteForce, status.confirmWord);
       const rb = (r.report || []).find(x => x.repeatedAttemptBlocking);
       setMsg({ ok: true, text: `${r.message}.${rb ? ` Repeated-attempt blocking: ${rb.repeatedAttemptBlocking}.` : ''}` });
-      setConfirmText('');
       load();
     } catch (e) { setMsg({ ok: false, text: e.message }); }
     setApplying(false);
@@ -5941,9 +5976,6 @@ const AccessControlScreen = ({ sessionId }) => {
                 {applying ? '…' : 'Disable'}
               </button>
             )}
-            <input value={confirmText} onChange={e => setConfirmText(e.target.value)} aria-label={`Type ${confirmWord} to confirm`}
-              placeholder={confirmWord} title={`Type ${confirmWord} to confirm`} disabled={!status?.ownAddressAllowed}
-              style={{ width: 130, background: A.input, border: `1px solid ${A.border}`, borderRadius: 8, padding: '7px 10px', color: A.text, fontSize: 12, fontFamily: A.mono, outline: 'none' }} />
             <button onClick={handleApply} disabled={applying || !canApply}
               style={{ padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', background: !canApply ? 'rgba(59,130,246,0.2)' : A.accent, color: '#fff', cursor: !canApply ? 'not-allowed' : 'pointer', opacity: applying ? 0.7 : 1 }}>
               {applying ? 'Applying…' : isActive ? 'Re-apply' : 'Apply Rules'}
@@ -6246,7 +6278,7 @@ const TerminalScreen = ({ sessionId }) => {
     const cur = { id, command, first: first || id, viaSocket: false, remembered: !!confirmToken };
     runRef.current = cur;
     setRunning({ id, stream: false });
-    if (API.wsManager && API.wsManager.send({ action: 'terminal-run', id, command, confirm: confirmToken })) { cur.viaSocket = true; return; }
+    if (API.wsManager && API.wsManager.send({ action: 'terminal-run', id, command, confirm: confirmToken, safeUndo: Prefs.get('safeUndo', true) })) { cur.viaSocket = true; return; }
     try {
       const r = await API.call(sessionId, '/api/terminal/exec', { method: 'POST', body: JSON.stringify({ command, confirm: confirmToken }) });
       onEvent({ id, event: 'start', secret: r.secret });
@@ -6424,7 +6456,11 @@ const TerminalScreen = ({ sessionId }) => {
       {confirm && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000, padding: 16 }} onKeyDown={e => { if (e.key === 'Escape') answerConfirm(false); }}>
           <div role="alertdialog" aria-modal="true" aria-labelledby="xb-term-confirm" className="xb-term-dialog" style={{ width: 'min(620px, 100%)', maxHeight: '85vh', overflow: 'auto', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 20 }}>
-            <div id="xb-term-confirm" style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>{confirm.lines.length > 1 ? `Run these ${confirm.lines.length} lines?` : 'Run this dangerous command?'}</div>
+            <div id="xb-term-confirm" style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>{confirm.lines.length > 1 ? `Run these ${confirm.lines.length} lines?` : confirm.risk === 'dangerous' ? 'Run this dangerous command?' : 'Run this command?'}</div>
+            {confirm.risks && confirm.risks.length > 0 && <>
+              <RiskList risks={confirm.risks} />
+              {confirm.wayBack === 'router' && <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, padding: '0 0 10px' }}>{WAY_BACK.router}</div>}
+            </>}
             {confirm.risk === 'dangerous' && confirm.effects.map(e => <div key={e} style={{ fontSize: 13, lineHeight: 1.5, color: A.text, marginBottom: 8, paddingLeft: 10, borderLeft: `3px solid ${A.bad}` }}>{e}</div>)}
             <div style={{ margin: '12px 0 16px', border: `1px solid ${A.border}`, borderRadius: 8 }}>
               {confirm.lines.map((l, i) => (
@@ -6555,6 +6591,7 @@ const ChangesScreen = ({ sessionId }) => {
         <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 2, lineHeight: 1.5 }}>The exact RouterOS commands behind every button you press. Passwords and keys are shown as ***.</div>
       </div>
       <AToggleRow label="Show the commands after every button" sub="A small window opens on every screen when a button changes the router." on={peek} onChange={v => { setPeek(v); Prefs.set('showCommands', v); }} />
+      <UndoList sessionId={sessionId} />
       <input aria-label="Search the changes" placeholder="Search, for example: mangle" value={find} onChange={e => setFind(e.target.value)} style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${A.border}`, background: A.input, color: A.text, fontSize: 13 }} />
       {error && <AAlert tone="warn">{error}</AAlert>}
       {!list && !error && <ASkeleton height={160} />}
@@ -6768,7 +6805,6 @@ const aiSummary = { cursor: 'pointer', fontSize: 12, color: A.textDim, padding: 
 
 const AiPlan = ({ sessionId, plan, onChange, onNewPlan }) => {
   const [busy, setBusy]   = React.useState('');
-  const [word, setWord]   = React.useState('');
   const [edit, setEdit]   = React.useState(null);     // [{ op, args }] while editing
   const [diff, setDiff]   = React.useState(null);
   const open = plan.status === 'proposed';
@@ -6782,7 +6818,7 @@ const AiPlan = ({ sessionId, plan, onChange, onNewPlan }) => {
   const approve = async () => {
     setBusy('run'); onChange({ ...plan, status: 'running' });
     try {
-      const p = await API.call(sessionId, `/api/ai/plan/${plan.id}/approve`, { method: 'POST', body: JSON.stringify({ confirm: word }) });
+      const p = await API.call(sessionId, `/api/ai/plan/${plan.id}/approve`, { method: 'POST', body: '{}' });
       onChange(p); UI.toast(p.message, 'good');
     } catch (e) {
       if (e.body && e.body.steps) onChange(e.body); else { UI.toast(e.message, 'bad'); await API.call(sessionId, `/api/ai/plan/${plan.id}`).then(onChange).catch(() => onChange({ ...plan, status: 'failed', message: `${e.message} Check the router before you try again.` })); }
@@ -6791,13 +6827,17 @@ const AiPlan = ({ sessionId, plan, onChange, onNewPlan }) => {
   const cancel = async () => { setBusy('cancel'); try { onChange(await API.call(sessionId, `/api/ai/plan/${plan.id}/cancel`, { method: 'POST' })); } catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); } };
   const saveEdit = async () => {
     setBusy('edit');
-    try { onChange(await API.call(sessionId, '/api/ai/plan', { method: 'POST', body: JSON.stringify({ replaces: plan.id, operations: edit }) })); setEdit(null); setWord(''); }
+    try { onChange(await API.call(sessionId, '/api/ai/plan', { method: 'POST', body: JSON.stringify({ replaces: plan.id, operations: edit }) })); setEdit(null); }
     catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); }
   };
   const undo = async (s) => {
     setBusy('undo');
-    try { onNewPlan(await API.call(sessionId, '/api/ai/plan', { method: 'POST', body: JSON.stringify({ operations: [s.undo] }) })); }
-    catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); }
+    try {
+      const p = await API.call(sessionId, '/api/ai/plan', { method: 'POST', body: JSON.stringify({ operations: [s.undo] }) });
+      const show = onNewPlan(p);
+      try { const r = await API.call(sessionId, `/api/ai/plan/${p.id}/approve`, { method: 'POST', body: '{}' }); show(r); UI.toast(r.message, 'good'); }
+      catch (e) { if (e.body && e.body.steps) show(e.body); else throw e; }
+    } catch (e) { UI.toast(e.message, 'bad'); } finally { setBusy(''); }
   };
   const setArg = (i, k, v) => setEdit(list => list.map((o, n) => (n === i ? { ...o, args: { ...o.args, [k]: v } } : o)));
   const status = { proposed: ['Not applied yet', 'accent'], running: ['Applying…', 'accent'], done: ['Applied', 'good'], failed: ['Stopped', 'bad'], cancelled: ['Cancelled', 'dim'], replaced: ['Replaced', 'dim'], expired: ['Too old', 'dim'] }[plan.status] || [plan.status, 'dim'];
@@ -6833,7 +6873,7 @@ const AiPlan = ({ sessionId, plan, onChange, onNewPlan }) => {
             {open && s.ifItFails.length > 0 && <details><summary style={aiSummary}>If a command fails, XploBox may also run ({s.ifItFails.length})</summary><AiCommands list={s.ifItFails} label="Clean-up commands" /></details>}
             {s.sent && s.sent.length > 0 && <details open={s.status === 'failed'}><summary style={aiSummary}>What was sent ({s.sent.length})</summary><AiCommands label="Commands sent" list={s.sent.map(x => `${x.ok ? '✓' : x.unknown ? '?' : '✗'} ${x.command}${x.cleanup ? '   (clean-up)' : ''}${x.output ? `\n    ${x.output}` : ''}`)} /></details>}
           </>}
-          {s.status === 'applied' && s.undo && <div><ABtn kind="secondary" disabled={!!busy} onClick={() => undo(s)}>Prepare undo</ABtn></div>}
+          {s.status === 'applied' && s.undo && <div><ABtn kind="secondary" disabled={!!busy} onClick={() => undo(s)}>{busy === 'undo' ? 'Undoing…' : 'Undo'}</ABtn></div>}
           {edit && edit.length > 1 && <div><ABtn onClick={() => setEdit(l => l.filter((_, n) => n !== i))} disabled={!!busy}>Remove this step</ABtn></div>}
         </div>
       ))}
@@ -6851,12 +6891,9 @@ const AiPlan = ({ sessionId, plan, onChange, onNewPlan }) => {
 
       {open && edit && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><ABtn kind="primary" disabled={!!busy} onClick={saveEdit}>{busy ? 'Checking…' : 'Update plan'}</ABtn><ABtn kind="secondary" onClick={() => setEdit(null)}>Back</ABtn></div>}
       {open && !edit && <>
-        {plan.confirmWord && <label style={{ fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span>This plan can cut you off from the router. Type <b>{plan.confirmWord}</b> to approve it:</span>
-          <input value={word} onChange={e => setWord(e.target.value)} autoComplete="off" aria-label={`Type ${plan.confirmWord} to approve`} style={{ width: 160, padding: '8px 10px', borderRadius: 8, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontFamily: A.mono }} />
-        </label>}
+        {plan.risks && plan.risks.length > 0 && <div style={{ borderTop: `1px solid ${A.border}` }}><RiskList risks={plan.risks} /></div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <ABtn kind="primary" disabled={!!busy || (plan.confirmWord && word !== plan.confirmWord)} onClick={approve}>Approve and apply</ABtn>
+          <ABtn kind="primary" disabled={!!busy} onClick={approve}>Approve and apply</ABtn>
           <ABtn kind="secondary" disabled={!!busy} onClick={() => setEdit(plan.steps.map(s => ({ op: s.op, args: { ...s.args } })))}>Edit</ABtn>
           <ABtn kind="secondary" disabled={!!busy} onClick={cancel}>Cancel</ABtn>
           <span style={{ fontSize: 11.5, color: A.textFaint }}>Nothing has been changed yet.</span>
@@ -6918,9 +6955,9 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
       patch(id, m => ({ busy: false, error: ac.signal.aborted ? 'Stopped.' : e.message, code: e.code, text: m.text }));
     } finally { stop.current = null; setBusy(false); aiSave(); setTimeout(() => inputRef.current && inputRef.current.focus(), 0); }
   };
-  const clear = async () => {
-    if (!(await UI.confirm('The conversation is deleted from this browser. Changes made on the router stay.', { title: 'Clear the conversation?', okLabel: 'Clear' }))) return;
-    update(() => []); try { localStorage.removeItem('xplobox_pref_' + AiChat.key); } catch (e) {}
+  const clear = () => {
+    const old = AiChat.list, key = AiChat.key; update(() => []); try { localStorage.removeItem('xplobox_pref_' + key); } catch (e) {}
+    UI.toast('The conversation is cleared', 'good', { action: { label: 'Undo', run: () => { if (AiChat.key === key) { update(l => [...old, ...l]); aiSave(); } } } });
   };
   const provider = cfg && cfg.providers.find(p => p.id === cfg.provider);
 
@@ -6965,7 +7002,7 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
                 {m.busy && <div role="status" style={{ fontSize: 12, color: A.textFaint }}>{m.text ? 'Writing…' : 'Reading the router and asking the AI…'}</div>}
                 {m.error && <AAlert tone="error">{m.error} {['key', 'setup', 'model', 'quota'].includes(m.code) && <button onClick={openSettings} style={{ background: 'none', border: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, font: 'inherit' }}>Open AI settings</button>}</AAlert>}
                 {m.refused && <AAlert tone="warn">{m.refused}</AAlert>}
-                {m.plan && <AiPlan sessionId={sessionId} plan={m.plan} onChange={p => { patch(m.id, { plan: p }); aiSave(); }} onNewPlan={p => { update(l => [...l, { id: p.id, role: 'assistant', text: 'Here is how to undo that step.', plan: p }]); }} />}
+                {m.plan && <AiPlan sessionId={sessionId} plan={m.plan} onChange={p => { patch(m.id, { plan: p }); aiSave(); }} onNewPlan={p => { update(l => [...l, { id: p.id, role: 'assistant', text: 'The step is taken back with this plan.', plan: p }]); return r => { patch(p.id, { plan: r }); aiSave(); }; }} />}
                 {m.manual && <section aria-label="Suggested commands" style={{ border: `1px dashed ${A.borderStrong}`, borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><APill tone="warn">NOT EXECUTED</APill><span style={{ fontSize: 12.5, color: A.textDim }}>XploBox can't do this for you. Check each command, then run it yourself in the Terminal.</span></div>
                   {m.manual.why && <AiText text={m.manual.why} />}
@@ -7024,7 +7061,7 @@ const AiSettings = ({ sessionId }) => {
   const loadModels = run('models', async () => { const r = await API.call(sessionId, '/api/ai/models'); setModels(r.models); setMsg({ tone: 'info', text: r.models.length ? `${r.models.length} models found. Pick one from the Model box.` : 'The service sent an empty list.' }); });
   const remove = run('remove', async () => {
     if (!(await UI.confirm('The saved key and choices are deleted from this computer. The assistant is off until you set it up again.', { title: 'Delete the AI settings?', okLabel: 'Delete' }))) return;
-    take(await API.call(sessionId, '/api/ai/settings', { method: 'DELETE', skipConfirm: true })); setModels([]);
+    take(await API.call(sessionId, '/api/ai/settings', { method: 'DELETE' })); setModels([]);
   });
 
   return <>
@@ -7227,70 +7264,103 @@ const NotificationsPanel = ({ sessionId }) => {
 };
 
 // ========== SAFE UNDO ==========
-// The router takes a risky change back by itself unless "Keep" is pressed (lib/safe-undo.js).
+// A change that can break the network has a timer on the router (lib/safe-undo.js). XploBox checks
+// by itself whether everything still works and removes the timer. This bar appears only when there is
+// something to see: a problem, a big change being checked, or work that XploBox can't judge.
 const UndoBanner = ({ sessionId }) => {
   const [st, setSt] = React.useState(null);   // { pending, last }
   const [left, setLeft] = React.useState(null);
   const [busy, setBusy] = React.useState('');
   const [lost, setLost] = React.useState(false);
-  const seen = React.useRef({ pending: false, last: 0 });
+  const seen = React.useRef({ pending: null, last: 0 });
 
   const load = React.useCallback(async () => {
     try {
-      const d = await API.getUndo(sessionId);
-      const was = seen.current;
-      // The clock ran out while this page was open: say what happened.
-      if (was.pending && !d.pending && d.last && d.last.result === 'undone' && d.last.at !== was.last) UI.toast(`Undone: ${d.last.label}. The old settings are back.`, 'warn');
-      seen.current = { pending: !!d.pending, last: d.last ? d.last.at : 0 };
+      const d = await API.getUndo(sessionId), was = seen.current, last = d.last;
+      if (was.pending && !d.pending && last && last.at !== was.last) {
+        if (last.result === 'undone') {
+          UI.toast('The router took this change back. The old settings are active again.', 'warn', { what: { label: last.label, name: last.name } });
+          window.dispatchEvent(new CustomEvent('xplobox:refresh'));
+        } else if (last.auto && last.kind === 'backup') UI.toast('Everything still works, so the change stays.', 'good', { what: { label: last.label, name: last.name } });
+      }
+      seen.current = { pending: d.pending, last: last ? last.at : 0 };
       setSt(d); setLost(false); setLeft(d.pending ? d.pending.secondsLeft : null);
-      return d;
-    } catch (e) { setLost(true); return null; }
+    } catch (e) { setLost(true); }
   }, [sessionId]);
 
   React.useEffect(() => {
     load();
-    const now = () => load();
-    window.addEventListener('xplobox:undo', now);
-    return () => window.removeEventListener('xplobox:undo', now);
-  }, [load]);
-  const pending = st && st.pending;
+    window.addEventListener('xplobox:undo', load);
+    // Closing the page must not look like "cut off by the change".
+    const bye = () => { if (seen.current.pending) fetch('/api/undo', { keepalive: true, headers: { 'x-session-id': sessionId } }).catch(() => {}); };
+    window.addEventListener('pagehide', bye);
+    return () => { window.removeEventListener('xplobox:undo', load); window.removeEventListener('pagehide', bye); };
+  }, [load, sessionId]);
+  const p = st && st.pending;
   React.useEffect(() => {
-    if (!pending) return;
+    if (!p) return;
     const tick = setInterval(() => setLeft(s => (s === null ? s : Math.max(0, s - 1))), 1000);
-    const stop = every(10000, load);
-    return () => { clearInterval(tick); stop(); };
-  }, [!!pending, load]);
-  React.useEffect(() => { if (left === 0) { const t = setTimeout(load, 4000); return () => clearTimeout(t); } }, [left, load]);
+    const ask = setInterval(load, 5000); // also in a hidden tab: it tells XploBox that this page is still there
+    return () => { clearInterval(tick); clearInterval(ask); };
+  }, [!!p, load]);
 
-  if (!pending) return null;
-  const act = async (what) => {
-    if (what === 'undo' && pending.restarts && !(await UI.confirm('The router loads the settings from before the change and restarts. The internet is off for about 2 minutes, and you log in again.', { title: 'Undo and restart the router?', okLabel: 'Undo and restart' }))) return;
-    setBusy(what);
+  if (!p) return null;
+  const what = lost ? 'lost' : p.halfway ? 'halfway' : p.problem || (p.manual ? 'manual' : p.restarts ? 'checking' : '');
+  if (!what) return null; // a small change that works: the "Undo" of the message is enough
+  const [title, text] = {
+    lost: ['This page has lost XploBox since the change.', 'Wait. The router takes the change back by itself.'],
+    router: ['XploBox can\'t reach the router since this change.', 'Wait. The router takes the change back by itself.'],
+    internet: ['The internet stopped working after this change.', 'If you do nothing, the router takes the change back by itself.'],
+    halfway: ['The change stopped halfway.', 'If you do nothing, the router goes back to the old settings and restarts.'],
+    manual: ['Does everything still work?', p.restarts ? 'If you do nothing, the router goes back to the old settings and restarts.' : 'If you do nothing, the router goes back to the old settings.'],
+    checking: ['XploBox checks if everything still works.', 'If it does, the change stays. If not, the router takes it back by itself and restarts.'],
+  }[what];
+  const trouble = what !== 'manual' && what !== 'checking';
+  const act = async (how) => {
+    if (how === 'undo' && p.restarts && !(await UI.confirm('The router loads the settings from before the change and restarts. The internet is off for about 2 minutes, and you log in again.', { title: 'Undo and restart the router?', okLabel: 'Undo and restart' }))) return;
+    setBusy(how);
     try {
-      const r = what === 'keep' ? await API.keepChange(sessionId) : await API.undoChange(sessionId);
-      UI.toast(r.message, 'good');
-      seen.current = { pending: false, last: 0 };
+      const r = how === 'keep' ? await API.keepChange(sessionId) : await API.undoChange(sessionId);
+      UI.toast(r.message, 'good', { alone: true });
+      seen.current = { pending: null, last: 0 };
       setSt({ pending: null, last: null });
-      if (what === 'undo') window.dispatchEvent(new CustomEvent('xplobox:refresh'));
+      if (how === 'undo') window.dispatchEvent(new CustomEvent('xplobox:refresh'));
     } catch (e) { UI.toast(e.message, 'bad'); load(); }
     setBusy('');
   };
   const clock = left === null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   return (
-    <div role="status" className="xb-note" style={{ flex: '0 0 auto', padding: '10px 16px', borderBottom: `1px solid ${A.border}`, background: 'rgba(59,130,246,0.12)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
+    <div role={trouble ? 'alert' : 'status'} className="xb-note" style={{ flex: '0 0 auto', padding: '10px 16px', borderBottom: `1px solid ${A.border}`, background: trouble ? 'rgba(245,158,11,0.14)' : 'rgba(59,130,246,0.12)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
       <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-        <div style={{ fontWeight: 600, color: A.text }}>Does everything still work?{clock && <span dir="ltr" style={{ fontFamily: A.mono, marginInlineStart: 8, color: 'var(--accent-text)' }}>{clock}</span>}</div>
+        <div style={{ fontWeight: 600, color: trouble ? 'var(--warn-text)' : A.text }}><span>{title}</span>{clock && <span dir="ltr" style={{ fontFamily: A.mono, marginInlineStart: 8, color: 'var(--accent-text)' }}>{clock}</span>}</div>
         <div style={{ color: A.textDim, marginTop: 2, lineHeight: 1.45, overflowWrap: 'anywhere' }}>
-          <span>{pending.label}</span>{'. '}
-          <span>{pending.restarts ? 'If you do nothing, the router goes back to the old settings and restarts.' : 'If you do nothing, the router goes back to the old settings.'}</span>
-          {lost && <b style={{ color: 'var(--warn-text)' }}>{' '}XploBox can't reach the router now. Wait: it puts the old settings back by itself.</b>}
+          <span>{p.label}</span>{p.name && <>{': '}<span translate="no">{p.name}</span></>}{'. '}<span>{text}</span>
         </div>
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
-        <ABtn kind="secondary" disabled={!!busy} onClick={() => act('undo')}>{busy === 'undo' ? 'Undoing…' : 'Undo now'}</ABtn>
-        <ABtn kind="primary" disabled={!!busy} onClick={() => act('keep')}>{busy === 'keep' ? 'Saving…' : 'Keep the change'}</ABtn>
+        <ABtn kind={trouble ? 'primary' : 'secondary'} disabled={!!busy} onClick={() => act('undo')}>{busy === 'undo' ? 'Undoing…' : 'Undo now'}</ABtn>
+        <ABtn kind={trouble ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => act('keep')}>{busy === 'keep' ? 'Saving…' : 'Keep the change'}</ABtn>
       </div>
     </div>
+  );
+};
+
+// The changes of the last hour that one click takes back.
+const UndoList = ({ sessionId }) => {
+  const [list, setList] = React.useState([]), [busy, setBusy] = React.useState('');
+  const load = React.useCallback(() => API.getUndo(sessionId).then(d => setList(d.recent || [])).catch(() => {}), [sessionId]);
+  React.useEffect(() => { load(); window.addEventListener('xplobox:undo', load); const stop = every(5000, load); return () => { window.removeEventListener('xplobox:undo', load); stop(); }; }, [load]);
+  if (!list.length) return null;
+  return (
+    <ACard pad={14}>
+      <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 4 }}>You can still undo</div>
+      {list.map((x, i) => (
+        <div key={x.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '8px 0', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: 'anywhere' }}><span>{x.label}</span>{x.name && <>{': '}<span translate="no">{x.name}</span></>}<span style={{ display: 'block', fontSize: 11.5, color: A.textDim }}>{new Date(x.at).toLocaleTimeString()}</span></span>
+          <ABtn kind="secondary" disabled={!!busy} onClick={async () => { setBusy(x.id); await undoOne(sessionId, x.id); setBusy(''); load(); }}>{busy === x.id ? 'Undoing…' : 'Undo'}</ABtn>
+        </div>
+      ))}
+    </ACard>
   );
 };
 
@@ -7487,10 +7557,9 @@ const OfficeVpnScreen = ({ sessionId, onNavigate }) => {
       run('test', () => API.officeVpn(sessionId, 'test', { id: g.id }));
     };
     const use = async (t) => {
-      if (!(await UI.confirm('The VPN is interrupted for a few seconds.', { title: 'Use this tunnel now?', okLabel: 'Use it' }))) return;
       run(`use:${t.peer}`, () => API.officeVpn(sessionId, 'switch', { id: g.id, peer: t.peer }));
     };
-    const remove = () => run('remove', () => API.officeVpn(sessionId, 'remove', { id: g.id })); // API.call asks first
+    const remove = () => run('remove', () => API.officeVpn(sessionId, 'remove', { id: g.id }));
     const locked = !!busy || !!(test && test.running);
     return (
       <div key={g.id} data-office-vpn={g.id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -7736,7 +7805,6 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
 
   const run = async (key, fn, done) => { setBusy(key); try { const r = await fn(); UI.toast(done ? done(r) : r.message, 'good'); await load(); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(''); };
   const test = async (l) => {
-    if (!(await UI.confirm('The router downloads a file over this line for a few seconds and measures it. A fast line uses up to 50 MB of data.', { title: `Test the speed of ${l.label}?`, okLabel: 'Start the test', danger: false }))) return;
     run(l.name, () => API.speedTest(sessionId, l.name), r => `${l.label}: ${r.mbps} Mbps`);
   };
   const long = hours > 48, fmtTime = (at, axis) => (axis ? (long ? dayText(at) : hhmm(at)) : `${dayText(at)}, ${hhmm(at)}`);
@@ -7782,7 +7850,7 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
                 {l.gone ? <APill>Not used now</APill> : <APill tone={l.ok === false ? 'bad' : l.ok ? 'good' : 'dim'}>{l.ok === false ? 'Not working' : l.ok ? 'Working' : 'Checking…'}</APill>}
                 {l.isDefault && <APill tone="accent">In use</APill>}
               </div>
-              {!l.gone && <ABtn kind="secondary" disabled={!!busy || l.ok === false} onClick={() => test(l)}>{busy === name ? 'Testing…' : 'Test speed'}</ABtn>}
+              {!l.gone && <ABtn title="Downloads a file over this line for a few seconds, up to 50 MB" kind="secondary" disabled={!!busy || l.ok === false} onClick={() => test(l)}>{busy === name ? 'Testing…' : 'Test speed'}</ABtn>}
             </div>
             <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', margin: '14px 0' }}>
               {stat('Worked', checks ? `${(good / checks * 100).toFixed(good === checks ? 0 : 1)}%` : '—')}
@@ -7845,7 +7913,6 @@ const UsageScreen = ({ sessionId }) => {
   if (!d) return <div style={{ flex: 1, padding: 20 }}>{error ? <AAlert tone="info">{error}</AAlert> : <><ASkeleton height={70} /><div style={{ height: 10 }} /><ASkeleton height={220} /></>}</div>;
 
   const setCounting = async (on) => {
-    if (!on && !(await UI.confirm('XploBox stops counting. What it counted so far stays.', { title: 'Stop counting data use?', okLabel: 'Stop counting', danger: false }))) return;
     setBusy(true); try { await API.saveMonitor(sessionId, { usage: on }); await load(); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(false);
   };
   const save = async (remove) => {
@@ -8104,13 +8171,11 @@ const UpdatesPanel = ({ sessionId }) => {
   };
   React.useEffect(() => { load(false); }, [sessionId]);
   const install = async () => {
-    const ok = await UI.confirm(`Install RouterOS ${info.latest}? XploBox first saves a backup on the MikroTik. The device then downloads the update and reboots, so the internet will be down for about 3 minutes.`, { title: 'Update RouterOS?', okLabel: 'Update now', danger: false, destructive: false });
-    if (!ok) return;
     setBusy('install');
-    const run = async (withoutBackup) => { const r = await API.installUpdate(sessionId, withoutBackup); setMsg(r.message); UI.toast(r.message, r.success ? 'good' : 'info'); };
+    const run = async (withoutBackup) => { const r = await API.installUpdate(sessionId, withoutBackup, withoutBackup ? ['update'] : []); setMsg(r.message); UI.toast(r.message, r.success ? 'good' : 'info'); };
     try { await run(false); }
     catch (e) {
-      setMsg(e.message);
+      setMsg(e.message === CANCELLED ? '' : e.message);
       if (e.body && e.body.backupFailed && await UI.confirm(`${e.message}\n\nWithout a backup you can't go back to the current settings if the update goes wrong.`, { title: 'Update without a backup?', okLabel: 'Update without backup' })) {
         try { await run(true); } catch (e2) { setMsg(e2.message); }
       }
@@ -8120,7 +8185,7 @@ const UpdatesPanel = ({ sessionId }) => {
   return (
     <ACard pad={16}>
       <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 4 }}>RouterOS on your MikroTik</div>
-      <div style={{ fontSize: 11.5, color: A.textFaint, marginBottom: 14 }}>XploBox asks the MikroTik to check MikroTik's update server. Nothing is installed without your confirmation.</div>
+      <div style={{ fontSize: 11.5, color: A.textFaint, marginBottom: 14 }}>XploBox asks the MikroTik to check MikroTik's update server. Nothing is installed until you press the button.</div>
       {!info && busy && <ASkeleton height={60} />}
       {info && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 14 }}>
@@ -8147,14 +8212,12 @@ const UpdatesPanel = ({ sessionId }) => {
 const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
   const [activeSection, setActiveSection] = React.useState(() => { const s = Prefs.get('settingsSection', 'general'); Prefs.set('settingsSection', 'general'); return s; });
   const [startPage, setStartPageState]    = React.useState(() => Prefs.get('startPage', 'Dashboard'));
-  const [confirmDel, setConfirmDelState]  = React.useState(() => Prefs.get('confirmDestructive', true));
   const [themePref, setThemePref]         = React.useState(Theme.get());
   const [appVersion, setAppVersion]       = React.useState('');
   const [canStop, setCanStop]             = React.useState(false);
   const setStartPage = (v) => { setStartPageState(v); Prefs.set('startPage', v); };
   const [safeUndo, setSafeUndoState]      = React.useState(() => Prefs.get('safeUndo', true));
   const setSafeUndo = (v) => { setSafeUndoState(v); Prefs.set('safeUndo', v); };
-  const setConfirmDel = (v) => { setConfirmDelState(v); Prefs.set('confirmDestructive', v); };
   const setTheme = (v) => { setThemePref(v); Theme.set(v); };
   React.useEffect(() => { API.call(sessionId, '/api/app-info').then(d => { setAppVersion(d.version || ''); setCanStop(!!d.canStop); }).catch(() => {}); }, [sessionId]);
   // connection fields
@@ -8218,10 +8281,9 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
             </ACard>
             <ACard pad={16}>
               <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Safety</div>
-              <AToggleRow label="Ask before removing things" sub="Rules, users, addresses, queues, VLANs…" on={confirmDel} onChange={setConfirmDel} />
-              <div style={{ height: 8 }} />
-              <AToggleRow label="Safe undo for risky changes" sub="After a change to addresses, routes, ports or the firewall you have 5 minutes to press Keep. Otherwise the router takes it back by itself." on={safeUndo} onChange={setSafeUndo} />
-              <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, margin: '14px 0 8px' }}>Before your own commands in the Terminal, or work in WinBox, start it by hand. XploBox saves a backup on the router first.</div>
+              <AToggleRow label="Take changes back that break something" sub="After a change to addresses, routes, ports or the firewall XploBox checks that the router and the internet still work. If not, the router takes the change back by itself after 5 minutes." on={safeUndo} onChange={setSafeUndo} />
+              <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, marginTop: 10 }}>Before every change XploBox also checks what can go wrong, without internet or AI. It asks you only when there is a risk.</div>
+              <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, margin: '14px 0 8px' }}>For work in WinBox you can start this by hand. XploBox saves a backup on the router first.</div>
               <SafeUndoStart sessionId={sessionId} />
             </ACard>
           </>}
@@ -9342,29 +9404,29 @@ const App = () => {
     setAlerts([]); setSessionId(s.sessionId); setRouter({ host: s.host, port: s.port, username: s.username, connectionType: s.connectionType });
     navigate(s.connectionType === 'mac' ? 'FixAccess' : 'Dashboard');
   };
-  // Leaving while a change waits for "Keep": the router would take it back a few minutes later.
-  const mayLeave = async (id) => {
-    let d = null; try { d = await Promise.race([API.getUndo(id), new Promise(done => setTimeout(done, 2500))]); } catch {}
-    if (!d || !d.pending) return true;
-    return UI.confirm('A change is still waiting. If you log out without pressing “Keep the change”, the router takes it back by itself.', { title: 'Log out now?', okLabel: 'Log out' });
+  // The server first looks whether the last change did any harm, which can take a few seconds.
+  const goodbye = async (id) => {
+    try { const r = await API.logout(id); if (r && r.waiting) UI.toast('XploBox could not see that the last change works. The router takes it back in a few minutes.', 'warn'); } catch {}
   };
   const closeRouter = async (s) => {
     if (s.sessionId === sessionId) return handleLogout();
-    if (!(await mayLeave(s.sessionId))) return;
-    Routers.remove(s.sessionId);
-    try { await API.logout(s.sessionId); } catch {}
+    Routers.remove(s.sessionId); await goodbye(s.sessionId);
   };
 
-  const handleLogout = async () => {
-    if (sessionId && !(await mayLeave(sessionId))) return;
-    Routers.remove(sessionId);
+  // Something was undone: the screen reads everything again.
+  const [fresh, setFresh] = React.useState(0);
+  React.useEffect(() => { const again = () => setFresh(n => n + 1); window.addEventListener('xplobox:refresh', again); return () => window.removeEventListener('xplobox:refresh', again); }, []);
+
+  const handleLogout = () => {
+    const id = sessionId;
+    Routers.remove(id);
     try { localStorage.removeItem('xplobox_session'); } catch {}
     if (API.wsManager) {
       try { API.wsManager.close(); } catch {}
       API.wsManager = null;
     }
-    try { if (sessionId) await API.logout(sessionId); } catch {}
     setSessionId(null); setRouter(null); setPage('Login');
+    return id ? goodbye(id) : null;
   };
 
   const renderScreen = () => {
@@ -9489,7 +9551,7 @@ const App = () => {
             )}
             <UndoBanner key={`undo-${sessionId}`} sessionId={sessionId} />
             <CommandsPeek sessionId={sessionId} onOpen={() => navigate('Changes')} />
-            <ScreenGuard key={`${sessionId}|${page}`}>{renderScreen()}</ScreenGuard>
+            <ScreenGuard key={`${sessionId}|${page}|${fresh}`}>{renderScreen()}</ScreenGuard>
           </main>
         </div>
 

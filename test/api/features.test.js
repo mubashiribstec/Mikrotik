@@ -42,7 +42,7 @@ test('safe undo: a small change is taken back by the router itself, or kept', as
   assert.ok(timer()); assert.equal(timer().interval, '5m');
   // a second small change joins the first
   r = await call('/api/interfaces/toggle', { name: 'ether3', disable: true }, { undo: true });
-  assert.equal(r.status, 200); assert.match(r.body.undo.label, /Add address.*Switch port ether3/);
+  assert.equal(r.status, 200); assert.deepEqual([r.body.undo.label, r.body.undo.name, r.body.undo.more], ['Port switched off', 'ether3', 1]); assert.match(timer().comment, /Address added: 10\.50\.0\.1\/24 \+ Port switched off: ether3/);
   router.fire('xplobox-undo'); // nobody pressed "Keep"
   assert.equal(clean(router.config), start);
   // removing something and undoing it brings it back
@@ -55,7 +55,7 @@ test('safe undo: a small change is taken back by the router itself, or kept', as
   assert.deepEqual([back.gateway, back.distance, back.comment], ['192.168.88.9', '3', 'to "shop"']); rows('/ip route').pop();
   // keep
   await call('/api/dns/update', { servers: ['9.9.9.9'], allowRemoteRequests: true }, { undo: true });
-  assert.equal((await call('/api/undo')).body.pending.label, 'Change the DNS servers');
+  assert.equal((await call('/api/undo')).body.pending.label, 'DNS servers changed');
   assert.equal((await call('/api/undo/keep', {})).status, 200); assert.ok(!timer());
   assert.equal((await call('/api/undo')).body.last.result, 'kept');
   assert.equal((await call('/api/undo/keep', {})).status, 409);
@@ -69,9 +69,13 @@ test('safe undo: a big change goes back with a backup; a refused one leaves noth
   assert.notEqual(clean(router.config), start);
   router.fire('xplobox-undo'); await sleep(100); // the router restarts: the connection is made again by itself
   assert.equal(clean(router.config), start);
-  // small change waiting, then a big one: must be decided first
+  // small change waiting, then a big one: the small one did no harm, so it is kept first
   r = await call('/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether3' }, { undo: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
-  r = await call('/api/guest/apply', { port: 'ether4' }, { undo: true }); assert.equal(r.status, 409); assert.match(r.body.error, /First keep or undo/);
+  r = await call('/api/guest/apply', { port: 'ether4' }, { undo: true }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.undo.more, 0);
+  router.fire('xplobox-undo'); await sleep(100); await call('/api/undo'); assert.ok(rows('/ip address').some(a => a.address === '10.51.0.1/24'), 'only the big one was taken back'); rows('/ip address').pop();
+  // it broke the internet: now the person has to decide
+  assert.equal((await call('/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether3' }, { undo: true })).status, 200); router.config._dead = ['1.1.1.1', '8.8.8.8'];
+  r = await call('/api/guest/apply', { port: 'ether4' }, { undo: true }); assert.equal(r.status, 409); assert.match(r.body.error, /First keep or undo/); router.config._dead = [];
   assert.equal((await call('/api/undo/now', {})).status, 200);
   // a change that is refused takes its timer with it
   for (const bad of [['/api/ip-addresses/add', { address: 'nonsense', interface: 'ether3' }], ['/api/guest/apply', { port: 'nope' }], ['/api/routes/remove', { id: '*FFFF', destination: '1.1.1.1/32' }]]) {

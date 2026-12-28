@@ -89,6 +89,7 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/access-repair/preview`, `/apply` | addAddress/ssh/allow → bool, address → cidr (prefix required, private), interface → one of the listed inside ports | only over a MAC connection; 409 when the network is already used |
 | `POST /api/undo/start` | minutes → 5, 10 or 30 | 409 when something is already waiting; nothing changed when the backup or timer fails |
 | `POST /api/undo/keep`, `/now` | none | 409 when nothing is waiting; keep checks that the timer is really gone |
+| `POST /api/undo/last` | id → one of the last changes made with safe undo (1 hour) | 409 when it is gone, or when a later change of the same thing must be undone first |
 | `POST /api/monitor/settings` | usage, keepWatching → bool | |
 | `POST /api/monitor/enable-checks` | none | one tagged route per line; undo when a step fails |
 | `POST /api/monitor/speed-test` | line → one of the router's own lines | temporary route and name are removed whatever happens |

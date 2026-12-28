@@ -3,6 +3,7 @@ const ssh2 = require('ssh2');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const crypto = require('crypto');
 const WebSocket = require('ws');
 const http = require('http');
@@ -33,6 +34,8 @@ const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./l
 const { openConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
 const { createSafeUndo } = require('./lib/safe-undo.js');
+const { createOpposites } = require('./lib/opposites.js');
+const { createImpact, cutsOff, stopsInternet } = require('./lib/impact.js');
 const { createBedtime } = require('./lib/bedtime.js');
 const { createSpeedTest } = require('./lib/speed-test.js');
 const { writePrivate, readJson } = require('./lib/safe-file.js');
@@ -1831,10 +1834,8 @@ function discoverRouters(timeoutMs = 3000) {
 const discoverLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Please wait a moment before searching again.' } });
 
 // Loopback = the browser runs on the same computer as XploBox.
-function isLoopbackReq(req) {
-  const a = String(req.socket && req.socket.remoteAddress || '');
-  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
-}
+const isLoopback = (a) => /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(String(a || ''));
+function isLoopbackReq(req) { return isLoopback(req.socket && req.socket.remoteAddress); }
 
 // Discovery lists every MikroTik on the network, so it needs a session — except from this
 // computer itself, where "Find my MikroTik" on the login page has no session yet.
@@ -1992,33 +1993,38 @@ app.post('/api/login', connectLimiter, loginLimiter, async (req, res) => {
   }
 });
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId || !sessions.has(sessionId)) return res.status(401).json({ error: 'No session' });
 
+    // A change that did no harm is kept now. One that did is left to the router's own timer.
+    const kept = !connections.has(sessionId) || await safeUndo.leave(connections.get(sessionId));
     endSession(sessionId, 'Logged out');
-    res.json({ message: 'Logged out' });
+    res.json({ message: 'Logged out', ...(kept ? {} : { waiting: true }) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // ========== PROTECTED API ENDPOINTS ==========
-let safeUndo = null; // set further down
+let safeUndo = null, impact = null; // set further down
 
 app.use('/api/', apiLimiter);
+// What can go wrong with this change? Asked first, answered with 428 when there is a risk (lib/impact.js).
+app.use((req, res, next) => impact(req, res, next));
 // Keeps the RouterOS commands behind every button (lib/change-log.js). Before safe undo, to see its timer too.
 app.use(changeLog.middleware({ sessionOf: (r) => { const s = sessions.get(r.headers['x-session-id']); return s && !sessionExpired(s) ? s : null; } }));
 // Risky changes get a way back on the router first (lib/safe-undo.js).
-app.use((req, res, next) => (safeUndo ? safeUndo.middleware({ connectionOf: (r) => getConnection(r.headers['x-session-id']) })(req, res, next) : next()));
+const pageOf = (req) => (isLoopbackReq(req) ? '' : req.headers['x-session-id']); // a page on another device has to stay in reach too
+app.use((req, res, next) => safeUndo.middleware({ connectionOf: (r) => getConnection(r.headers['x-session-id']), pageOf })(req, res, next));
 
 // Touch session activity on every authenticated request
 app.use('/api/', (req, res, next) => {
   const sessionId = req.headers['x-session-id'];
   if (sessionId) {
     const sess = sessions.get(sessionId);
-    if (sess && !sessionExpired(sess)) sess.lastActivity = Date.now();
+    if (sess && !sessionExpired(sess)) { sess.lastActivity = Date.now(); if (connections.has(sessionId)) safeUndo.seen(connections.get(sessionId), sessionId); }
   }
   next();
 });
@@ -4044,19 +4050,84 @@ const vpnBackup = createVpnBackup({
 // The mock router needs no minute per tunnel.
 function vpnTiming() { const t = parseFloat(process.env.XPLOBOX_VPN_TEST_S); return t > 0 ? { testSeconds: t, switchSeconds: t, pollMs: 40 } : {}; }
 
-// The way back for risky changes: lib/safe-undo.js.
+const dnsSettings = async (conn) => {
+  const kv = parseRouterOSKeyValue(await conn.execute('/ip dns print'))[0];
+  return kv ? { servers: (kv.servers || '').replace(/\s+/g, ''), allowRemote: truthy(kv.allow_remote_requests) } : null;
+};
+// Can XploBox open a new connection to this router? Without logging in.
+async function canConnect(conn) {
+  if (conn instanceof RouterMacConnection) return true; // works without addresses and firewall
+  const { host, port, apiPort } = conn.config;
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port: conn instanceof RouterAPIConnection ? apiPort || port : port || 22 }), done = (ok) => { s.destroy(); resolve(ok); };
+    s.setTimeout(4000, () => done(false)); s.on('error', () => done(false));
+    s.on(conn instanceof RouterConnection ? 'data' : 'connect', () => done(true)); // SSH greets first
+  });
+}
+// One quick ping to two well-known addresses.
+async function internetWorks(conn) {
+  for (const host of ['1.1.1.1', '8.8.8.8']) {
+    const out = await conn.execute(pingCmd(host, 2, ' interval=200ms')), r = rosError(out) ? null : pingTotals(out);
+    if (r && r.received > 0) return true;
+  }
+  return false;
+}
+// Does this DNS server answer the router?
+async function answersNames(conn, server) {
+  if (conn instanceof RouterAPIConnection) return null; // the API can't ask
+  const out = String(await conn.execute(`:put [:resolve "example.com" server=${server}]`));
+  return !/timeout|timed out|unreachable|no route|refused/i.test(out);
+}
+// Before "Set everything to automatic": how to put every choice back.
+async function linesBack(conn) {
+  const o = await internetLines.overview(conn);
+  const had = [...o.devices, ...o.vpn].map(x => ({ target: { type: x.type, id: x.id }, choice: x.choice })).concat(o.tunnels.map(x => ({ target: { type: 'tunnel', id: x.remote }, choice: x.choice }))).filter(x => x.choice);
+  return had.length ? async (c, sessionId) => {
+    const failed = [];
+    for (const h of had) { try { await internetLines.assign(c, sessionId, { target: h.target, primary: h.choice.primary, backup: h.choice.backup }); } catch (e) { failed.push(e); } }
+    if (failed.length) { failed[0].message = `${failed.length} of ${had.length} choices could not be put back: ${failed[0].message}`; throw failed[0]; }
+  } : null;
+}
+// The exact opposite of a change (lib/opposites.js), used by the way back for risky changes and the Undo button.
+const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosGet, rosEscape, dnsSettings, linesBack });
 safeUndo = createSafeUndo({
-  rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosError, rosEscape, conflict, badInput,
-  dnsSettings: async (conn) => {
-    const kv = parseRouterOSKeyValue(await conn.execute('/ip dns print'))[0];
-    return kv ? { servers: (kv.servers || '').replace(/\s+/g, ''), allowRemote: truthy(kv.allow_remote_requests) } : null;
+  rosPrint, rosPrintSafe, rosRun, rosEscape, conflict, badInput, opposites, canConnect, internetWorks, cutsOff, stopsInternet,
+  vpnWayBack: (conn, body) => vpnBackup.wayBack(conn, body), timing: undoTiming(),
+});
+// The tests can't wait minutes.
+function undoTiming() { const f = parseFloat(process.env.XPLOBOX_UNDO_TEST_S); return f > 0 ? { everyMs: f * 250, bigEveryMs: f * 250, keepAfterMs: f * 1000, bigKeepBeforeEndMs: 300000 - f * 1000, probeGapMs: f * 1000 } : {}; }
+lifecycle.atStop(() => safeUndo.leaveAll());
+
+// The check before a change: lib/impact.js.
+const checker = createImpact({
+  rows: async (conn, menu, { ids = false } = {}) => { try { return await (ids ? rosPrintWithIds : rosPrint)(conn, menu); } catch (e) { if (e.fromRouter) return []; throw e; } },
+  lines: fetchWanStatus, dnsSettings, answersNames,
+  localMac: (ip) => { for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.address === ip) return n.mac; return ''; },
+  readScript: (conn, name) => (typeof name === 'string' && /^[\w.-]{1,64}$/.test(name) ? rosGet(conn, '/system script', { name }, 'source') : ''),
+  usedThisMonth: (sessionId, mac) => { const w = monitor && monitor.of(sessionId), d = w && monitor.usageOf(w, '').devices.find(x => x.mac === normMac(mac)); return d && d.limit ? d.limit.used : d ? d.up + d.down : 0; },
+  lineOk: async (conn, sessionId, name) => {
+    const l = (await fetchWanStatus(conn)).find(x => x.name === name), w = monitor && monitor.of(sessionId), m = w && monitor.view(w).lines.find(x => x.name === name);
+    return !l ? null : l.status === 'up' && !(m && m.ok === false);
   },
-  vpnWayBack: (conn, body) => vpnBackup.wayBack(conn, body),
+  hasOpposite: async (conn, path, body) => !!(await opposites[path].back(conn, body)),
+});
+impact = checker.middleware({
+  loginOf: (req) => { const id = req.headers['x-session-id'], session = sessions.get(id); return session && !sessionExpired(session) ? { conn: getConnection(id), session, sessionId: id, browser: normalizeIp(req.socket.remoteAddress) } : null; },
+  wayBack: (req, risks) => safeUndo.wayBack(req.path, req.body, { safe: req.headers['x-safe-undo'] === '1', cuts: cutsOff(risks) }),
 });
 app.get('/api/undo', setupGuard(async (req, res, conn) => { res.json(await safeUndo.status(conn)); }));
 app.post('/api/undo/start', setupGuard(async (req, res, conn) => { res.json(await safeUndo.start(conn, req.body.minutes)); }));
 app.post('/api/undo/keep', setupGuard(async (req, res, conn) => { res.json(await safeUndo.keep(conn)); }));
 app.post('/api/undo/now', setupGuard(async (req, res, conn) => { res.json(await safeUndo.undoNow(conn)); }));
+// Puts one small change back. That is a change too, so it is looked at first.
+app.post('/api/undo/last', setupGuard(async (req, res, conn, session, sessionId) => {
+  const id = String(req.body.id ?? ''), step = safeUndo.findRecent(conn, id);
+  if (Array.isArray(step.back) && req.headers['x-check'] === '1') {
+    const risks = await checker.ofCommands(step.back, { conn, session, sessionId, browser: normalizeIp(req.socket.remoteAddress) });
+    if (checker.refuse(req, res, risks, 'none')) return;
+  }
+  res.json(await safeUndo.undoRecent(conn, id, sessionId));
+}));
 
 // ========== WATCHING: INTERNET LINES, NEW DEVICES, DATA USE ==========
 // lib/monitor.js reads in the background; these routes show what it saw.
@@ -4802,8 +4873,8 @@ function apiModeProblem(command, c) {
   return null;
 }
 
-// Decide whether `command` may run now. Returns { ok: classification } or { refuse: {status, …} }.
-function checkTerminalCommand(session, conn, command, token) {
+// Decide whether `command` may run now. Returns { ok: classification, risks } or { refuse: {status, …} }.
+async function checkTerminalCommand(session, conn, command, token, browser) {
   if (typeof command !== 'string' || !command.trim()) return { refuse: { status: 400, error: 'Type a command first.' } };
   const state = terminalState(session);
   const c = rosSafety.classify(command);
@@ -4817,16 +4888,19 @@ function checkTerminalCommand(session, conn, command, token) {
     auditLog.note({ ...auditBase(session, command, c.risk), result: 'blocked', detail: 'read-only mode' });
     return { refuse: { status: 403, readOnly: true, risk: c.risk, effects: c.effects, error: `Read-only mode is on, and this command ${c.risk === 'dangerous' ? 'is dangerous' : 'changes (or may change) the configuration'}. Nothing was sent. Turn read-only mode off to run it.` } };
   }
-  if (state.running) return { refuse: { status: 409, busy: true, error: 'Another command is still running. Stop it first.' } };
-  if (c.lines.length > 1 || c.risk === 'dangerous') {
-    const pending = state.confirm;
-    state.confirm = null; // one use
-    if (!token || !pending || pending.token !== token || pending.command !== command || Date.now() > pending.expires) {
-      state.confirm = { token: newSecureId(), command, expires: Date.now() + TERMINAL_LIMITS.confirmMs };
-      return { refuse: { status: 409, needsConfirm: true, confirmToken: state.confirm.token, risk: c.risk, effects: c.effects, lines: c.lines, error: 'Confirm this command first.' } };
-    }
+  const busy = { refuse: { status: 409, busy: true, error: 'Another command is still running. Stop it first.' } };
+  if (state.running) return busy;
+  const pending = state.confirm;
+  state.confirm = null; // one use
+  const agreed = !!token && !!pending && pending.token === token && pending.command === command && Date.now() <= pending.expires;
+  // What a changing command would do to the network (lib/impact.js).
+  const risks = agreed ? pending.risks : c.risk === 'read' ? [] : await checker.ofCommands([command], { conn, session, browser });
+  if (state.running) return busy;
+  if (!agreed && (c.lines.length > 1 || c.risk === 'dangerous' || risks.length)) {
+    state.confirm = { token: newSecureId(), command, risks, expires: Date.now() + TERMINAL_LIMITS.confirmMs };
+    return { refuse: { status: 409, needsConfirm: true, confirmToken: state.confirm.token, risk: c.risk, effects: c.effects, lines: c.lines, risks, wayBack: cutsOff(risks) ? 'router' : 'none', error: 'Confirm this command first.' } };
   }
-  return { ok: c };
+  return { ok: c, risks };
 }
 
 /*
@@ -4924,13 +4998,21 @@ app.post('/api/terminal/complete', setupGuard(async (req, res, conn, session) =>
   res.json({ from: r.from, context: r.context, items: r.items.slice(0, 60) });
 }));
 
+// A typed command that can cut you off gets the router's own way back too.
+async function terminalWayBack(conn, risks, page) {
+  if (!cutsOff(risks)) return null;
+  try { return await safeUndo.protect(conn, 'Typed command', { risks, page }); }
+  catch (e) { throw conflict(`Nothing was sent, because safe undo could not be prepared: ${e.message}. You can switch safe undo off in Settings → General.`); }
+}
+
 app.post('/api/terminal/exec', setupGuard(async (req, res, conn, session) => {
   const { command, confirm } = req.body;
-  const check = checkTerminalCommand(session, conn, command, confirm);
+  const check = await checkTerminalCommand(session, conn, command, confirm, normalizeIp(req.socket.remoteAddress));
   const secret = rosSafety.redact(String(command)) !== String(command); // the browser must not store it
   if (check.refuse) { const { status, ...body } = check.refuse; return res.status(status).json({ ...body, secret }); }
+  const guard = req.headers['x-safe-undo'] === '1' ? await terminalWayBack(conn, check.risks, pageOf(req)) : null;
   const run = runTerminalCommand(session, conn, command, check.ok, { timeoutMs: TERMINAL_LIMITS.httpMs });
-  const r = await run.done;
+  const r = await run.done; if (guard) guard.changed();
   if (r.reason === 'failed') return res.status(422).json({ error: r.error, output: r.output, reason: r.reason });
   if (r.reason === 'timeout' && check.ok.risk !== 'read') return res.status(504).json({ error: 'The router did not finish in time. The command may still have taken effect: check before you repeat it.', output: r.output, reason: r.reason });
   res.json({ output: r.output, reason: r.reason, secret });
@@ -4960,14 +5042,15 @@ async function terminalSocketMessage(ws, sessionId, data) {
     const conn = getConnection(sessionId);
     const session = sessions.get(sessionId);
     session.lastActivity = Date.now();
-    const check = checkTerminalCommand(session, conn, data.command, data.confirm);
+    const check = await checkTerminalCommand(session, conn, data.command, data.confirm, ws.xbFrom);
     const secret = rosSafety.redact(String(data.command)) !== String(data.command); // the browser must not store it
     if (check.refuse) return send({ event: 'refused', ...check.refuse, secret });
     const timeoutMs = check.ok.stream ? TERMINAL_LIMITS.streamMs : TERMINAL_LIMITS.commandMs;
+    const guard = data.safeUndo === true ? await terminalWayBack(conn, check.risks, isLoopback(ws.xbFrom) ? '' : sessionId) : null;
     const run = runTerminalCommand(session, conn, data.command, check.ok, { timeoutMs, onData: text => send({ event: 'data', text }) });
     ws.terminalRun = { id, run };
     send({ event: 'start', stream: check.ok.stream, risk: check.ok.risk, secret });
-    const r = await run.done;
+    const r = await run.done; if (guard) guard.changed();
     if (ws.terminalRun && ws.terminalRun.id === id) ws.terminalRun = null;
     send({ event: 'end', reason: r.reason, error: r.error || null, risk: check.ok.risk, seconds: timeoutMs / 1000 });
   } catch (e) { send({ event: 'end', reason: 'failed', error: e.message }); }
@@ -6015,6 +6098,7 @@ app.post('/api/guest/disable', setupGuard(async (req, res, conn) => {
 registerAssistant(app, {
   dataDir: DATA_DIR, sessions, connections, newId: newSecureId, setupGuard, auditLog, rosError, rosErrorLine, parseVersion,
   requireAdmin: requireRouterAdmin, services: BLOCK_SERVICE_DOMAINS, rows: rosPrintSafe,
+  checkCommands: (commands, conn, session) => checker.ofCommands(commands, { conn, session }), refuse: checker.refuse, protect: safeUndo.protect, pageOf,
   // Menus with one set of values (/system resource, /ip dns): keys like cpu_load.
   one: async (conn, menu) => { try { return parseRouterOSKeyValue(await conn.execute(`${menu} print`))[0] || {}; } catch { return {}; } },
   // The port watchdog is left out: it switches ports off and on, also ones with nothing plugged in.

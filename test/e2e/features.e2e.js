@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { chromium, devices } = require('playwright');
 const { startMockRouter } = require('../mock-router.js');
-process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xplobox-e2e-feat-')); process.env.XPLOBOX_MONITOR_MS = '300';
+process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xplobox-e2e-feat-')); process.env.XPLOBOX_MONITOR_MS = '300'; process.env.XPLOBOX_UNDO_TEST_S = '4';
 
 const BUNDLED = '/opt/pw-browsers/chromium';
 const executablePath = process.env.CHROMIUM_PATH || (fs.existsSync(BUNDLED) && fs.statSync(BUNDLED).isFile() ? BUNDLED : undefined);
@@ -23,7 +23,7 @@ async function open(options, lang) {
   const ctx = await browser.newContext({ ...options, defaultBrowserType: undefined }); await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
   if (lang) await ctx.addInitScript(l => localStorage.setItem('xplobox_pref_lang', JSON.stringify(l)), lang);
   const page = await ctx.newPage(), errors = []; page.setDefaultTimeout(15000);
-  page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::|status of 409/.test(m.text())) errors.push(`${m.text().slice(0, 200)} ${m.location().url}`); });
+  page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::|status of (409|428)/.test(m.text())) errors.push(`${m.text().slice(0, 200)} ${m.location().url}`); });
   const main = page.locator('main.xb-main'), phone = options.isMobile;
   const go = async (id) => { if (phone) await page.locator('button:has(path[d="M2 4h12M2 8h12M2 12h12"])').first().click(); await page.locator(`aside nav [data-page="${id}"]`).click(); };
   const login = async (router) => {
@@ -44,19 +44,29 @@ for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 8
     const c = one.config, sched = () => c['/system scheduler'].filter(r => r.name === 'xplobox-undo');
     const expert = async (on) => { if (options.isMobile) await page.getByLabel('Open menu').click(); await page.getByRole('tab', { name: on ? 'Expert' : 'Simple' }).click(); if (options.isMobile) await page.keyboard.press('Escape'); };
 
-    // A route added by mistake: the banner counts down, "Undo now" takes it away again.
+    // A route added by mistake: no question, no bar, and one click on "Undo" takes it away again.
     await expert(true); await go('Routes');
     const before = c['/ip route'].length;
     const add = async (dst) => { await page.evaluate(async ([d]) => { await API.call(JSON.parse(localStorage.getItem('xplobox_session')).sessionId, '/api/routes/add', { method: 'POST', body: JSON.stringify({ destination: d, gateway: '192.168.88.9' }) }); }, [dst]); };
-    await add('10.99.0.0/24'); await main.getByText('Does everything still work?').waitFor(); assert.equal(sched().length, 1);
-    assert.match(await main.getByText('Does everything still work?').innerText(), /4:5\d|5:00/);
-    await main.getByRole('button', { name: 'Undo now' }).click(); await page.getByText('The old settings are back').first().waitFor();
-    assert.equal(c['/ip route'].length, before); assert.equal(sched().length, 0);
-    await add('10.98.0.0/24'); await main.getByRole('button', { name: 'Keep the change' }).click(); await page.getByText('The change is kept').waitFor();
-    await main.getByText('Does everything still work?').waitFor({ state: 'detached' }); assert.equal(c['/ip route'].length, before + 1); c['/ip route'].pop();
+    const undo = page.getByRole('status').getByRole('button', { name: 'Undo', exact: true });
+    await add('10.99.0.0/24'); await undo.waitFor(); assert.equal(sched().length, 1); assert.equal(await main.getByRole('button', { name: 'Keep the change' }).count(), 0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/undo-${label}.png` });
+    await undo.click(); await page.getByText('Undone. The old setting is back.').waitFor(); assert.equal(c['/ip route'].length, before); assert.equal(sched().length, 0);
+    // It breaks the internet: the bar says so. When it works again, the change stays by itself.
+    await add('10.98.0.0/24'); c._dead = ['1.1.1.1', '8.8.8.8']; await main.getByText('The internet stopped working after this change.').waitFor(); await noSideways(page);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/broke-${label}.png` });
+    await main.getByRole('button', { name: 'Undo now' }).click(); await page.getByText('The old settings are back').first().waitFor(); c._dead = []; assert.equal(c['/ip route'].length, before);
+    await add('10.98.0.0/24'); while (sched().length) await page.waitForTimeout(100); assert.equal(c['/ip route'].length, before + 1); c['/ip route'].pop();
+    // Something risky: one question in plain words, nothing sent before the answer.
+    await go('Interfaces'); const ask = page.getByRole('alertdialog', { name: 'This can cause a problem' }), off = () => /X/.test(c['/interface'][0]._flags || '');
+    const cut = () => page.evaluate(() => API.call(JSON.parse(localStorage.getItem('xplobox_session')).sessionId, '/api/interfaces/toggle', { method: 'POST', body: JSON.stringify({ name: 'ether1', disable: true }) }).then(() => 'done', e => e.message));
+    let answer = cut(); await ask.getByText('The internet stops for everybody.').waitFor(); await noSideways(page); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/risk-${label}.png` });
+    await ask.getByRole('button', { name: 'Cancel' }).click(); assert.equal(await answer, 'Cancelled'); assert.equal(off(), false);
+    answer = cut(); await ask.getByRole('button', { name: 'Do it anyway' }).click(); assert.equal(await answer, 'done'); assert.equal(off(), true);
+    await go('Changes'); await main.getByText('You can still undo').waitFor(); const back = page.getByRole('status').getByText('Undone. The old setting is back.'); await back.waitFor({ state: 'detached' }); await main.getByRole('button', { name: 'Undo', exact: true }).first().click(); await back.waitFor(); assert.equal(off(), false);
 
     // Safe undo off: no timer, no banner.
-    await go('Settings'); const sw = main.getByRole('switch', { name: 'Safe undo for risky changes' }); await sw.click(); assert.equal(await sw.getAttribute('aria-checked'), 'false');
+    await go('Settings'); const sw = main.getByRole('switch', { name: 'Take changes back that break something' }); await sw.click(); assert.equal(await sw.getAttribute('aria-checked'), 'false');
     await add('10.97.0.0/24'); assert.equal(sched().length, 0); c['/ip route'].pop(); await sw.press('Space'); assert.equal(await sw.getAttribute('aria-checked'), 'true');
     await expert(false);
 
@@ -71,7 +81,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 8
 
     // Quality: the line is there, a speed test shows a number, watching can stay on.
     await go('Quality'); await main.locator('[data-quality-line]').first().waitFor();
-    await main.getByRole('button', { name: 'Test speed' }).first().click(); await page.getByRole('button', { name: 'Start the test' }).click(); await page.getByText(/: [\d.]+ Mbps$/).waitFor();
+    await main.getByRole('button', { name: 'Test speed' }).first().click(); await page.getByText(/: [\d.]+ Mbps$/).waitFor();
     const keep = main.getByRole('switch', { name: 'Keep watching after I log out' }); await keep.click(); await page.getByText('XploBox keeps watching after you log out').waitFor(); await main.locator('[role=switch][aria-checked=true]').waitFor(); await keep.click(); await main.locator('[role=switch][aria-checked=false]').waitFor();
     await noSideways(page);
 
@@ -85,7 +95,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 8
       await row.getByRole('button', { name: 'Set limit' }).click(); await page.getByLabel('GB per month').fill('50'); await page.getByRole('radio', { name: /Pause the internet/ }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
       await row.getByText('/ 50 GB').waitFor(); await main.getByRole('group', { name: 'Data use by day' }).focus(); await page.keyboard.press('ArrowRight'); await noSideways(page);
       await row.getByRole('button', { name: 'Change limit' }).click(); await page.getByRole('button', { name: 'Remove limit' }).click(); await row.getByRole('button', { name: 'Set limit' }).waitFor();
-      await main.getByRole('button', { name: 'Stop counting' }).click(); await page.getByRole('alertdialog').getByRole('button', { name: 'Stop counting' }).click(); await main.getByRole('button', { name: 'Start counting' }).waitFor();
+      await main.getByRole('button', { name: 'Stop counting' }).click(); await main.getByRole('button', { name: 'Start counting' }).waitFor();
     } finally { clearInterval(grow); c['/ip firewall connection'].pop(); }
     assert.deepEqual(errors, []); await ctx.close();
   });
@@ -101,15 +111,16 @@ test('several routers in one window', async () => {
   // Changes go to the router that is open.
   const added = () => [one, two].map(r => r.config['/ip route'].filter(x => x['dst-address'] === '10.55.0.0/24').length);
   const add = () => page.evaluate(() => API.call(JSON.parse(localStorage.getItem('xplobox_session')).sessionId, '/api/routes/add', { method: 'POST', body: JSON.stringify({ destination: '10.55.0.0/24', gateway: '192.168.88.9' }) }));
-  await add(); assert.deepEqual(added(), [0, 1]); await main.getByRole('button', { name: 'Keep the change' }).click(); await page.getByText('The change is kept').waitFor();
+  await add(); assert.deepEqual(added(), [0, 1]);
   await main.getByRole('button', { name: 'Open', exact: true }).click(); await page.locator('aside').getByText('Branch office').waitFor({ state: 'detached' });
-  await add(); assert.deepEqual(added(), [1, 1]); await main.getByRole('button', { name: 'Keep the change' }).click(); await main.getByText('Does everything still work?').waitFor({ state: 'detached' });
+  await add(); assert.deepEqual(added(), [1, 1]);
   await page.reload(); await main.waitFor(); await go('Routers'); assert.equal(await main.locator('[data-router]').count(), 2);
   // Logging out of one leaves the other open.
   await main.getByRole('button', { name: 'Log out' }).nth(1).click(); await main.locator('[data-router]').nth(1).waitFor({ state: 'detached' });
-  await add(); await page.getByTitle('Log out').click(); // a change is waiting: asked first
-  const ask = page.getByRole('alertdialog', { name: 'Log out now?' }); await ask.getByRole('button', { name: 'Cancel' }).click(); await main.getByRole('button', { name: 'Keep the change' }).click(); await page.getByText('The change is kept').last().waitFor();
-  await main.getByText('Does everything still work?').waitFor({ state: 'detached' }); await page.getByTitle('Log out').click(); await page.locator('.xb-login-form').waitFor(); assert.equal(await page.getByText('Go back to').count(), 0);
+  // A change is waiting. It did no harm, so logging out keeps it; no question.
+  const waiting = () => one.config['/system scheduler'].filter(r => r.name === 'xplobox-undo').length; await add(); assert.equal(waiting(), 1);
+  await page.getByTitle('Log out').click(); await page.locator('.xb-login-form').waitFor(); assert.equal(await page.getByText('Go back to').count(), 0);
+  while (waiting()) await page.waitForTimeout(100); assert.equal(added()[0], 2);
   assert.deepEqual(errors, []); await ctx.close();
 });
 
@@ -118,9 +129,9 @@ test('every form does its job with the values it starts with', async () => {
   const { ctx, page, errors, main, go, login } = await open({ viewport: { width: 1366, height: 900 } }); await login(two); const c = two.config;
   await page.locator('aside').getByText('Expert', { exact: true }).click();
   const last = (menu) => (c[menu] || []).at(-1) || {}, gets = async (menu, want) => { const end = Date.now() + 5000; for (;;) { const r = last(menu); if (Object.entries(want).every(([k, v]) => String(r[k]) === v)) return; assert.ok(Date.now() < end, `${menu}: ${JSON.stringify(r)} instead of ${JSON.stringify(want)}. The page says: ${(await main.innerText()).slice(0, 1500)}`); await page.waitForTimeout(50); } };
-  const button = (name) => main.getByRole('button', { name, exact: true }), keep = async () => { const k = button('Keep the change'); await k.waitFor({ timeout: 500 }).catch(() => {}); if (await k.isVisible()) { await k.click(); await k.waitFor({ state: 'detached' }); } };
+  const button = (name) => main.getByRole('button', { name, exact: true }), keep = async () => { for (const b of await page.getByRole('button', { name: 'Dismiss' }).all()) await b.click({ timeout: 300 }).catch(() => {}); }; // the messages
 
-  await go('IP Addresses'); await button('Add address').click(); await main.getByLabel('Address', { exact: true }).fill('192.168.50.1/24'); await main.getByLabel('Port or interface').selectOption('ether3'); await button('Add').click(); await gets('/ip address', { address: '192.168.50.1/24', interface: 'ether3' }); await keep();
+  await go('IP Addresses'); await button('Add address').click(); await main.getByLabel('Address', { exact: true }).fill('192.168.50.1/24'); await main.getByLabel('Port or interface').selectOption('ether3'); await button('Add').click(); await page.getByRole('alertdialog', { name: 'Good to know first' }).getByRole('button', { name: 'Do it anyway' }).click(); await gets('/ip address', { address: '192.168.50.1/24', interface: 'ether3' }); await keep();
   await main.getByText('192.168.50.1/24', { exact: true }).waitFor(); assert.equal(await main.getByLabel('Port or interface').count(), 0, 'the form closes');
   await go('Routes'); await button('Add route').click(); await main.getByLabel('Network').fill('192.168.77.0/24'); await main.getByLabel(/^Gateway/).fill('192.168.88.2'); await button('Add').click(); await gets('/ip route', { 'dst-address': '192.168.77.0/24', gateway: '192.168.88.2', distance: '1' }); await keep();
   await go('NAT'); await button('Add rule').click(); await button('Add').click(); await page.getByText('Give a port.').waitFor();
@@ -140,7 +151,7 @@ test('every form does its job with the values it starts with', async () => {
   const peer = c['/interface wireguard peers'].find(p => p.comment === 'Phone of Ali'); await main.getByText('Not connected', { exact: true }).waitFor();
   const seen = async (ago, text) => { peer['last-handshake'] = ago; await go('Users'); await go('VPN'); await main.getByText(text, { exact: true }).waitFor(); }; await seen('1m2s', 'Connected'); await seen('5m', 'Not connected');
   await button('Switch off').click(); await main.getByText('Switched off', { exact: true }).waitFor(); assert.match(peer._flags || '', /X/); await button('Switch on').click(); await main.getByText('Not connected', { exact: true }).waitFor();
-  await button('Remove').last().click(); await page.getByRole('alertdialog', { name: 'Remove this device?' }).getByRole('button', { name: 'Remove' }).click(); await main.getByText('No WireGuard peers configured').waitFor(); assert.ok(!c['/interface wireguard peers'].includes(peer)); await keep();
+  await button('Remove').last().click(); await main.getByText('No WireGuard peers configured').waitFor(); assert.ok(!c['/interface wireguard peers'].includes(peer)); await keep();
   await go('Hotspot'); await button('+ New User').click(); await main.getByLabel('Username').fill('guest1'); await main.getByRole('button', { name: 'Auto' }).click(); await button('Create').click(); await gets('/ip hotspot user', { name: 'guest1' }); await keep();
 
   await go('Clients'); const rename = page.getByRole('dialog', { name: 'Rename device' }); await button('Rename').first().click(); await rename.waitFor(); await page.keyboard.press('Escape'); await rename.waitFor({ state: 'detached' });
@@ -163,7 +174,7 @@ test('scripts, settings history and the problem report', async () => {
   await main.getByLabel('When it runs by itself').selectOption('1d'); await main.getByLabel('Time').fill('04:15'); await main.getByRole('button', { name: 'Save', exact: true }).click(); await main.getByText(/^Now: every .* at 04:15/).waitFor();
   const task = () => c['/system scheduler'].find(x => x.name === 'sched-dhcp_status'); assert.equal(task()['start-time'], '04:15:00');
   await main.getByRole('button', { name: 'Edit' }).click(); await main.getByLabel('RouterOS commands').fill('/log info "changed"'); await main.getByRole('button', { name: 'Save on the router' }).click(); await main.getByText('/log info "changed"').waitFor();
-  await main.getByRole('button', { name: 'Delete' }).click(); await page.getByRole('alertdialog').getByRole('button').last().click(); await main.getByRole('button', { name: /Count the devices/ }).waitFor(); assert.equal(task(), undefined, 'its time is gone too');
+  await main.getByRole('button', { name: 'Delete' }).click(); await main.getByRole('button', { name: /Count the devices/ }).waitFor(); assert.equal(task(), undefined, 'its time is gone too');
 
   // Two copies of the settings, and what is different.
   c._answers = { '/export': '/ip dns\nset servers=8.8.8.8\n' };

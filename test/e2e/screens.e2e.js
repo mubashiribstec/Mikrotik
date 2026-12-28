@@ -39,7 +39,7 @@ async function newPage(viewport) {
   const errors = [];
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   // A 409 from /api/login is the expected "trust this router's key?" question on first contact.
-  const expected = (m) => /status of 409/.test(m.text()) && /\/api\/login$/.test((m.location() || {}).url || '');
+  const expected = (m) => /status of 428/.test(m.text()) || /status of 409/.test(m.text()) && /\/api\/login$/.test((m.location() || {}).url || '');
   page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::/.test(m.text()) && !expected(m)) errors.push(`console: ${m.text().slice(0, 200)}`); });
   return { ctx, page, errors };
 }
@@ -214,18 +214,17 @@ test('assistant: set up, ask, plan, edit, approve, undo, manual commands', async
     await plan.getByText('All 2 steps were applied and checked on the router.').waitFor();
     assert.ok(wrote(/dst-port=9443/) === 1 && wrote(/dst-port=8080/) === 0);
     if (process.env.SHOT_DIR) { await page.screenshot({ path: `${process.env.SHOT_DIR}/ai-done.png` }); }
-    await plan.getByRole('button', { name: 'Prepare undo' }).click();
+    // one click takes the step back
+    await plan.getByRole('button', { name: 'Undo', exact: true }).click();
     const undo = page.getByRole('region', { name: 'Plan' }).nth(1);
-    await undo.getByText('Unblock tiktok').waitFor();
-    await undo.getByRole('button', { name: 'Cancel' }).click();
-    await undo.getByText('Cancelled', { exact: true }).waitFor();
+    await undo.getByText('Unblock tiktok').waitFor(); await undo.getByText('Applied', { exact: true }).first().waitFor();
 
-    // high risk: the button works only after the word
+    // a big plan: the risk is in the plan, and asked once, without typing anything
     ai.queue.push(block({ plan: { summary: 'Guest port.', operations: [{ op: 'guest_network_on', args: { port: 'ether8' } }] } }));
     await box.fill('Create guest Wi-Fi'); await box.press('Enter');
     const risky = page.getByRole('region', { name: 'Plan' }).nth(2); const go = risky.getByRole('button', { name: 'Approve and apply' });
-    await go.waitFor(); assert.equal(await go.isDisabled(), true);
-    await risky.getByLabel(/^Type APPLY/).fill('APPLY'); assert.equal(await go.isDisabled(), false);
+    await go.waitFor(); await risky.getByText('This changes the network for everybody. Read the steps first.').waitFor(); await go.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click(); await go.waitFor(); await risky.getByText('Not applied yet').waitFor();
 
     ai.queue.push(block({ manual: { commands: ['/ip route print'], why: 'To look at the routes.' } }));
     await box.fill('show routes'); await box.press('Enter');
@@ -241,8 +240,8 @@ test('assistant: set up, ask, plan, edit, approve, undo, manual commands', async
     await nav('AI helper');
     await page.reload({ waitUntil: 'networkidle' }); await nav('AI helper');
     await page.getByText('Block TikTok on office network').waitFor(); // kept in this browser
+    await page.getByRole('button', { name: 'Clear history' }).click(); await page.getByRole('button', { name: 'Undo', exact: true }).click(); await page.getByText('Block TikTok on office network').waitFor();
     await page.getByRole('button', { name: 'Clear history' }).click();
-    await page.getByRole('button', { name: 'Clear', exact: true }).click();
     await page.getByText('Try one of these').waitFor();
     assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('ai_chat')).length), 0);
     assert.deepEqual(errors.filter(e => !/status of 429/.test(e)), []);
@@ -336,7 +335,7 @@ for (const [label, viewport] of [['desktop', { viewport: { width: 1366, height: 
   });
 }
 
-test('port forward: a UDP preset opens a UDP port, and removing it asks once', async () => {
+test('port forward: a UDP preset opens a UDP port, and one click removes it', async () => {
   const { ctx, page, errors } = await newPage({ viewport: { width: 1366, height: 900 } });
   const nat = () => router.config['/ip firewall nat'], before = [...nat()];
   let popups = 0; page.on('dialog', d => { popups++; d.accept(); });
@@ -350,7 +349,6 @@ test('port forward: a UDP preset opens a UDP port, and removing it asks once', a
     const rule = nat().at(-1);
     assert.deepEqual([rule.protocol, rule['dst-port'], rule['to-addresses'], rule['in-interface-list']], ['udp', '27015', '192.168.88.20', 'WAN']);
     await page.getByText('27015 → 192.168.88.20:27015').locator('xpath=../..').getByRole('button').click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
     await page.getByText('27015 → 192.168.88.20:27015').waitFor({ state: 'detached' });
     assert.equal(nat().length, before.length); assert.equal(popups, 0); assert.deepEqual(errors, []);
   } finally { await ctx.close(); router.config['/ip firewall nat'] = before; }

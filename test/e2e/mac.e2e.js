@@ -32,7 +32,7 @@ for (const [label, viewport] of [['desktop', { viewport: { width: 1280, height: 
     const page = await ctx.newPage(); const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     // The preview refuses the loopback address that only this test's network suggests.
-    page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::|status of 409/.test(m.text()) && !/access-repair\/preview$/.test(m.location().url)) errors.push(m.text().slice(0, 200)); });
+    page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::|status of (409|428)/.test(m.text()) && !/access-repair\/preview$/.test(m.location().url)) errors.push(m.text().slice(0, 200)); });
     const shot = async (n) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/mac-${label}-${n}.png` }); };
     await page.route('**/api/discover*', r => r.fulfill({ json: { routers: [{ identity: 'New router', mac: mac.mac, ip: '', board: 'RB5009' }] } }));
 

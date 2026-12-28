@@ -20,7 +20,7 @@ async function open(options, { lang, setup = vpnRouter } = {}) {
   const ctx = await browser.newContext({ ...options, defaultBrowserType: undefined }); await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
   if (lang) await ctx.addInitScript(l => localStorage.setItem('xplobox_pref_lang', JSON.stringify(l)), lang);
   const page = await ctx.newPage(), errors = []; page.setDefaultTimeout(15000);
-  page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::|status of 409/.test(m.text())) errors.push(m.text().slice(0, 200)); });
+  page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED|net::|status of (409|428)/.test(m.text())) errors.push(m.text().slice(0, 200)); });
   const main = page.locator('main.xb-main');
   await page.goto(base, { waitUntil: 'networkidle' });
   const form = page.locator('.xb-login-form'), text = form.locator('input:not([type=checkbox]):not([type=number]):not([type=password])');
@@ -63,15 +63,13 @@ for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 9
     await auto.click(); await main.locator('[role=switch][aria-checked=true][aria-label="Switch automatically"]').waitFor();
     await narrow(); await shot(`vpn-live-${label}`);
 
-    await box.getByRole('button', { name: 'Use now' }).first().click(); await yes(page, 'Use it'); await box.getByText('On backup').waitFor(); assert.deepEqual(peersOn(), ['two']);
+    await box.getByRole('button', { name: 'Use now' }).first().click(); await box.getByText('On backup').waitFor(); assert.deepEqual(peersOn(), ['two']);
     await box.getByText('now through').first().waitFor();
     await box.getByRole('button', { name: 'Settings' }).click(); const set = page.getByRole('dialog', { name: 'Settings' });
     await set.getByLabel('Check every').selectOption('60'); await set.getByLabel('Back to the first tunnel').selectOption('03:00'); await set.getByRole('button', { name: 'Save' }).click(); await set.waitFor({ state: 'detached' });
     await box.getByText(/Every 60 s/).waitFor(); assert.equal(c['/system scheduler'].find(s => s.name === 'xplobox-vpn-1').interval, '60s');
 
-    // The set-up must be kept or undone first; only then something bigger can start.
-    await main.getByRole('button', { name: 'Keep the change' }).click(); await main.getByText('Does everything still work?').waitFor({ state: 'detached' });
-    await box.getByRole('button', { name: 'Remove', exact: true }).click(); await yes(page, 'Remove'); await box.waitFor({ state: 'detached' });
+    await box.getByRole('button', { name: 'Remove', exact: true }).click(); await box.waitFor({ state: 'detached' });
     assert.equal(JSON.stringify(c['/ip route']), before, 'exactly as before'); assert.ok(!c['/system script'].length);
     assert.deepEqual(errors, []); await ctx.close();
   });

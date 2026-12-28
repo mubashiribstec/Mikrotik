@@ -18,7 +18,8 @@ const FINE = /^\/(interface (wifi|wireless|wireguard)|ipv6|system routerboard|ro
 
 let base, sid, conn, lan = '', at = '', v6 = false;
 const refused = [], failed = []; let passed = 0;
-const call = async (p, body, { undo } = {}) => { const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(sid ? { 'x-session-id': sid } : {}), ...(undo ? { 'x-safe-undo': '1' } : {}) }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+// check: like the page, which asks what can go wrong; accept: the risks the person said yes to
+const call = async (p, body, { undo, check, accept } = {}) => { const r = await fetch(base + p, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(sid ? { 'x-session-id': sid } : {}), ...(undo || check ? { 'x-safe-undo': '1' } : {}), ...(check ? { 'x-check': '1' } : {}), ...(accept ? { 'x-accept-risk': accept.join() } : {}) }, body: body && JSON.stringify(body) }); return { status: r.status, undoId: r.headers.get('x-undo-id'), body: await r.json().catch(() => ({})) }; };
 const ok = async (p, body, o) => { const r = await call(p, body, o); assert.equal(r.status, 200, `${p} ${r.status} ${JSON.stringify(r.body).slice(0, 400)}`); return r.body; };
 const raw = async (cmd) => String(await conn._executeRaw(cmd));
 async function until(what, fn, ms = 30000) { const end = Date.now() + ms; let last; for (;;) { try { const v = await fn(); if (v) return v; last = v; } catch (e) { last = e.message; } if (Date.now() > end) throw new Error(`waited ${ms / 1000}s for: ${what} (last: ${JSON.stringify(last)})`); await sleep(500); } }
@@ -267,6 +268,54 @@ async function recover() {
     await ok('/api/interfaces/toggle', { name: 'ether2', disable: true }, { undo: true }); await undo(); assert.equal((await ok('/api/interfaces')).find(i => i.name === 'ether2').disabled, false);
     await ok('/api/masquerade/toggle', { enabled: false }, { undo: true }); const off = await raw('/ip firewall nat print terse where action=masquerade'); assert.ok(off.trim().split('\n').every(l => /^\s*\d+\s+X/.test(l)), off); if (await online()) console.log('     still internet without masquerade:', off.trim()); await undo(); await until('internet', () => online());
   });
+  await step('the check before a change: right, and only reading', async () => {
+    const all = async () => (await raw('/export terse')).split('\n').filter(l => !l.startsWith('#')).join('\n'), before = await all(), bad = [];
+    const addr = (await ok('/api/ip-addresses')).find(a => a.address === '192.168.88.1/24');
+    for (const [want, p, b] of [
+      ['cut-port', '/api/interfaces/toggle', { name: 'ether3', disable: true }], ['cut-address', '/api/ip-addresses/remove', { id: addr.id, address: addr.address }], ['line-off', '/api/interfaces/toggle', { name: 'ether1', disable: true }],
+      ['net-sharing', '/api/masquerade/toggle', { enabled: false }], ['own-off', '/api/devices/pause', { mac: MAC, ip: lan, paused: true }], ['overlap', '/api/ip-addresses/add', { address: '192.168.88.7/24', interface: 'ether4' }],
+      ['cut-firewall', '/api/terminal/exec', { command: '/ip firewall filter add chain=input action=drop place-before=0' }], ['cut-firewall', '/api/terminal/exec', { command: '/ip firewall filter disable [find action=accept]' }], ['cut-service', '/api/terminal/exec', { command: '/ip service disable ssh' }],
+    ]) { await call('/api/terminal/mode', { readOnly: false }); const r = await call(p, b, { check: true }), got = ((r.body.check || r.body).risks || []).map(x => x.id); if (![428, 409].includes(r.status) || !got.includes(want)) bad.push(`${p} ${JSON.stringify(b)}: ${r.status} ${JSON.stringify(got)}, expected ${want}`); }
+    assert.deepEqual(bad, []); assert.equal(await all(), before, 'nothing was changed');
+    for (const [p, b] of [['/api/dns/static/add', { name: 'nas2.lan', address: '192.168.88.9' }], ['/api/scripts/add', { name: 'fine', source: ':put 1' }]]) { const r = await call(p, b, { check: true }); assert.equal(r.status, 200, `${p}: ${JSON.stringify(r.body).slice(0, 300)}`); }
+    await raw('/ip dns static remove [find name="nas2.lan"]'); await raw('/system script remove [find name=fine]');
+  });
+  await step('a change that works stays by itself, one that breaks the internet does not', async () => {
+    const timer = async () => /xplobox-undo/.test(await raw('/system scheduler print terse')), state = async () => (await ok('/api/undo'));
+    let r = await call('/api/ip-addresses/add', { address: '10.50.0.1/24', interface: 'ether2' }, { check: true }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(await timer());
+    await until('kept by itself', async () => { await state(); return !(await timer()); }, 60000); assert.equal((await state()).last.auto, true);
+    await ok('/api/undo/last', { id: r.undoId }); assert.doesNotMatch(await raw('/ip address print terse'), /10\.50\.0\.1/);
+    r = await call('/api/routes/add', { destination: '1.1.1.0/24', gateway: '192.168.88.2' }, { check: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    await until('seen', async () => ((await state()).pending || {}).problem === 'internet', 60000); await sleep(20000); assert.ok(await timer(), 'the timer stays'); await ok('/api/undo/now', {}); assert.doesNotMatch(await raw('/ip route print terse'), /1\.1\.1\.0\/24/);
+  }, 200);
+  await step('the Undo button puts back exactly what was there', async () => {
+    const key = `${'B'.repeat(42)}A=`, look = async (m) => { const l = (await raw(`${m} export terse${v6 ? '' : ' show-sensitive'}`)).replace(/\r/g, '').split('\n').filter(x => /^(add|set|\/)/.test(x)); return (/nat|queue/.test(m) ? l : l.sort()).join('\n'); };
+    for (const c of ['/ip dns static add name=nas.lan address=192.168.88.7 ttl=12h comment="the \\"NAS\\""', '/queue simple add name=TV target=192.168.88.21/32 max-limit=5M/20M burst-limit=6M/24M burst-threshold=4M/16M burst-time=8s/8s priority=3/3', '/queue simple add name=rest target=192.168.88.0/24 max-limit=50M/50M',
+      '/system script add name=hello policy=read,write source=":log info \\"a \\$x b\\"\\r\\n:put 1"', '/system scheduler add name=nightly interval=1d start-time=03:00:00 policy=read,write on-event="hello; :put \\"x = 1\\""', '/tool netwatch add host=192.168.88.9 interval=30s up-script=":log info \\"it is up\\"" comment=box',
+      '/ppp secret add name=ali password="pa ss\\"1" service=l2tp comment="Ali"', '/ip hotspot user add name=guest1 password=abc limit-uptime=2h', '/ip firewall address-list add list=mine address=192.168.88.0/25 comment=home', '/ip route add dst-address=10.8.8.0/24 gateway=192.168.88.2 distance=3 comment=shop',
+      '/ip firewall nat add chain=dstnat action=dst-nat protocol=tcp dst-port=8081 in-interface=ether1 to-addresses=192.168.88.50 to-ports=81 comment="door"', ...(v6 ? [] : ['/interface wireguard add name=wgu listen-port=13299', `/interface wireguard peers add interface=wgu public-key="${key}" allowed-address=10.9.0.2/32 comment="phone" preshared-key="${key}"`])]) { const o = (await raw(c)).trim(); if (REFUSED.test(o)) console.log('     set-up:', c, '→', o); }
+    const id = async (p, f) => (await ok(p)).find(f)?.id, bad = [];
+    const nat = await id('/api/nat', x => /door/.test(JSON.stringify(x))), first = (await ok('/api/nat')).filter(x => !x.dynamic)[0];
+    for (const [menu, p, b] of [
+      ['/ip dns static', '/api/dns/static/remove', { id: await id('/api/dns/static', x => x.name === 'nas.lan'), name: 'nas.lan' }], ['/queue simple', '/api/bandwidth/queue/remove', { name: 'TV' }], ['/system script', '/api/scripts/remove', { name: 'hello' }], ['/system script', '/api/scripts/add', { name: 'hello', source: ':put 2' }],
+      ['/system scheduler', '/api/scheduler/remove', { name: 'nightly' }], ['/system scheduler', '/api/scheduler/toggle', { name: 'nightly', disabled: true }], ['/tool netwatch', '/api/netwatch/remove', { id: await id('/api/netwatch', x => x.host === '192.168.88.9'), host: '192.168.88.9' }],
+      ['/ppp secret', '/api/vpn/ppp-secret/remove', { name: 'ali' }], ['/ip hotspot user', '/api/hotspot/user/remove', { name: 'guest1' }], ['/ip route', '/api/routes/remove', { id: await id('/api/routes', x => x.destination === '10.8.8.0/24'), destination: '10.8.8.0/24' }],
+      ['/ip firewall address-list', '/api/address-lists/remove', { id: await id('/api/address-lists', x => x.address === '192.168.88.0/25'), address: '192.168.88.0/25' }], ['/ip firewall nat', '/api/nat/remove', { id: nat, action: 'dst-nat' }], ['/ip firewall nat', '/api/nat/remove', { id: first.id, action: first.action }], ['/ip firewall nat', '/api/masquerade/toggle', { enabled: false }],
+      ['/ip firewall nat', '/api/nat/port-forward', { externalPort: 8085, internalIp: '192.168.88.21', protocol: 'tcp+udp' }], ['/ip dns', '/api/dns/update', { servers: ['1.1.1.1'], allowRemoteRequests: true }], ['/interface ethernet', '/api/interfaces/toggle', { name: 'ether4', disable: true }], ['/ip address', '/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether4' }],
+      ...(v6 ? [] : [['/interface wireguard peers', '/api/vpn/peer/remove', { publicKey: key }], ['/interface wireguard peers', '/api/vpn/peer/toggle', { publicKey: key, enabled: false }]]),
+    ]) {
+      try {
+        const was = await look(menu); let r = await call(p, b, { check: true }); const asked = r.status === 428 ? r.body.check.risks.map(x => x.id) : []; if (asked.length) r = await call(p, b, { check: true, accept: asked });
+        if (r.status !== 200 || !r.undoId) { bad.push(`${p}: ${r.status} ${JSON.stringify(r.body).slice(0, 200)}, no undo`); continue; }
+        if (await look(menu) === was) bad.push(`${p}: nothing changed`);
+        const u = await call('/api/undo/last', { id: r.undoId }); if (u.status !== 200) bad.push(`${p}: undo ${u.status} ${JSON.stringify(u.body)}`);
+        const now = await look(menu); if (now !== was) bad.push(`${p}\n   was ${was.split('\n').filter(l => !now.includes(l)).join(' | ')}\n   now ${now.split('\n').filter(l => !was.includes(l)).join(' | ')}`);
+      } catch (e) { bad.push(`${p}: ${e.message}`); }
+    }
+    for (const x of bad) console.log('     ' + x); assert.equal(bad.length, 0, `${bad.length} not put back exactly`);
+    for (const c of ['/ip dns static remove [find name=nas.lan]', '/queue simple remove [find name~"^(TV|rest)$"]', '/system script remove [find name=hello]', '/system scheduler remove [find name=nightly]', '/tool netwatch remove [find comment=box]', '/ppp secret remove [find name=ali]', '/ip hotspot user remove [find name=guest1]', '/ip route remove [find comment=shop]', '/ip firewall nat remove [find comment=door]', '/ip firewall address-list remove [find list=mine]', ...(v6 ? [] : ['/interface wireguard remove [find name=wgu]'])]) await raw(c);
+    await until('internet', () => online());
+  }, 200);
   await step('safe undo: a big change, with a backup and a restart', async () => {
     await ok('/api/undo/start', { minutes: 5 });
     await ok('/api/ip-addresses/add', { address: '10.60.0.1/24', interface: 'ether2' });
