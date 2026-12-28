@@ -80,6 +80,33 @@ async function recover() {
     assert.deepEqual(bad, []);
     const d = (await ok('/api/dhcp-clients')).find(x => x.mac === MAC); assert.equal(d && d.ip, lan);
   });
+  await step('Internet not working?: every fault is found and repaired', async () => {
+    const look = async () => { const seen = []; for (let id = 'cable'; id;) { const r = await ok(`/api/internet-check/${id}`); seen.push(r); id = r.state === 'bad' ? null : r.next; } return seen.at(-1).state === 'bad' ? seen.at(-1) : { state: seen.every(x => x.state === 'ok') ? 'ok' : JSON.stringify(seen.filter(x => x.state !== 'ok')) }; };
+    const fine = () => until('everything works', async () => { const r = await look(); return r.state === 'ok' || (console.log('     ' + JSON.stringify(r).slice(0, 200)), false); }, 45000);
+    await fine(); const dnsWas = (await raw(':put [/ip dns get servers]')).trim().replace(/;/g, ','), t = Date.now(); await look(); console.log(`     all seven steps in ${Date.now() - t} ms`);
+    for (const [broken, id, text] of [
+      ['/ip dhcp-client disable [find interface=ether1]', null, /DHCP client is switched off/],
+      ['/ip dhcp-client set [find interface=ether1] add-default-route=no', 'internet', /no default route/],
+      ['/ip dhcp-client set [find interface=ether1] use-peer-dns=no; /ip dns set servers=192.0.2.99; /ip dns cache flush', 'names', /not found \(DNS\)/],
+      ['/ip firewall nat disable [find action=masquerade]', 'sharing', /sharing is switched off/],
+      ['/ip dhcp-server disable [find]', 'devices', /DHCP server is switched off/],
+      ['/ip dns set allow-remote-requests=no', 'devices', /not allowed to answer/],
+    ]) {
+      await raw(broken); await sleep(1500); const r = await look(); console.log(`     ${r.id}: ${r.text}`); assert.match(r.text || JSON.stringify(r), text); if (id) assert.equal(r.id, id); assert.ok(r.fix, 'a button');
+      const f = await ok(r.fix.path, r.fix.body); await sleep((f.wait || 2) * 1000); await fine();
+    }
+    await raw(`/ip dhcp-client set [find interface=ether1] use-peer-dns=yes; /ip dns set servers=${dnsWas}`);
+  });
+  await step('every command in the built-in help is one RouterOS knows', async () => {
+    const help = require('../../lib/help'), main = v6 ? 6 : 7, wrong = [], minor = parseInt((await ok('/api/terminal/info')).version.split('.')[1], 10); let n = 0, no = 0;
+    for (const a of help.ARTICLES) for (const [cmd, , ros] of a.cmds) {
+      const need = String(ros || a.v || ''); if (a.hw || (need && (parseInt(need, 10) !== main || (need.includes('.') && minor < Number(need.split('.')[1]))))) { no++; continue; }
+      const said = (await raw(`:put [:typeof [:parse "${cmd.replace(/[\\"$]/g, m => '\\' + m)}"]]`)).trim(); n++;
+      if (said !== 'code' && !(/^\/interface (wireless|wifi)/.test(cmd) && /bad command name (wireless|wifi)/.test(said))) wrong.push(`${a.id}: ${cmd}\n        ${said.slice(0, 160)}`);
+    }
+    refused.splice(0, refused.length, ...refused.filter(r => !/^\[every command in the built-in help/.test(r)));
+    console.log(`     ${n} commands read by RouterOS, ${no} for another version or model`); for (const w of wrong) console.log('     ' + w); assert.equal(wrong.length, 0);
+  });
   await step('login by MAC address', async () => {
     const seen = await ok('/api/discover'); console.log('     found', JSON.stringify(seen).slice(0, 300));
     const mac = /mac-address=([0-9A-F:]{17})/.exec(await raw('/interface print terse where type=bridge'))[1];
@@ -270,13 +297,15 @@ async function recover() {
   });
   await step('the check before a change: right, and only reading', async () => {
     const all = async () => (await raw('/export terse')).split('\n').filter(l => !l.startsWith('#')).join('\n'), before = await all(), bad = [];
-    const addr = (await ok('/api/ip-addresses')).find(a => a.address === '192.168.88.1/24');
+    // A router where only the own network may log in: without its rule, nobody can.
+    for (const c of ['/ip firewall filter add chain=input action=accept src-address=192.168.88.0/24 comment=chk-in', '/ip firewall filter add chain=input action=drop comment=chk-drop']) await raw(c);
+    const start = await all(), addr = (await ok('/api/ip-addresses')).find(a => a.address === '192.168.88.1/24');
     for (const [want, p, b] of [
       ['cut-port', '/api/interfaces/toggle', { name: 'ether3', disable: true }], ['cut-address', '/api/ip-addresses/remove', { id: addr.id, address: addr.address }], ['line-off', '/api/interfaces/toggle', { name: 'ether1', disable: true }],
       ['net-sharing', '/api/masquerade/toggle', { enabled: false }], ['own-off', '/api/devices/pause', { mac: MAC, ip: lan, paused: true }], ['overlap', '/api/ip-addresses/add', { address: '192.168.88.7/24', interface: 'ether4' }],
-      ['cut-firewall', '/api/terminal/exec', { command: '/ip firewall filter add chain=input action=drop place-before=0' }], ['cut-firewall', '/api/terminal/exec', { command: '/ip firewall filter disable [find action=accept]' }], ['cut-service', '/api/terminal/exec', { command: '/ip service disable ssh' }],
+      ['cut-firewall', '/api/terminal/exec', { command: '/ip firewall filter add chain=input action=drop place-before=0' }], ['cut-firewall', '/api/terminal/exec', { command: '/ip firewall filter disable [find comment=chk-in]' }], ['cut-service', '/api/terminal/exec', { command: '/ip service disable ssh' }],
     ]) { await call('/api/terminal/mode', { readOnly: false }); const r = await call(p, b, { check: true }), got = ((r.body.check || r.body).risks || []).map(x => x.id); if (![428, 409].includes(r.status) || !got.includes(want)) bad.push(`${p} ${JSON.stringify(b)}: ${r.status} ${JSON.stringify(got)}, expected ${want}`); }
-    assert.deepEqual(bad, []); assert.equal(await all(), before, 'nothing was changed');
+    const end = await all(); await raw('/ip firewall filter remove [find comment~"^chk-"]'); assert.deepEqual(bad, []); assert.equal(end, start, 'nothing was changed'); assert.equal(await all(), before);
     for (const [p, b] of [['/api/dns/static/add', { name: 'nas2.lan', address: '192.168.88.9' }], ['/api/scripts/add', { name: 'fine', source: ':put 1' }]]) { const r = await call(p, b, { check: true }); assert.equal(r.status, 200, `${p}: ${JSON.stringify(r.body).slice(0, 300)}`); }
     await raw('/ip dns static remove [find name="nas2.lan"]'); await raw('/system script remove [find name=fine]');
   });
@@ -299,7 +328,7 @@ async function recover() {
     for (const [menu, p, b] of [
       ['/ip dns static', '/api/dns/static/remove', { id: await id('/api/dns/static', x => x.name === 'nas.lan'), name: 'nas.lan' }], ['/queue simple', '/api/bandwidth/queue/remove', { name: 'TV' }], ['/system script', '/api/scripts/remove', { name: 'hello' }], ['/system script', '/api/scripts/add', { name: 'hello', source: ':put 2' }],
       ['/system scheduler', '/api/scheduler/remove', { name: 'nightly' }], ['/system scheduler', '/api/scheduler/toggle', { name: 'nightly', disabled: true }], ['/tool netwatch', '/api/netwatch/remove', { id: await id('/api/netwatch', x => x.host === '192.168.88.9'), host: '192.168.88.9' }],
-      ['/ppp secret', '/api/vpn/ppp-secret/remove', { name: 'ali' }], ['/ip hotspot user', '/api/hotspot/user/remove', { name: 'guest1' }], ['/ip route', '/api/routes/remove', { id: await id('/api/routes', x => x.destination === '10.8.8.0/24'), destination: '10.8.8.0/24' }],
+      ['/ppp secret', '/api/vpn/ppp-secret/remove', { name: 'ali' }], ['/ip hotspot user', '/api/hotspot/user/remove', { id: await id('/api/hotspot/users', x => x.name === 'guest1'), name: 'guest1' }], ['/ip route', '/api/routes/remove', { id: await id('/api/routes', x => x.destination === '10.8.8.0/24'), destination: '10.8.8.0/24' }],
       ['/ip firewall address-list', '/api/address-lists/remove', { id: await id('/api/address-lists', x => x.address === '192.168.88.0/25'), address: '192.168.88.0/25' }], ['/ip firewall nat', '/api/nat/remove', { id: nat, action: 'dst-nat' }], ['/ip firewall nat', '/api/nat/remove', { id: first.id, action: first.action }], ['/ip firewall nat', '/api/masquerade/toggle', { enabled: false }],
       ['/ip firewall nat', '/api/nat/port-forward', { externalPort: 8085, internalIp: '192.168.88.21', protocol: 'tcp+udp' }], ['/ip dns', '/api/dns/update', { servers: ['1.1.1.1'], allowRemoteRequests: true }], ['/interface ethernet', '/api/interfaces/toggle', { name: 'ether4', disable: true }], ['/ip address', '/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether4' }],
       ...(v6 ? [] : [['/interface wireguard peers', '/api/vpn/peer/remove', { publicKey: key }], ['/interface wireguard peers', '/api/vpn/peer/toggle', { publicKey: key, enabled: false }]]),

@@ -191,6 +191,7 @@ function quote(v) {
   return /^[A-Za-z0-9._:/%,+@!*-]*$/.test(v) && v !== '' ? v : `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+const SETTINGS = new Set(Object.entries(require('../lib/ros-commands.js').MENUS || {}).filter(([, m]) => m.k === 'settings').map(([m]) => `/${m}`));
 const terseValue = (v) => String(v).replace(/\n/g, '\\n').replace(/\r/g, '\\r');
 const thousands = (v) => String(v).replace(/\B(?=(\d{3})+$)/g, ' ');
 // RouterOS 7.25 prints the port of a tracked connection as its own property.
@@ -240,7 +241,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   };
 
   function printRows(menu, rows, rest) {
-    if (menu === '/log' && rest.includes('terse')) return 'expected end of command (line 1 column 12)\n'; // a real log can't be printed that way
+    // A real router refuses this for its log and for menus with settings instead of a list.
+    if (rest.includes('terse') && (menu === '/log' || SETTINGS.has(menu))) return /^6/.test(config._version || '7') ? 'expected end of command (line 1 column 12)\n' : 'bad parameter terse (line 1 column 12)\n';
     let list = rows.map((r, i) => ({ r, i }));
     const w = rest.indexOf('where');
     if (w !== -1) {
@@ -359,6 +361,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       return 'Configuration backup saved\n';
     }
     if (/^\/system backup save/.test(c)) return 'failure: mock does not know these backup options\n';
+    if (/^\/ip dhcp-client (release|renew) \[find interface="[^"]+"\]$/.test(c)) return '';
     const ping = c.match(/^\/ping address=(\S+)/);
     if (ping && ((config._dead || []).includes(ping[1]) || vpnSilent(ping[1]))) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 ' + ping[1] + '                                                        timeout\n    sent=3 received=0 packet-loss=100%\n';
     if (ping) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
@@ -366,6 +369,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (res) {
       const name = res[1].toLowerCase();
       const hit = config['/ip dns static'].find(e => !(e._flags || '').includes('X') && (e.name === name || (e['match-subdomain'] === 'yes' && name.endsWith('.' + e.name))));
+      if (!hit && config._noDns) return 'failure: dns server failure\n';
       return (hit ? hit.address : '93.184.216.34') + '\n';
     }
     // :put [<menu> find (where …)]  →  "*1;*2"     :put [<menu> get *1 prop]  →  value
@@ -385,10 +389,15 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       if (!row) return 'no such item\n';
       return (row[putGet[3]] ?? '') + '\n';
     }
+    const putGetLen = c.match(/^:put \[:len \[(\/[a-z0-9 /-]+?) get (\[find .*?\]) ([a-z0-9.-]+)\]\]$/);
+    if (putGetLen) {
+      const row = selectRows(config['/' + putGetLen[1].slice(1).split(/[/ ]+/).join(' ')] || [], [putGetLen[2]])[0];
+      return row ? `${Buffer.byteLength(String(row[putGetLen[3]] ?? ''))}\n` : 'no such item\n';
+    }
     const putGetFind = c.match(/^:put \[(\/[a-z0-9 /-]+?) get (\[find .*?\]) ([a-z0-9.-]+)\]$/);
     if (putGetFind) {
       const row = selectRows(config['/' + putGetFind[1].slice(1).split(/[/ ]+/).join(' ')] || [], [putGetFind[2]])[0];
-      return row ? (row[putGetFind[3]] ?? '') + '\n' : 'no such item\n';
+      return row ? String(row[putGetFind[3]] ?? '').replace(/\r?\n/g, '\r\n') + '\r\n' : 'no such item\r\n'; // the terminal's own line ends
     }
     const putStr = c.match(/^:put "([^"]*)"$/);
     if (putStr) return putStr[1] + '\n';

@@ -20,6 +20,7 @@ const path = require('path');
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'xplobox-api-integrated.html');
 const LANG_DIR = path.join(ROOT, 'languages');
+const SEARCH = path.join(ROOT, 'lib', 'help', 'search.js'); // the same search on the server and in the page
 const DIST = path.join(ROOT, 'dist');
 const OUT_HTML = path.join(DIST, 'index.html');
 const OUT_JS = path.join(DIST, 'app.js');
@@ -60,7 +61,7 @@ function build({ quiet = false } = {}) {
   fs.mkdirSync(DIST, { recursive: true });
   // In one step: a browser (or a second XploBox that starts now) never gets half a file.
   const put = (file, text) => { const t = `${file}.${process.pid}.tmp`; fs.writeFileSync(t, text); try { fs.renameSync(t, file); } catch { fs.writeFileSync(file, text); fs.rmSync(t, { force: true }); } };
-  put(OUT_JS, `window.XB_LANGUAGES = ${JSON.stringify(languages())};\n${code}`);
+  put(OUT_JS, `window.XB_LANGUAGES = ${JSON.stringify(languages())};\nconst HelpSearch = (() => { const module = { exports: {} };\n${fs.readFileSync(SEARCH, 'utf8')}\nreturn module.exports; })();\n${code}`);
   put(OUT_HTML, page);
   if (!quiet) console.log(`Built dist/ in ${Date.now() - t0} ms (${Math.round(code.length / 1024)} KB app.js)`);
   return true;
@@ -72,7 +73,7 @@ function isFresh() {
     const self = fs.statSync(__filename).mtimeMs;
     const outH = fs.statSync(OUT_HTML).mtimeMs;
     const outJ = fs.statSync(OUT_JS).mtimeMs;
-    return Math.min(outH, outJ) >= Math.max(src, self, ...languageFiles().map(f => fs.statSync(f).mtimeMs));
+    return Math.min(outH, outJ) >= Math.max(src, self, fs.statSync(SEARCH).mtimeMs, ...languageFiles().map(f => fs.statSync(f).mtimeMs));
   } catch {
     return false;
   }

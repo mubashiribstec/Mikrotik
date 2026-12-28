@@ -173,7 +173,7 @@ test('assistant: set up, ask, plan, edit, approve, undo, manual commands', async
     const nav = (t) => page.locator('aside nav [role="button"]', { hasText: t }).click();
     const wrote = (re) => router.log.filter(c => re.test(c)).length;
     await nav('AI helper');
-    await page.getByText('Everything else in XploBox works without it.').waitFor();
+    await page.getByText('Everything else in XploBox works without it, also the built-in help.').waitFor();
     await page.getByRole('button', { name: 'Choose a service' }).click();
     await page.getByText(/improve its products/).waitFor();
     await page.getByRole('radio', { name: /OpenAI-compatible/ }).click();

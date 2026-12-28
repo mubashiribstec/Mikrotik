@@ -71,7 +71,7 @@ test('a change that breaks the internet is not kept; the router takes it back', 
 test('undo with one click: removed things come back as they were', async () => {
   rows('/ip dns static').push({ name: 'nas.lan', address: '192.168.88.7', ttl: '1d', comment: 'the "NAS"' });
   rows('/queue simple').push({ name: 'TV', target: '192.168.88.21/32', 'max-limit': '5M/20M', priority: '8/8' }, { name: 'last', target: '192.168.88.0/24', 'max-limit': '50M/50M' });
-  rows('/system script').push({ name: 'hello', source: ':log info "a $x b"\n:put 1', policy: 'read,write' });
+  rows('/system script').push({ name: 'hello', source: ':log info "a $x b"\r\n:put 1', policy: 'read,write' });
   rows('/system scheduler').push({ name: 'nightly', 'on-event': 'hello; :put "x = 1"', interval: '1d', 'start-time': '03:00:00' });
   rows('/tool netwatch').push({ host: '192.168.88.9', interval: '10s', 'up-script': ':log info "it is up"', 'down-script': '' });
   rows('/ppp secret').push({ name: 'ali', password: 'pa ss"1', service: 'l2tp', profile: 'default' });

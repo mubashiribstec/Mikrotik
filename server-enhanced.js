@@ -36,6 +36,8 @@ const { createAccessRepair } = require('./lib/access-repair.js');
 const { createSafeUndo } = require('./lib/safe-undo.js');
 const { createOpposites } = require('./lib/opposites.js');
 const { createImpact, cutsOff, stopsInternet } = require('./lib/impact.js');
+const help = require('./lib/help');
+const { createInternetCheck } = require('./lib/internet-check.js');
 const { createBedtime } = require('./lib/bedtime.js');
 const { createSpeedTest } = require('./lib/speed-test.js');
 const { writePrivate, readJson } = require('./lib/safe-file.js');
@@ -1192,10 +1194,16 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
 
 // One property of one item, exactly as stored. `print` can't be trusted for scripts: they are
 // printed without quotes, so their end can't be seen. Returns '' when there is no such item.
-async function rosGet(conn, menu, where, prop) {
+async function rosGet(conn, menu, where, prop, { lineEnds = false } = {}) {
   if (conn instanceof RouterAPIConnection) return String(((await rosPrint(conn, menu, { where }))[0] || {})[_normKey(prop)] ?? '');
   const out = await conn.execute(`:put [${menu} get [find ${rosWhere({ where })}] ${prop}]`);
-  return rosError(out) || /^no such item/i.test(String(out).trim()) ? '' : String(out).replace(/\r/g, '').replace(/\n$/, '');
+  if (rosError(out) || /^no such item/i.test(String(out).trim())) return '';
+  const text = String(out).replace(/\r/g, '').replace(/\n$/, ''), breaks = text.split('\n').length - 1;
+  if (!breaks || !lineEnds) return text;
+  // lineEnds: the terminal ends every line with \r\n, so it doesn't show how the text itself does it (WinBox
+  // writes \r\n, too). Its length tells.
+  const len = parseInt(await conn.execute(`:put [:len [${menu} get [find ${rosWhere({ where })}] ${prop}]]`), 10);
+  return len === Buffer.byteLength(text) + breaks ? text.replace(/\n/g, '\r\n') : text;
 }
 
 // Like rosPrint but returns [] instead of throwing (menu missing on this RouterOS version, etc.)
@@ -2571,6 +2579,8 @@ app.post('/api/dns/safe-search', setupGuard(async (req, res, conn) => {
 // The packaged program asks with its own random id to tell its running copy from any other server.
 let instanceId = process.env.XPLOBOX_INSTANCE || null;
 const isOwner = (req) => !!instanceId && req.headers['x-xplobox-instance'] === instanceId;
+// The built-in help (lib/help): the same for everybody, also before a login.
+app.get('/api/help', (req, res) => { res.set('Cache-Control', 'no-cache'); res.json({ articles: help.forPage() }); });
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), ...(isOwner(req) ? { instance: true } : {}) });
 });
@@ -2812,7 +2822,7 @@ app.post('/api/users/set-password', setupGuard(async (req, res, conn, session) =
 // RouterOS sends errors as stdout text (conn.execute always resolves).
 // This detects RouterOS application errors in command output.
 function rosError(output) {
-  return /^\s*(failure|bad command|no such item|syntax error|input does not match|invalid value|expected |ambiguous value|not enough permissions|value of .* out of range|missing value|unknown parameter|already have|couldn't|could not|cannot )/im.test(String(output || ''));
+  return /^\s*(failure|bad (?:command|parameter|argument)|no such item|syntax error|input does not match|invalid value|expected |ambiguous value|not enough permissions|value of .* out of range|missing value|unknown parameter|already have|couldn't|could not|cannot )/im.test(String(output || ''));
 }
 
 // A RouterOS command that the router refused. The message is the router's own first error
@@ -4099,10 +4109,11 @@ function undoTiming() { const f = parseFloat(process.env.XPLOBOX_UNDO_TEST_S); r
 lifecycle.atStop(() => safeUndo.leaveAll());
 
 // The check before a change: lib/impact.js.
+let assistant = null; // registered further down
 const checker = createImpact({
   rows: async (conn, menu, { ids = false } = {}) => { try { return await (ids ? rosPrintWithIds : rosPrint)(conn, menu); } catch (e) { if (e.fromRouter) return []; throw e; } },
   lines: fetchWanStatus, dnsSettings, answersNames,
-  localMac: (ip) => { for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.address === ip) return n.mac; return ''; },
+  localMac: (ip) => { for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.address === ip && !/^(00:){5}00$/.test(n.mac)) return n.mac; return ''; },
   readScript: (conn, name) => (typeof name === 'string' && /^[\w.-]{1,64}$/.test(name) ? rosGet(conn, '/system script', { name }, 'source') : ''),
   usedThisMonth: (sessionId, mac) => { const w = monitor && monitor.of(sessionId), d = w && monitor.usageOf(w, '').devices.find(x => x.mac === normMac(mac)); return d && d.limit ? d.limit.used : d ? d.up + d.down : 0; },
   lineOk: async (conn, sessionId, name) => {
@@ -4110,6 +4121,7 @@ const checker = createImpact({
     return !l ? null : l.status === 'up' && !(m && m.ok === false);
   },
   hasOpposite: async (conn, path, body) => !!(await opposites[path].back(conn, body)),
+  aiReady: () => !!assistant && assistant.ready(),
 });
 impact = checker.middleware({
   loginOf: (req) => { const id = req.headers['x-session-id'], session = sessions.get(id); return session && !sessionExpired(session) ? { conn: getConnection(id), session, sessionId: id, browser: normalizeIp(req.socket.remoteAddress) } : null; },
@@ -4898,7 +4910,7 @@ async function checkTerminalCommand(session, conn, command, token, browser) {
   if (state.running) return busy;
   if (!agreed && (c.lines.length > 1 || c.risk === 'dangerous' || risks.length)) {
     state.confirm = { token: newSecureId(), command, risks, expires: Date.now() + TERMINAL_LIMITS.confirmMs };
-    return { refuse: { status: 409, needsConfirm: true, confirmToken: state.confirm.token, risk: c.risk, effects: c.effects, lines: c.lines, risks, wayBack: cutsOff(risks) ? 'router' : 'none', error: 'Confirm this command first.' } };
+    return { refuse: { status: 409, needsConfirm: true, confirmToken: state.confirm.token, risk: c.risk, effects: c.effects, lines: c.lines, risks, wayBack: cutsOff(risks) ? 'router' : 'none', ...(risks.length && assistant && assistant.ready() ? { ai: true } : {}), error: 'Confirm this command first.' } };
   }
   return { ok: c, risks };
 }
@@ -5751,6 +5763,19 @@ app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
   res.json({ internet, dns, wanAddress });
 }));
 
+// ========== INTERNET NOT WORKING? ==========
+
+const internetCheck = createInternetCheck({
+  rosPrint, rosPrintSafe, rosRun, rosEscape, internetWorks, resolveName, dnsSettings, badInput, conflict, lines: fetchWanStatus,
+  pings: async (conn, host) => { const out = await conn.execute(pingCmd(host, 2, ' interval=200ms')), r = rosError(out) ? null : pingTotals(out); return !!r && r.received > 0; },
+  pausedDevices: async (conn) => new Set([...await pausedMacs(conn), ...await pausedMacs(conn, LIMIT_TAG)]),
+  look: (conn, who) => checker.look(conn, who),
+});
+app.get('/api/internet-check/:step', setupGuard(async (req, res, conn, session) => {
+  res.json(await internetCheck.run(conn, req.params.step, { session, browser: normalizeIp(req.socket.remoteAddress) }));
+}));
+app.post('/api/internet-check/fix', setupGuard(async (req, res, conn) => { res.json(await internetCheck.fix(conn, String(req.body.id || ''))); }));
+
 // ========== DEVICES — PAUSE INTERNET & RENAME ==========
 
 const PAUSE_TAG = 'xplobox-pause-';
@@ -6095,7 +6120,7 @@ app.post('/api/guest/disable', setupGuard(async (req, res, conn) => {
 
 // ========== AI ASSISTANT (item 21) ==========
 // Registered after the routes it may use: each AI operation runs through one of them.
-registerAssistant(app, {
+assistant = registerAssistant(app, {
   dataDir: DATA_DIR, sessions, connections, newId: newSecureId, setupGuard, auditLog, rosError, rosErrorLine, parseVersion,
   requireAdmin: requireRouterAdmin, services: BLOCK_SERVICE_DOMAINS, rows: rosPrintSafe,
   checkCommands: (commands, conn, session) => checker.ofCommands(commands, { conn, session }), refuse: checker.refuse, protect: safeUndo.protect, pageOf,

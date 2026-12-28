@@ -296,15 +296,17 @@ const Message = ({ t, onClose }) => {
   const [hold, setHold] = React.useState(false), [busy, setBusy] = React.useState(false);
   const tone = { good: A.good, bad: A.bad, warn: A.warn, info: A.accent }[t.tone] || A.accent;
   const close = React.useRef(onClose); close.current = onClose;
-  React.useEffect(() => { if (hold || busy) return; const x = setTimeout(() => close.current(), t.action ? 10000 : t.tone === 'bad' ? 6500 : 4000); return () => clearTimeout(x); }, [hold, busy, t.action, t.tone]);
+  const about = useMeaning(t.message, t.tone === 'bad');
+  React.useEffect(() => { if (hold || busy) return; const x = setTimeout(() => close.current(), t.action || about ? 10000 : t.tone === 'bad' ? 6500 : 4000); return () => clearTimeout(x); }, [hold, busy, t.action, t.tone, about]);
   return (
-    <div role={t.tone === 'bad' ? 'alert' : 'status'} onPointerEnter={e => { if (t.action && e.pointerType === 'mouse') setHold(true); }} onPointerLeave={() => setHold(false)}
+    <div role={t.tone === 'bad' ? 'alert' : 'status'} onPointerEnter={e => { if ((t.action || about) && e.pointerType === 'mouse') setHold(true); }} onPointerLeave={() => setHold(false)}
       style={{ pointerEvents: 'auto', display: 'flex', gap: 10, alignItems: 'center', padding: '10px 14px', borderRadius: 10, background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderInlineStart: `4px solid ${tone}`, boxShadow: '0 8px 30px rgba(0,0,0,0.35)', fontSize: 13, lineHeight: 1.45, animation: 'slideIn 0.2s ease-out' }}>
       <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
         <span>{t.message}</span>
         {t.what && <span style={{ display: 'block', fontSize: 12, color: A.textDim }}><span>{t.what.label}</span>{t.what.name && <>{': '}<span translate="no">{t.what.name}</span></>}</span>}
       </span>
       {t.action && <ABtn kind="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await t.action.run(); } finally { onClose(); } }}>{t.action.label}</ABtn>}
+      {about && !t.action && <ABtn kind="secondary" onClick={() => { Help.open({ id: about.id }); onClose(); }}>What does this mean?</ABtn>}
       <button aria-label="Dismiss" onClick={onClose} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', fontSize: 16, lineHeight: 1 }}>×</button>
     </div>
   );
@@ -355,6 +357,7 @@ const DialogHost = () => {
             {check ? (
               <div id="xb-dlg-text" style={{ marginBottom: 18 }}>
                 <RiskList risks={check.risks} />
+                {check.ai && <AiExplain sessionId={dialog.sessionId} risks={check.risks} />}
                 {!check.risks.some(r => SAYS_NO_UNDO.has(r.id)) && <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, paddingTop: 10, borderTop: `1px solid ${A.border}` }}>{WAY_BACK[check.wayBack] || WAY_BACK.none}</div>}
               </div>
             ) : <div id="xb-dlg-text" style={{ fontSize: 13, color: A.textDim, lineHeight: 1.5, marginBottom: 18, whiteSpace: 'pre-wrap' }}>{dialog.message}</div>}
@@ -1336,8 +1339,10 @@ const NAV_ITEMS = [
   { label: 'Quick Setup',       page: 'QuickSetup',   sub: 'guided · 2 minutes',    icon: 'M3 8l3 3 7-7M2 14h12', simple: ['Quick Setup', 'set up internet in 2 min'] },
   { label: 'Dashboard',         page: 'Dashboard',    sub: 'overview',              icon: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z', simple: ['Home', 'is everything OK?'] },
   { label: 'Routers',           page: 'Routers',      sub: 'all logins',            icon: 'M2 3h12v4H2zM2 9h12v4H2zM4.500 5h.1M4.500 11h.1', simple: ['My routers', 'all in one window'] },
+  { label: 'Internet not working?', page: 'Check',     sub: 'cable · provider · dns', icon: 'M2 6a9 9 0 0 1 12 0M4.500 9a5.500 5.500 0 0 1 7 0M8 12.500h.1M13 2L3 14', simple: ['Internet not working?', 'find the problem'] },
   { label: 'Fix access',        page: 'FixAccess',    sub: 'ip · ssh · firewall',   icon: 'M10 2a4 4 0 0 0-3.800 5.200L2 11.400V14h2.600l4.200-4.200A4 4 0 1 0 10 2z', simple: ['Fix access', 'log in normally again'], macOnly: true },
   { label: 'AI Assistant',      page: 'AI',           sub: 'ask · plan · approve',  icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6zM13 11v4M11 13h4', simple: ['AI helper', 'ask or set up by chat'] },
+  { label: 'Help',              page: 'Help',         sub: 'steps · errors · commands', icon: 'M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14zM6 6.200a2 2 0 1 1 2.700 1.900c-.500.200-.700.600-.700 1.100M8 11.500v.1', simple: ['Help', 'works without internet'] },
   { group: 'Internet', label: 'WAN & Load Balance',page: 'WAN',          sub: 'pcc · nth · failover',  icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c-2 3-2 7 0 12' },
   { group: 'Internet', label: 'Internet Lines',    page: 'Lines',        sub: 'wan per device · vpn',  icon: 'M2 4h4c3 0 3 8 6 8h2M2 12h4c1.200 0 1.900-1.200 2.500-2.700M9.500 6.500C10 5 10.800 4 12 4h2M12 2l2 2-2 2M12 10l2 2-2 2', simple: ['Internet per PC', 'pick line and backup'] },
   { group: 'Internet', label: 'Internet Quality',  page: 'Quality',      sub: 'history · speed · alerts', icon: 'M1 14h14M3 11V8M6.500 11V5M10 11V7M13.500 11V2', simple: ['Internet quality', 'failures · speed · alerts'] },
@@ -1373,13 +1378,7 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
   const list = useRouters();
   const [pick, setPick] = React.useState(false);
   const mine = list.find(s => s.sessionId === sessionId) || {};
-  // Searching looks through every screen, also the ones Simple mode hides.
-  const [find, setFind] = React.useState('');
-  const findRef = React.useRef(null);
-  const words = find.trim().toLowerCase();
-  const items = NAV_ITEMS.filter(item => (words ? [item.label, item.sub, ...(item.simple || [])].some(t => t.toLowerCase().includes(words) || I18n.t(t).toLowerCase().includes(words)) : !simpleMode || item.simple) && (!item.macOnly || router?.connectionType === 'mac'));
-  const go = (page) => { setFind(''); onNavigate(page); };
-  React.useEffect(() => { const k = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && findRef.current) { e.preventDefault(); findRef.current.focus(); findRef.current.select(); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, []);
+  const items = NAV_ITEMS.filter(item => (!simpleMode || item.simple) && (!item.macOnly || router?.connectionType === 'mac'));
   const others = list.filter(s => s.sessionId !== sessionId);
   React.useEffect(() => { if (mine.sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model })).catch(() => {}); }, [sessionId, mine.sessionId, !mine.name]);
   return (
@@ -1405,13 +1404,13 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
       )}
     </div>
 
-    {/* Find a screen */}
+    {/* Search */}
     <div style={{ padding: '0 8px 6px' }}>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'rgba(var(--ink),0.025)', border: `1px solid ${A.border}` }}>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: A.textFaint, flexShrink: 0 }} strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M11 11l3 3"/></svg>
-        <input ref={findRef} value={find} onChange={e => setFind(e.target.value)} aria-label="Find a screen" placeholder="Find a screen" onKeyDown={e => { if (e.key === 'Enter' && items[0]) { go(items[0].page); } if (e.key === 'Escape') { setFind(''); e.currentTarget.blur(); } }} style={{ fontSize: 12, color: A.text, flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', padding: 0 }} />
-        <span className="xb-hide-mobile" style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono, border: `1px solid ${A.border}`, borderRadius: 4, padding: '1px 5px', whiteSpace: 'nowrap' }}>Ctrl K</span>
-      </label>
+      <button type="button" onClick={Search.open} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'rgba(var(--ink),0.025)', border: `1px solid ${A.border}`, color: A.textDim, fontFamily: A.ui, fontSize: 12.5, cursor: 'pointer', textAlign: 'start' }}>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ flexShrink: 0 }} strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M11 11l3 3"/></svg>
+        <span style={{ flex: 1 }}>Search</span>
+        <span className="xb-hide-mobile" translate="no" aria-hidden="true" style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono, border: `1px solid ${A.border}`, borderRadius: 4, padding: '1px 5px', whiteSpace: 'nowrap' }}>Ctrl K</span>
+      </button>
     </div>
 
     {/* Simple / Expert switch */}
@@ -1428,15 +1427,14 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
 
     {/* Nav items */}
     <nav style={{ flex: 1, overflowY: 'auto', padding: '4px 8px' }}>
-      {items.length === 0 && <div style={{ padding: '10px 12px', fontSize: 12, color: A.textFaint }}>No screen with that name</div>}
       {items.map((item, i) => {
         const isActive = item.page === active;
-        const head = !words && item.group && item.group !== (items[i - 1] || {}).group;
+        const head = item.group && item.group !== (items[i - 1] || {}).group;
         const label = simpleMode && item.simple ? item.simple[0] : item.label;
         const sub   = simpleMode && item.simple ? item.simple[1] : item.sub;
         return (<React.Fragment key={item.page}>
           {head && <div style={{ padding: '14px 10px 5px', fontSize: 11, fontWeight: 600, color: A.textFaint }}>{item.group}</div>}
-          <div data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => go(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
+          <div data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isActive ? A.accentText : A.textFaint }}>
               <path d={item.icon} />
             </svg>
@@ -1986,6 +1984,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
           <span>Connect</span>
         </div>
         <span style={{ flex: 1 }} />
+        <button type="button" onClick={() => Help.open()} style={{ background: 'none', border: 'none', color: 'var(--accent-text)', fontFamily: A.ui, fontSize: 12.5, cursor: 'pointer', padding: '4px 10px' }}>Help</button>
         <select value={I18n.lang} onChange={e => I18n.set(e.target.value)} aria-label="Language" style={{ background: 'var(--modal)', color: A.textDim, border: `1px solid ${A.border}`, borderRadius: 6, fontSize: 12, padding: '2px 6px' }}>
           {LANGUAGES.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
         </select>
@@ -2266,6 +2265,14 @@ const HealthCard = ({ sessionId, onNavigate }) => {
   }, [sessionId]);
   React.useEffect(() => { if (sessionId) load(); }, [sessionId, load]);
 
+  // Everything that can be repaired without a question, the backup first.
+  const easy = data ? data.checks.filter(c => c.status !== 'ok' && c.fix && !c.warning).sort((a, b) => (b.fix === 'backup') - (a.fix === 'backup')) : [];
+  const fixAll = async () => {
+    setFixing('all'); let done = 0, failed = '';
+    for (const c of easy) { try { await API.healthFix(sessionId, c.fix); done++; } catch (e) { if (e.message !== CANCELLED) failed = e.message; } }
+    await load(); setFixing('');
+    if (failed) UI.toast(failed, 'bad'); else if (done) UI.toast('Done. The problems are fixed.', 'good', { alone: true });
+  };
   const fix = async (c) => {
     setFixing(c.id);
     try { await API.healthFix(sessionId, c.fix); UI.toast('Done', 'good'); await load(); }
@@ -2298,6 +2305,7 @@ const HealthCard = ({ sessionId, onNavigate }) => {
         </div>
         {data && problems.length > 0 && <ABtn kind="ghost" onClick={() => setOpen(o => !o)}>{open ? 'Show problems only' : 'Show all checks'}</ABtn>}
         <ABtn kind="secondary" onClick={load}>Check again</ABtn>
+        {easy.length > 1 && <ABtn kind="primary" disabled={!!fixing} onClick={fixAll}>{fixing === 'all' ? 'Working…' : 'Fix all'}</ABtn>}
       </div>
       {shown.length > 0 && (
         <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column' }}>
@@ -2310,6 +2318,7 @@ const HealthCard = ({ sessionId, onNavigate }) => {
                 {c.fix && c.warning && <div style={{ fontSize: 12, color: 'var(--warn-text)', marginTop: 2 }}>{c.warning}</div>}
               </div>
               {c.fix && <ABtn kind="primary" disabled={!!fixing} onClick={() => fix(c)}>{fixing === c.id ? 'Working…' : (c.fixLabel || 'Fix it')}</ABtn>}
+              {c.id === 'wan' && c.status === 'bad' && <ABtn kind="primary" onClick={() => { Handoff.check = true; onNavigate('Check'); }}>Find the problem</ABtn>}
               {!c.fix && c.action === 'setup' && <ABtn kind="secondary" onClick={() => go('setup')}>Open Quick Setup</ABtn>}
               {!c.fix && c.action === 'update' && <ABtn kind="secondary" onClick={() => go('update')}>See update</ABtn>}
             </div>
@@ -3593,7 +3602,7 @@ const ClientsScreen = ({ sessionId }) => {
   const [clients, setClients] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError]     = React.useState('');
-  const [search, setSearch]   = React.useState('');
+  const [search, setSearch]   = React.useState(() => Handoff.take('find') || '');
   const [busy, setBusy]       = React.useState('');   // mac of the row being changed
   const [edit, setEdit]       = React.useState(null); // { kind: 'rename'|'reserve', client, value }
   const [saving, setSaving]   = React.useState(false);
@@ -6459,6 +6468,7 @@ const TerminalScreen = ({ sessionId }) => {
             <div id="xb-term-confirm" style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>{confirm.lines.length > 1 ? `Run these ${confirm.lines.length} lines?` : confirm.risk === 'dangerous' ? 'Run this dangerous command?' : 'Run this command?'}</div>
             {confirm.risks && confirm.risks.length > 0 && <>
               <RiskList risks={confirm.risks} />
+              {confirm.ai && <AiExplain sessionId={sessionId} risks={confirm.risks} />}
               {confirm.wayBack === 'router' && <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5, padding: '0 0 10px' }}>{WAY_BACK.router}</div>}
             </>}
             {confirm.risk === 'dangerous' && confirm.effects.map(e => <div key={e} style={{ fontSize: 13, lineHeight: 1.5, color: A.text, marginBottom: 8, paddingLeft: 10, borderLeft: `3px solid ${A.bad}` }}>{e}</div>)}
@@ -6911,12 +6921,14 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
   const [cfg, setCfg]     = React.useState(null);
   const [list, setList]   = React.useState(AiChat.list);
   const [mode, setMode]   = React.useState('ask');
-  const [input, setInput] = React.useState('');
+  const [asked]           = React.useState(() => Handoff.take('ask') || ''); // a question from the search box
+  const [input, setInput] = React.useState(asked);
   const [busy, setBusy]   = React.useState(false);
   const stop = React.useRef(null), outRef = React.useRef(null), inputRef = React.useRef(null);
   const update = React.useCallback((fn) => { AiChat.list = fn(AiChat.list); setList(AiChat.list); }, []);
   const patch = React.useCallback((id, p) => update(l => l.map(m => (m.id === id ? { ...m, ...(typeof p === 'function' ? p(m) : p) } : m))), [update]);
-  React.useEffect(() => { API.call(sessionId, '/api/ai/settings').then(setCfg).catch(e => UI.loadError('the AI assistant', e)); }, [sessionId]);
+  const loadCfg = React.useCallback(() => API.call(sessionId, '/api/ai/settings').then(setCfg).catch(e => UI.loadError('the AI assistant', e)), [sessionId]);
+  React.useEffect(() => { loadCfg(); Help.load().then(() => setList(l => [...l])).catch(() => {}); }, [loadCfg]);
   React.useEffect(() => () => { if (stop.current) stop.current.abort(); }, []);
   const last = list[list.length - 1];
   // Follow the text while it arrives; a finished plan is shown from its beginning.
@@ -6943,7 +6955,7 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
         if (e.type === 'start') patch(id, { text: '' });
         else if (e.type === 'text') patch(id, m => ({ text: m.text + e.text }));
         else if (e.type === 'error') throw Object.assign(new Error(e.error), { code: e.code });
-        else if (e.type === 'done') { finished = true; patch(id, { busy: false, text: e.text, plan: e.plan, manual: e.manual, refused: e.refused, usage: e.usage, model: e.model, provider: e.provider, sent: e.sent, questionChanged: e.questionChanged }); }
+        else if (e.type === 'done') { finished = true; patch(id, { busy: false, text: e.text, plan: e.plan, manual: e.manual, refused: e.refused, usage: e.usage, model: e.model, provider: e.provider, sent: e.sent, help: e.help, questionChanged: e.questionChanged }); }
       };
       for (;;) {
         const { done, value } = await rd.read(); if (done) break;
@@ -6973,17 +6985,21 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
       </div>
 
       {!cfg ? <div style={{ padding: '0 20px' }}><ASkeleton height={120} /></div> : !cfg.configured ? (
-        <div style={{ padding: '0 20px 20px', overflow: 'auto' }}>
-          <ACard pad={18} style={{ maxWidth: 640 }}>
+        <div style={{ padding: '0 20px 20px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+         <div style={{ width: '100%', maxWidth: 640, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 14 }}>
+          {asked && <ACard pad={18}><div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>From the built-in help</div><HelpBrowser start={{ query: asked }} limit={6} onNavigate={onNavigate} /></ACard>}
+          <ACard pad={18}>
             <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Set up the assistant</div>
             <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.6, display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
               <span>It explains problems in plain language and can prepare changes for you. You see every command first, and nothing runs until you approve it.</span>
-              <span>It works with your own account at an AI service. Google Gemini has a free plan; Ollama runs on your own computer. XploBox has no key of its own.</span>
-              <span>Everything else in XploBox works without it.</span>
+              <span>It can run on this computer for free, or with your own account at an AI service (Google Gemini has a free plan). XploBox has no key of its own.</span>
+              <span>Everything else in XploBox works without it, also the built-in help.</span>
               {cfg.keyError && <span style={{ color: 'var(--bad-text)' }}>{cfg.keyError}</span>}
             </div>
-            <ABtn kind="primary" onClick={openSettings}>Choose a service</ABtn>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><ABtn kind="primary" onClick={openSettings}>Choose a service</ABtn><ABtn kind="secondary" onClick={() => onNavigate('Help')}>Open the help</ABtn></div>
           </ACard>
+          <OllamaCard sessionId={sessionId} canEdit={cfg.canEdit} onReady={loadCfg} />
+         </div>
         </div>
       ) : <>
         <div ref={outRef} role="log" aria-label="Conversation" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '4px 20px 16px' }}>
@@ -7011,6 +7027,7 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><APill tone={TERM_RISK[c.risk].tone}>{TERM_RISK[c.risk].label}</APill><ABtn kind="secondary" onClick={() => { TermSession.draft = c.command; onNavigate('Terminal'); }}>Open in Terminal</ABtn></div>
                   </div>)}
                 </section>}
+                {m.help && m.help.some(id => Help.byId(id)) && <div style={{ display: 'flex', gap: '4px 14px', flexWrap: 'wrap', fontSize: 12.5 }}><span style={{ color: A.textFaint }}>In the help:</span>{m.help.slice(0, 3).map(id => Help.byId(id)).filter(Boolean).map(a => <button key={a.id} type="button" style={helpLink} onClick={() => Help.open({ id: a.id })}>{a.title}</button>)}</div>}
                 {m.sent && <details><summary style={{ ...aiSummary, fontSize: 11.5, color: A.textFaint }}>What was sent to {m.provider}{m.usage ? ` · ${m.usage.input.toLocaleString()} + ${m.usage.output.toLocaleString()} tokens used` : ''}{m.questionChanged ? ' · a password or key was removed from your message' : ''}</summary>
                   <div style={{ fontFamily: A.mono, fontSize: 11, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 260, overflow: 'auto', background: 'rgba(var(--ink),0.03)', border: `1px solid ${A.border}`, borderRadius: 8, padding: 10 }}>{m.sent}</div></details>}
               </div>
@@ -7044,6 +7061,7 @@ const AiSettings = ({ sessionId }) => {
   const [models, setModels] = React.useState([]);
   const [busy, setBusy]   = React.useState('');
   const [msg, setMsg]     = React.useState(null);
+  const [explain, setExplain] = React.useState(Prefs.get('aiExplain', false));
   const take = (c) => {
     setCfg(c); const id = c.provider || 'gemini', p = c.providers.find(x => x.id === id);
     setForm({ provider: id, model: c.provider ? c.model : p.model, baseUrl: c.baseUrl || p.baseUrl, key: '' });
@@ -7072,6 +7090,7 @@ const AiSettings = ({ sessionId }) => {
       <ChoiceList value={form.provider} options={cfg.providers.map(x => ({ id: x.id, label: x.name + (x.recommended ? ' (recommended)' : ''), sub: x.note }))}
         onChange={id => { const n = cfg.providers.find(x => x.id === id); setModels([]); setMsg(null); setForm({ provider: id, model: cfg.provider === id ? cfg.model : n.model, baseUrl: cfg.provider === id && cfg.baseUrl ? cfg.baseUrl : n.baseUrl, key: '' }); }} />
     </ACard>
+    {form.provider === 'ollama' && <OllamaCard sessionId={sessionId} canEdit={cfg.canEdit} active={cfg.provider === 'ollama' ? cfg.model : ''} onReady={() => API.call(sessionId, '/api/ai/settings').then(take).catch(e => UI.toast(e.message, 'bad'))} />}
     <ACard pad={16}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {p.editableUrl && <ALabeledField label="Address" value={form.baseUrl} onChange={e => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://example.com/v1" mono />}
@@ -7091,6 +7110,7 @@ const AiSettings = ({ sessionId }) => {
         </div>
       </div>
     </ACard>
+    {cfg.configured && <ACard pad={16}><AToggleRow label="Explain every warning with AI" sub="Without a click. Only the text of the warning is sent." on={explain} onChange={v => { Prefs.set('aiExplain', v); setExplain(v); }} /></ACard>}
     <ACard pad={16}>
       <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Privacy</div>
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: A.textDim, lineHeight: 1.7 }}>
@@ -7511,6 +7531,385 @@ const AModal = ({ title, sub, onClose, onSubmit, children, footer, width = 380 }
   );
 };
 const ASubmit = ({ children, disabled }) => <button type="submit" disabled={disabled} style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: A.fill, color: '#fff', fontWeight: 600, fontSize: 13, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 }}>{children}</button>;
+
+// ========== BUILT-IN HELP ==========
+// The texts are in lib/help on the server; they need no internet. HelpSearch is lib/help/search.js (put in by build.js).
+// Open one from anywhere: Help.open({ id }) or Help.open({ query }).
+const Help = {
+  list: null, loading: null, find: null,
+  load() {
+    if (this.list) return Promise.resolve(this.list);
+    return (this.loading ||= fetch('/api/help').then(r => (r.ok ? r.json() : Promise.reject(new Error('The help could not be loaded.')))).then(d => {
+      this.list = d.articles; this.errors = d.articles.filter(a => a.match).map(a => [new RegExp(a.match, 'i'), a]);
+      this.find = HelpSearch.createSearch(d.articles, a => [[8, `${a.title} ${I18n.lang === 'en' ? '' : I18n.t(a.title)}`], [5, a.find], [2, a.text], [1, a.steps.join(' ')], [1, a.cmds.map(c => c.join(' ')).join(' ')]]);
+      return this.list;
+    }).catch(e => { this.loading = null; throw e; }));
+  },
+  byId(id) { return (this.list || []).find(a => a.id === id) || null; },
+  // The article about an error message that is somewhere in this text.
+  explain(text) { const hit = (this.errors || []).find(([re]) => re.test(String(text || ''))); return hit ? hit[1] : null; },
+  search(q, limit = 8) { if (!this.find) return []; const e = this.explain(q), rest = this.find(q, limit).map(r => r.item).filter(a => a !== e); return e ? [e, ...rest] : rest; },
+  open(start = {}) { window.dispatchEvent(new CustomEvent('xplobox:help', { detail: start })); },
+};
+// What one screen leaves for the next: { check: true }, { find: 'a device' }, { ask: 'a question' }
+const Handoff = { take(k) { const v = this[k]; delete this[k]; return v; } };
+let simpleNames = true; // the menu shows the names of Simple mode
+const pageName = (page) => { const i = NAV_ITEMS.find(x => x.page === page); return i ? (simpleNames && i.simple ? i.simple[0] : i.label) : page; };
+const helpLink = { background: 'none', border: 'none', padding: 0, font: 'inherit', color: 'var(--accent-text)', textDecoration: 'underline', textUnderlineOffset: 2, cursor: 'pointer', textAlign: 'start' };
+
+// "Open {Clients} and …, see {#one-device}": the names of screens and other articles become links.
+const HelpText = ({ text, onPage, onArticle }) => {
+  const parts = I18n.t(text).split(/(\{#?[\w -]+\})/);
+  return <>{parts.map((p, i) => {
+    const m = /^\{(#?)([\w -]+)\}$/.exec(p); if (!m) return <React.Fragment key={i}>{p}</React.Fragment>;
+    if (m[1]) { const a = Help.byId(m[2]); return a ? <button key={i} type="button" style={helpLink} onClick={() => onArticle(a.id)}>{a.title}</button> : null; }
+    return onPage ? <button key={i} type="button" style={helpLink} onClick={() => onPage(m[2])}>{pageName(m[2])}</button> : <b key={i}>{pageName(m[2])}</b>;
+  })}</>;
+};
+
+const HelpArticle = ({ article: a, onPage, onArticle }) => (
+  <article>
+    <h2 style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em', margin: 0, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{a.title}</h2>
+    {a.text && <p style={{ fontSize: 13.5, lineHeight: 1.6, margin: '8px 0 0', color: A.text }}><HelpText text={a.text} onPage={onPage} onArticle={onArticle} /></p>}
+    {a.steps.length > 0 && <ol style={{ margin: '12px 0 0', paddingInlineStart: 22, fontSize: 13.5, lineHeight: 1.6 }}>{a.steps.map((s, i) => <li key={i} style={{ marginBottom: 6, paddingInlineStart: 2 }}><HelpText text={s} onPage={onPage} onArticle={onArticle} /></li>)}</ol>}
+    {a.cmds.length > 0 && <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {a.cmds.map(([cmd, what, ros], i) => (
+        <div key={i}>
+          {(what || ros) && <div style={{ fontSize: 12, color: A.textDim, marginBottom: 4 }}>{what}{ros ? <span translate="no" style={{ color: A.textFaint }}>{what ? ' · ' : ''}RouterOS {ros}</span> : null}</div>}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <code dir="ltr" style={{ flex: '1 1 220px', minWidth: 0, fontFamily: A.mono, fontSize: 12, lineHeight: 1.5, padding: '7px 10px', borderRadius: 8, background: 'rgba(var(--ink),0.04)', border: `1px solid ${A.border}`, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{cmd}</code>
+            <ABtn kind="secondary" aria-label={`Copy ${cmd}`} onClick={() => { navigator.clipboard?.writeText(cmd).then(() => UI.toast('Copied', 'good'), () => {}); }}>Copy</ABtn>
+            {onPage && <ABtn kind="secondary" onClick={() => { TermSession.draft = cmd; onPage('Terminal'); }}>Open in Terminal</ABtn>}
+          </div>
+        </div>
+      ))}
+    </div>}
+    {(a.see.length > 0 || (a.page && onPage && a.page !== 'Terminal')) && <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+      {a.page && onPage && a.page !== 'Terminal' && <ABtn kind="primary" onClick={() => onPage(a.page)}><span>Open this screen</span><span>·</span><span>{pageName(a.page)}</span></ABtn>}
+      {a.see.map(id => Help.byId(id)).filter(Boolean).map(x => <button key={x.id} type="button" style={{ ...helpLink, fontSize: 13 }} onClick={() => onArticle(x.id)}>{x.title}</button>)}
+    </div>}
+  </article>
+);
+
+const HELP_KINDS = [['problem', 'Problems'], ['howto', 'How to'], ['error', 'Error messages'], ['word', 'Words'], ['command', 'Commands']];
+// Search, lists and one article. Without onNavigate (before the login) there are no buttons to screens.
+const HelpBrowser = ({ start = {}, onNavigate, limit = 20 }) => {
+  const [ready, setReady] = React.useState(!!Help.list), [error, setError] = React.useState('');
+  const [q, setQ] = React.useState(start.query || ''), [kind, setKind] = React.useState('problem');
+  const [trail, setTrail] = React.useState(start.id ? [start.id] : []); // articles opened one from the other
+  const top = React.useRef(null), moved = React.useRef(false);
+  React.useEffect(() => { Help.load().then(() => setReady(true)).catch(e => setError(e.message)); }, []);
+  React.useEffect(() => { if (moved.current && top.current) top.current.scrollIntoView({ block: 'start' }); moved.current = true; }, [trail]);
+  if (error) return <AAlert>{error}</AAlert>;
+  if (!ready) return <ASkeleton height={200} />;
+  const article = trail.length ? Help.byId(trail[trail.length - 1]) : null, words = q.trim();
+  const list = words ? Help.search(words, limit) : Help.list.filter(a => a.kind === kind);
+  return (
+    <div ref={top} style={{ minWidth: 0 }}>
+      <input value={q} onChange={e => { setQ(e.target.value); setTrail([]); }} aria-label="Search in the help" placeholder="Your question, or an error message" autoFocus={!start.id && !start.query}
+        style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: `1px solid ${A.borderStrong}`, background: A.surface, color: A.text, fontFamily: A.ui, fontSize: 14, marginBottom: 12 }} />
+      {article ? <>
+        <ABtn kind="secondary" style={{ marginBottom: 14 }} onClick={() => setTrail(t => t.slice(0, -1))}>Back</ABtn>
+        <HelpArticle article={article} onPage={onNavigate} onArticle={id => setTrail(t => [...t, id])} />
+      </> : <>
+        {!words && <div style={{ marginBottom: 12 }}><ATabs label="Kind of help" options={HELP_KINDS} value={kind} onChange={setKind} /></div>}
+        {list.length === 0 && <div style={{ fontSize: 13, color: A.textDim, padding: '10px 2px', lineHeight: 1.6 }}>Nothing found. Try one or two other words.</div>}
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {list.map((a, i) => <button key={a.id} type="button" onClick={() => setTrail([a.id])} style={{ minWidth: 0, textAlign: 'start', background: 'none', border: 'none', borderTop: i ? `1px solid ${A.border}` : 'none', color: A.text, padding: '10px 4px', cursor: 'pointer', fontFamily: A.ui }}>
+            <span style={{ display: 'block', fontSize: 13.5, fontWeight: 500, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{a.title}</span>
+            {a.text ? <span style={{ display: 'block', fontSize: 12, color: A.textDim, lineHeight: 1.5, marginTop: 2, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{I18n.t(a.text).replace(/\{([\w ]+)\}/g, (m, p) => I18n.t(pageName(p)))}</span>
+              : a.cmds[0] ? <span translate="no" dir="ltr" style={{ display: 'block', fontSize: 11.5, color: A.textDim, fontFamily: A.mono, marginTop: 2, textAlign: 'start' }}>{a.cmds[0][0]}</span> : null}
+          </button>)}
+        </div>
+      </>}
+    </div>
+  );
+};
+const HelpScreen = ({ onNavigate }) => (
+  <div className="xb-pad" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '18px 20px 40px' }}>
+    <div style={{ maxWidth: 760, margin: '0 auto' }}>
+      <h1 style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em', margin: 0 }}>Help</h1>
+      <div style={{ fontSize: 12.5, color: A.textDim, margin: '4px 0 14px' }}>Problems, steps, error messages and commands. Works without internet.</div>
+      <HelpBrowser start={Handoff.take('help') || {}} onNavigate={onNavigate} />
+    </div>
+  </div>
+);
+// The same help in a window over the screen, so that nothing there is lost.
+const HelpHost = ({ onNavigate }) => {
+  const [start, setStart] = React.useState(null), box = React.useRef(null);
+  React.useEffect(() => { const on = (e) => setStart({ ...e.detail, at: Date.now() }); window.addEventListener('xplobox:help', on); return () => window.removeEventListener('xplobox:help', on); }, []);
+  React.useEffect(() => { if (!start) return; const from = document.activeElement; if (start.id && box.current) box.current.focus(); const k = (e) => { if (e.key === 'Escape') setStart(null); }; window.addEventListener('keydown', k); return () => { window.removeEventListener('keydown', k); if (from && from.isConnected && from.focus) from.focus(); }; }, [start]);
+  if (!start) return null;
+  return (
+    <div onClick={() => setStart(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', zIndex: 9000, padding: '6vh 16px 16px' }}>
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Help" onClick={e => e.stopPropagation()} style={{ width: 'min(680px, 100%)', maxHeight: '86vh', overflow: 'auto', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 20, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', fontFamily: A.ui, outline: 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}><span style={{ flex: 1, fontSize: 15, fontWeight: 600 }}>Help</span><ABtn kind="secondary" onClick={() => setStart(null)}>Close</ABtn></div>
+        <HelpBrowser key={start.at} start={start} onNavigate={onNavigate && (p => { setStart(null); onNavigate(p); })} />
+      </div>
+    </div>
+  );
+};
+// Below an error: a button to the article about it, when there is one.
+const useMeaning = (text, on = true) => {
+  const [a, setA] = React.useState(null);
+  React.useEffect(() => { let here = true; setA(null); if (on && text) Help.load().then(() => { if (here) setA(Help.explain(text)); }).catch(() => {}); return () => { here = false; }; }, [text, on]);
+  return a;
+};
+
+// ========== SEARCH: ONE BOX FOR EVERYTHING ==========
+// find: other words for it, also in Roman Urdu. page or help: where it goes.
+const TASKS = [
+  { title: 'Internet not working?', find: 'no internet offline down broken disconnected net nahi chal raha band problem', page: 'Check', set: { check: true } },
+  { title: 'Pause the internet of a device', find: 'stop block kick device phone child kid user band', page: 'Clients' },
+  { title: 'Block a website or an app', find: 'youtube tiktok facebook instagram games torrent adult parental control kids', page: 'Firewall' },
+  { title: 'Change the Wi-Fi password', find: 'wifi wireless name ssid key passphrase', help: 'wifi-password' },
+  { title: 'Limit the speed of a device', find: 'slow bandwidth queue mbps download upload', page: 'Bandwidth' },
+  { title: 'See who is connected', find: 'online devices list clients users dhcp ip kaun', page: 'Clients' },
+  { title: 'See who uses the most data', find: 'traffic usage gb month consumption', page: 'Usage' },
+  { title: 'Set a data limit', find: 'gb month quota cap', page: 'Usage' },
+  { title: 'Bedtime: no internet at night', find: 'schedule time kids hours night bedtime', page: 'Clients' },
+  { title: 'Guest network', find: 'visitors guests wifi separate', page: 'Guest' },
+  { title: 'Open a port', find: 'port forward game camera cctv dvr server xbox playstation nat', page: 'PortForward' },
+  { title: 'Reach home from anywhere (VPN)', find: 'remote access wireguard l2tp vpn phone outside', page: 'VPN' },
+  { title: 'VPN to another office', find: 'ipsec branch site to site tunnel failover', page: 'OfficeVpn' },
+  { title: 'Choose the internet line of a device', find: 'isp provider wan pc second line backup change', page: 'Lines' },
+  { title: 'Two internet lines together', find: 'load balancing failover dual wan pcc isp backup', page: 'WAN' },
+  { title: 'Test the speed of the internet', find: 'speedtest mbps slow quality ping', page: 'Quality' },
+  { title: 'Why is the internet slow?', find: 'lag slow ping packet loss buffering', help: 'slow-internet' },
+  { title: 'Save a backup', find: 'copy settings export save', page: 'Backup' },
+  { title: 'Restore a backup', find: 'back import load old settings', page: 'Backup' },
+  { title: 'Undo a change', find: 'back revert mistake wrong history', page: 'Changes' },
+  { title: 'Change the password of the router', find: 'admin login password user', page: 'Users' },
+  { title: 'Update RouterOS', find: 'upgrade version firmware new', page: 'Settings', set: { settings: 'updates' } },
+  { title: 'Restart the router', find: 'reboot power off on', help: 'restart-router' },
+  { title: 'Change the DNS servers', find: 'dns 1.1.1.1 8.8.8.8 google cloudflare resolver', page: 'DNS' },
+  { title: 'Give a device a fixed address', find: 'static ip reserve dhcp lease printer', page: 'Clients' },
+  { title: 'Change the address of the router', find: 'lan ip 192.168 network subnet', page: 'QuickSetup' },
+  { title: 'Set up the router', find: 'new first start wizard pppoe setup', page: 'QuickSetup' },
+  { title: 'Who may log in to the router', find: 'winbox ssh access security allowed brute force', page: 'AccessControl' },
+  { title: 'Alerts by Telegram', find: 'notification message webhook new device down', page: 'Settings', set: { settings: 'notifications' } },
+  { title: 'Set up the AI helper', find: 'chatgpt gemini ollama key assistant', page: 'Settings', set: { settings: 'ai' } },
+  { title: 'Language', find: 'urdu english zaban translate', page: 'Settings', set: { settings: 'display' } },
+  { title: 'Dark or light', find: 'theme colour color night mode', page: 'Settings', set: { settings: 'display' } },
+];
+const goTo = (item, onNavigate) => {
+  if (item.help) return Help.open({ id: item.help });
+  const { settings, ...rest } = item.set || {}; if (settings) Prefs.set('settingsSection', settings);
+  Object.assign(Handoff, rest); onNavigate(item.page);
+};
+const Search = { open() { window.dispatchEvent(new CustomEvent('xplobox:search')); } };
+const SearchHost = ({ sessionId, onNavigate, mac }) => {
+  const [open, setOpen] = React.useState(false), [q, setQ] = React.useState(''), [at, setAt] = React.useState(0);
+  const [, setLoaded] = React.useState(false), [devices, setDevices] = React.useState([]);
+  const input = React.useRef(null), list = React.useRef(null);
+  React.useEffect(() => {
+    const show = () => { setQ(''); setAt(0); setOpen(true); };
+    const key = (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); show(); } };
+    window.addEventListener('xplobox:search', show); window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('xplobox:search', show); window.removeEventListener('keydown', key); };
+  }, []);
+  React.useEffect(() => {
+    if (!open) return; const from = document.activeElement;
+    if (input.current) input.current.focus();
+    Help.load().then(() => setLoaded(true)).catch(() => {});
+    API.getDhcpClients(sessionId).then(l => setDevices(Array.isArray(l) ? l : [])).catch(() => {});
+    return () => { if (from && from.isConnected && from.focus) from.focus(); };
+  }, [open, sessionId]);
+  const places = React.useMemo(() => {
+    const items = [...TASKS.map(t => ({ ...t, kind: 'task' })), ...NAV_ITEMS.filter(i => (!i.macOnly || mac) && i.page !== 'Check').map(i => ({ kind: 'screen', title: pageName(i.page), find: [i.label, i.sub, ...(i.simple || [])].join(' '), page: i.page }))];
+    return HelpSearch.createSearch(items, i => [[8, `${i.title} ${I18n.lang === 'en' ? '' : I18n.t(i.title)}`], [5, i.find]]);
+  }, [open, mac]);
+  if (!open) return null;
+  const words = q.trim(), low = words.toLowerCase();
+  const near = words ? places(words, 7).map(r => r.item) : TASKS.slice(0, 7).map(t => ({ ...t, kind: 'task' }));
+  const own = low.length < 2 ? [] : devices.filter(d => [d.deviceName, d.hostname, d.ip, d.mac].some(v => String(v || '').toLowerCase().includes(low))).slice(0, 4).map(d => ({ kind: 'device', title: d.deviceName || d.hostname || d.ip || d.mac, sub: [d.ip, d.mac].filter(Boolean).join(' · '), page: 'Clients', set: { find: d.mac || d.ip } }));
+  const texts = words ? Help.search(words, 5).map(a => ({ kind: 'help', title: a.title, help: a.id })) : [];
+  const error = words && Help.explain(words), groups = [['Do it', near], ['Devices', own], ['Help', texts]];
+  if (error) groups.unshift(groups.pop()); // an error message was pasted: its explanation first
+  if (words) groups.push(['', [{ kind: 'ask', title: 'Ask the AI helper', sub: words, page: 'AI', set: { ask: words } }]]);
+  const shown = groups.filter(g => g[1].length), all = shown.flatMap(g => g[1]), now = Math.min(at, all.length - 1);
+  const pick = (item) => { setOpen(false); goTo(item, onNavigate); };
+  const move = (n) => { setAt((now + n + all.length) % all.length); setTimeout(() => { const el = list.current && list.current.querySelector('[aria-selected="true"]'); if (el) el.scrollIntoView({ block: 'nearest' }); }, 0); };
+  let n = -1;
+  return (
+    <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', zIndex: 8900, padding: '9vh 12px 12px' }}>
+      <div role="dialog" aria-modal="true" aria-label="Search" onClick={e => e.stopPropagation()} style={{ width: 'min(600px, 100%)', maxHeight: '78vh', display: 'flex', flexDirection: 'column', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', overflow: 'hidden', fontFamily: A.ui }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px 4px 14px', borderBottom: `1px solid ${A.border}` }}>
+          <input ref={input} value={q} onChange={e => { setQ(e.target.value); setAt(0); }} role="combobox" aria-expanded="true" aria-controls="xb-found" aria-activedescendant={all.length ? `xb-found-${now}` : undefined} aria-label="What do you want to do?" placeholder="What do you want to do?" autoComplete="off" spellCheck={false}
+            onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); } else if (e.key === 'Enter' && all[now]) { e.preventDefault(); pick(all[now]); } else if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}
+            style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', color: A.text, fontFamily: A.ui, fontSize: 16, padding: '12px 0' }} />
+          <ABtn kind="ghost" onClick={() => setOpen(false)}>Close</ABtn>
+        </div>
+        <div ref={list} id="xb-found" role="listbox" aria-label="Results" style={{ overflowY: 'auto', padding: '6px 6px 10px' }}>
+          {shown.map(([name, items]) => (
+            <div key={name || 'ask'} role="group" aria-label={name || undefined}>
+              {name && <div style={{ fontSize: 11, fontWeight: 600, color: A.textFaint, padding: '10px 10px 4px' }}>{name}</div>}
+              {items.map(item => { const i = ++n, on = i === now; return (
+                <div key={`${item.kind}-${item.title}-${item.page || item.help}-${i}`} id={`xb-found-${i}`} role="option" aria-selected={on} onClick={() => pick(item)} onMouseMove={() => { if (!on) setAt(i); }} style={{ padding: '9px 10px', borderRadius: 9, cursor: 'pointer', background: on ? A.accentSoft : 'transparent', display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                  <span translate={item.kind === 'device' ? 'no' : undefined} style={{ fontSize: 13.5, fontWeight: 500, overflowWrap: 'anywhere' }}>{item.title}</span>
+                  {item.sub && <span translate="no" style={{ fontSize: 12, color: A.textDim, overflowWrap: 'anywhere' }}>{item.sub}</span>}
+                  {item.kind === 'task' && item.page && pageName(item.page) !== item.title && <span style={{ fontSize: 12, color: A.textFaint }}>{pageName(item.page)}</span>}
+                </div>); })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ========== INTERNET NOT WORKING? ==========
+// One step after the other (lib/internet-check.js); the first thing that is wrong is shown with its repair.
+const CHECK_STEPS = [['cable', 'Cable to your provider'], ['address', 'Address from your provider'], ['internet', 'Internet behind the provider'], ['names', 'Names of websites'], ['sharing', 'Sharing with your devices'], ['devices', 'Addresses for your devices'], ['you', 'This device']];
+const CheckScreen = ({ sessionId, onNavigate }) => {
+  const [found, setFound] = React.useState({}), [running, setRunning] = React.useState(''), [error, setError] = React.useState(''), [busy, setBusy] = React.useState('');
+  const turn = React.useRef(0);
+  const run = React.useCallback(async () => {
+    const mine = ++turn.current; setFound({}); setError('');
+    try {
+      for (let step = 'cable'; step;) {
+        const id = step; setRunning(id); const r = await API.call(sessionId, `/api/internet-check/${id}`); if (turn.current !== mine) return;
+        setFound(f => ({ ...f, [id]: r })); step = r.state === 'bad' ? null : r.next;
+      }
+    } catch (e) { if (turn.current === mine) setError(e.message); }
+    if (turn.current === mine) setRunning('');
+  }, [sessionId]);
+  React.useEffect(() => { if (Handoff.take('check')) run(); return () => { turn.current++; }; }, [run]);
+  const repair = async (fix) => {
+    setBusy('Working…');
+    try {
+      const r = await API.call(sessionId, fix.path, { method: 'POST', body: JSON.stringify(fix.body) });
+      setBusy('Looking again…'); await new Promise(x => setTimeout(x, (r.wait || 2) * 1000)); setBusy(''); await run();
+    } catch (e) { UI.toast(e.message, 'bad'); setBusy(''); }
+  };
+  const all = CHECK_STEPS.map(([id]) => found[id]).filter(Boolean), bad = all.find(r => r.state === 'bad'), warned = all.filter(r => r.state === 'warn');
+  const fine = !running && !error && all.length === CHECK_STEPS.length, mark = { ok: ['✓', '#15803D'], warn: ['!', '#B45309'], bad: ['✕', '#DC2626'] };
+  const more = (r) => r.help && <ABtn kind="secondary" onClick={() => Help.open({ id: r.help })}>More help</ABtn>;
+  return (
+    <div className="xb-pad" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '18px 20px 40px' }}>
+      <div style={{ maxWidth: 680, margin: '0 auto' }}>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
+          <div style={{ flex: '1 1 240px' }}>
+            <h1 style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em', margin: 0 }}>Internet not working?</h1>
+            <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 4 }}>XploBox looks at everything between your provider and your devices. It only reads.</div>
+          </div>
+          <ABtn kind={all.length && !running ? 'secondary' : 'primary'} disabled={!!running || !!busy} onClick={run}>{running ? 'Looking…' : all.length ? 'Look again' : 'Find the problem'}</ABtn>
+        </div>
+        {error && <AAlert>{error}</AAlert>}
+        <div role="status" aria-live="polite">
+          {bad && <ACard pad={18} style={{ marginBottom: 16, borderColor: 'rgba(239,68,68,0.45)' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--bad-text)', marginBottom: 6 }}>This is the problem</div>
+            <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.45 }}>{bad.text}</div>
+            {bad.names && <div translate="no" style={{ fontSize: 12, color: A.textDim, fontFamily: A.mono, marginTop: 4, overflowWrap: 'anywhere' }}>{bad.names}</div>}
+            {bad.todo && <ol style={{ margin: '12px 0 0', paddingInlineStart: 20, fontSize: 13.5, lineHeight: 1.6 }}>{bad.todo.map(t => <li key={t} style={{ marginBottom: 4 }}>{t}</li>)}</ol>}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+              {bad.fix && <ABtn kind="primary" disabled={!!busy} onClick={() => repair(bad.fix)}>{busy || bad.fix.label}</ABtn>}
+              {bad.page && <ABtn kind={bad.fix ? 'secondary' : 'primary'} onClick={() => onNavigate(bad.page)}><span>Open</span><span>{pageName(bad.page)}</span></ABtn>}
+              {more(bad)}
+            </div>
+          </ACard>}
+          {fine && !bad && <ACard pad={18} style={{ marginBottom: 16, borderColor: 'rgba(34,197,94,0.45)' }}>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>{warned.length ? 'The internet works, with something to look at below.' : 'Everything works, from your provider to your devices.'}</div>
+            <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.6, marginTop: 6 }}>Still a problem? Then it is something else:</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+              {[['slow-internet', 'The internet is slow'], ['some-sites', 'One website does not open'], ['one-device', 'One device has no internet'], ['wifi-gone', 'Something with the Wi-Fi']].map(([id, label]) => <ABtn key={id} kind="secondary" onClick={() => Help.open({ id })}>{label}</ABtn>)}
+            </div>
+          </ACard>}
+        </div>
+        <ACard pad={0}>
+          {CHECK_STEPS.map(([id, label], i) => { const r = found[id], [sign, color] = r ? mark[r.state] : ['', '']; return (
+            <div key={id} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 16px', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+              <span aria-hidden="true" style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 999, background: r ? color : 'transparent', border: r ? 'none' : `2px solid ${running === id ? A.accent : A.borderStrong}`, color: '#fff', fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', animation: running === id ? 'pulse 1.2s infinite' : 'none' }}>{sign}</span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 500, color: r || running === id ? A.text : A.textDim, lineHeight: 1.6 }}>{label}</div>
+                {running === id && <div style={{ fontSize: 12, color: A.textDim }}>Looking…</div>}
+                {r && <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5 }}><span>{r.text}</span>{r.names && r.state !== 'bad' && <span translate="no" style={{ color: A.textFaint }}>{` · ${r.names}`}</span>}</div>}
+                {r && r.state === 'warn' && <div style={{ marginTop: 8 }}>{more(r)}</div>}
+              </div>
+            </div>); })}
+        </ACard>
+      </div>
+    </div>
+  );
+};
+
+// ========== AI ON THIS COMPUTER (OLLAMA) ==========
+// Looks for Ollama by itself, downloads a model with one click and switches it on.
+const OllamaCard = ({ sessionId, canEdit = true, active, onReady }) => {
+  const [info, setInfo] = React.useState(null), [error, setError] = React.useState(''), [busy, setBusy] = React.useState(''), [load, setLoad] = React.useState(null);
+  const stop = React.useRef(null);
+  const look = React.useCallback(async () => { setBusy('look'); setError(''); try { setInfo(await API.call(sessionId, '/api/ai/ollama')); } catch (e) { setError(e.message); } finally { setBusy(''); } }, [sessionId]);
+  React.useEffect(() => { look(); return () => { if (stop.current) stop.current.abort(); }; }, [look]);
+  const use = async (model) => {
+    setBusy(model); setError('');
+    try { await API.call(sessionId, '/api/ai/settings', { method: 'POST', body: JSON.stringify({ provider: 'ollama', model, baseUrl: `${info.address}/v1`, key: '' }) }); UI.toast('The AI on this computer is on', 'good'); onReady(); }
+    catch (e) { setError(e.message); } finally { setBusy(''); }
+  };
+  const get = async (model) => {
+    const ac = new AbortController(); stop.current = ac; setError(''); setLoad({ model, done: 0, total: 0 });
+    try {
+      const r = await fetch('/api/ai/ollama/pull', { method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', 'x-session-id': sessionId }, body: JSON.stringify({ model }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '', ok = false;
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        buf += dec.decode(value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop();
+        for (const l of lines.filter(Boolean)) { const e = JSON.parse(l); if (e.type === 'error') throw new Error(e.error); if (e.type === 'progress') setLoad({ model, done: e.done, total: e.total }); if (e.type === 'done') ok = true; }
+      }
+      if (!ok) throw new Error('The connection to XploBox was lost.');
+      UI.toast('The AI on this computer is on', 'good'); onReady();
+    } catch (e) { if (!ac.signal.aborted) setError(e.message); await look(); }
+    finally { stop.current = null; setLoad(null); }
+  };
+  const part = load && load.total ? Math.floor(load.done / load.total * 100) : 0, gb = (n) => (n / 1024 ** 3).toFixed(1);
+  const names = info ? info.models.map(m => m.name) : [], pick = info && info.choices.filter(c => names.includes(c.name)), others = info && names.filter(n => !info.choices.some(c => c.name === n)).slice(0, 5);
+  const line = { fontSize: 13, color: A.textDim, lineHeight: 1.6 };
+  return (
+    <ACard pad={18}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}><span style={{ fontSize: 14, fontWeight: 600 }}>Free AI on this computer</span><APill tone="good">no account</APill></div>
+      <div style={line}>It runs with the free program Ollama on the computer that runs XploBox. Your questions stay there, and it works without internet. Its answers are simpler and slower than those of an online service.</div>
+      {error && <div style={{ marginTop: 12 }}><AAlert>{error}</AAlert></div>}
+      <div style={{ marginTop: 14 }}>
+        {!info ? !error && <ASkeleton height={40} /> : load ? <div role="status">
+          <div style={{ fontSize: 13, marginBottom: 8 }}>{load.total ? <span translate="no">{`${gb(load.done)} / ${gb(load.total)} GB · ${part}%`}</span> : 'Starting the download…'}</div>
+          <div role="progressbar" aria-label="Download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={part} style={{ height: 8, borderRadius: 99, background: 'rgba(var(--ink),0.08)', overflow: 'hidden', marginBottom: 12 }}><div style={{ width: `${part}%`, height: '100%', background: A.fill, transition: 'width 0.3s' }} /></div>
+          <div style={{ ...line, fontSize: 12, marginBottom: 12 }}>Stay on this page. If the download stops, it goes on from there the next time.</div>
+          <ABtn kind="secondary" onClick={() => stop.current && stop.current.abort()}>Stop</ABtn>
+        </div> : !info.running ? <>
+          <ol style={{ ...line, margin: '0 0 14px', paddingInlineStart: 20 }}><li>Download Ollama and install it.</li><li>Start it. It works in the background.</li><li>Come back here and press “Look again”.</li></ol>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}><ABtn kind="primary" onClick={() => window.open(info.download, '_blank', 'noopener')}>Download Ollama</ABtn><ABtn kind="secondary" disabled={!!busy} onClick={look}>{busy === 'look' ? 'Looking…' : 'Look again'}</ABtn></div>
+        </> : info.pulling ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ fontSize: 13 }}>A model is being downloaded in another window.</span><ABtn kind="secondary" disabled={!!busy} onClick={look}>Look again</ABtn></div>
+        : <>
+          <div style={{ ...line, marginBottom: 10 }}>Ollama is running.</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {[...pick.map(c => c.name), ...others].map((n, i) => <div key={n} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <ABtn kind={i || active ? 'secondary' : 'primary'} disabled={!canEdit || !!busy || n === active} onClick={() => use(n)}>{n === active ? 'In use' : busy === n ? 'Working…' : 'Use this model'}</ABtn><span translate="no" style={{ fontFamily: A.mono, fontSize: 12.5 }}>{n}</span></div>)}
+            {!pick.length && info.suggestion && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <ABtn kind="primary" disabled={!canEdit || !!busy} onClick={() => get(info.suggestion.name)}>Download the AI and switch it on</ABtn><span translate="no" style={{ fontSize: 12.5, color: A.textDim }}><span style={{ fontFamily: A.mono }}>{info.suggestion.name}</span>{` · ~${info.suggestion.gb} GB`}</span></div>}
+          </div>
+        </>}
+        {info && !info.suggestion && <div style={{ marginTop: 12 }}><AAlert tone="warn">This computer has too little memory for an AI of its own (about 8 GB is needed). An online service works better here.</AAlert></div>}
+      </div>
+    </ACard>
+  );
+};
+
+// In the warning before a change: the same, in more words. Only the warning itself is sent, nothing from the router.
+const AiExplain = ({ sessionId, risks }) => {
+  const [state, setState] = React.useState({}), ids = risks.map(r => r.id).join();
+  const ask = async () => {
+    setState({ busy: true });
+    try { setState(await API.call(sessionId, '/api/ai/explain-risk', { method: 'POST', body: JSON.stringify({ ids: ids.split(','), lang: I18n.lang }) })); } catch (e) { setState({ error: e.message }); }
+  };
+  React.useEffect(() => { if (Prefs.get('aiExplain', false)) ask(); }, [ids]);
+  return (
+    <div style={{ paddingTop: 10, marginBottom: 10 }} role="status">
+      {state.text ? <div style={{ background: 'rgba(var(--ink),0.04)', border: `1px solid ${A.border}`, borderRadius: 10, padding: '10px 12px', fontSize: 13 }}><AiText text={state.text} /><div style={{ fontSize: 11, color: A.textFaint, marginTop: 6 }}>Written by an AI. It can be wrong.</div></div>
+        : <ABtn kind="secondary" disabled={state.busy} onClick={ask}>{state.busy ? 'Asking the AI…' : 'Explain with AI'}</ABtn>}
+      {state.error && <div role="alert" style={{ fontSize: 12.5, color: 'var(--bad-text)', marginTop: 8 }}>{state.error}</div>}
+    </div>
+  );
+};
 
 // ========== OFFICE VPN ==========
 // The link to another office, with one tunnel per internet line. The router checks it and moves
@@ -9327,6 +9726,7 @@ const App = () => {
   // Several windows are easier to tell apart in the taskbar with the router's address.
   React.useEffect(() => { document.title = sessionId && router && router.host ? `${router.host} — XploBox` : 'XploBox — Easy MikroTik Manager'; }, [sessionId, router]);
   const navigate = (p) => { setPage(p); setDrawerOpen(false); };
+  simpleNames = simpleMode;
   React.useEffect(() => { currentScreen = page === 'Login' ? '' : page; }, [page]);
   const cycleTheme = () => Theme.set(Theme.resolve(themePref) === 'dark' ? 'light' : 'dark');
 
@@ -9434,6 +9834,8 @@ const App = () => {
     switch (page) {
       case 'Login':       return <LoginScreen setPage={setPage} setSessionId={setSessionId} setRouter={setRouter} onOpen={openRouter} />;
       case 'FixAccess':   return <FixAccessScreen sessionId={sessionId} router={router} onNavigate={navigate} onLogout={handleLogout} />;
+      case 'Check':       return <CheckScreen key={sessionId} sessionId={sessionId} onNavigate={navigate} />;
+      case 'Help':        return <HelpScreen onNavigate={navigate} />;
       case 'QuickSetup':  return <QuickSetupScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'Dashboard':   return <DashboardScreen sessionId={sessionId} router={router} onNavigate={navigate} />;
       case 'Interfaces':  return <InterfacesScreen sessionId={sessionId} />;
@@ -9480,7 +9882,7 @@ const App = () => {
       {stopped === 'still' && <div role="alert" style={{ fontSize: 13, color: 'var(--warn-text)' }}>XploBox is not running yet. Start it first.</div>}
     </div>
   );
-  if (page === 'Login') return <>{renderScreen()}<DialogHost /></>;
+  if (page === 'Login') return <>{renderScreen()}<HelpHost /><DialogHost /></>;
 
   const pageLabelMap = Object.fromEntries(NAV_ITEMS.map(i => [i.page, simpleMode && i.simple ? i.simple[0] : i.label]));
   const pageLabel = pageLabelMap[page] || page;
@@ -9500,9 +9902,10 @@ const App = () => {
             <XploBoxLogo size={16} />
             <span style={{ fontWeight: 500, color: A.text }}>XploBox</span>
             <span style={{ color: A.textFaint }}>·</span>
-            <span>{pageLabel}</span>
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pageLabel}</span>
           </div>
           <div style={{ flex: 1 }} />
+          {isMobile && <button aria-label="Search" onClick={Search.open} style={{ width: 36, height: 36, display: 'grid', placeItems: 'center', background: 'none', border: 'none', color: A.text, cursor: 'pointer', borderRadius: 8 }}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.500"/><path d="M10.500 10.500L14 14"/></svg></button>}
           <button aria-label={Theme.resolve(themePref) === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title="Light / dark theme" onClick={cycleTheme} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', padding: isMobile ? 8 : '2px 8px', borderRadius: 6, display: 'grid', placeItems: 'center' }}>
             {Theme.resolve(themePref) === 'dark'
               ? <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/></svg>
@@ -9557,6 +9960,8 @@ const App = () => {
 
         {/* Toast Container */}
         <ToastContainer alerts={alerts} onDismiss={dismissAlert} />
+        <SearchHost sessionId={sessionId} onNavigate={navigate} mac={router?.connectionType === 'mac'} />
+        <HelpHost onNavigate={navigate} />
         <DialogHost />
 
         {/* Alert History Panel */}

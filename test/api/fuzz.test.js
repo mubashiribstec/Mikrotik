@@ -107,6 +107,7 @@ const VALID = {
   '/api/devices/rename': { mac: 'AA:BB:CC:00:00:01', name: 'Phone' },
   '/api/health-check/fix': [{ id: 'firewall' }, { id: 'services' }],
   '/api/guest/apply': { port: 'ether4' },
+  '/api/internet-check/fix': { id: 'client-on' },
   '/api/vpn-backup/apply': { office: 'new', tunnels: [{ peer: 'one', line: 'ether1' }, { peer: 'two', line: 'ether3' }], checks: ['192.168.77.10'] },
   '/api/vpn-backup/add-tunnel': { office: 'new', like: 'one', name: 'four', remote: '192.0.2.22', line: 'ether4', secret: 'Str0ng-pass-123' },
   '/api/vpn-backup/switch': { office: 'done', id: 1, peer: 'two' },
@@ -125,6 +126,7 @@ test('13: no changing route reports success when the router refuses its change',
   // Things a factory router doesn't have: a second internet line, a WireGuard interface, a guest network.
   const c = router.config, port2 = 'sfp-sfpplus1';
   c['/ip dhcp-client'].push({ interface: port2, 'add-default-route': 'yes', status: 'bound', address: '203.0.113.10/24', gateway: '203.0.113.1' });
+  c['/ip dhcp-client'].push({ interface: 'ether9', _flags: 'X' });
   c['/interface list member'].push({ list: 'WAN', interface: port2 });
   c['/ip address'].push({ _flags: 'D', address: '203.0.113.10/24', network: '203.0.113.0', interface: port2 });
   c['/interface wireguard'].push({ name: 'wg1', 'listen-port': '13231', 'public-key': 'B'.repeat(42) + 'A=' });
