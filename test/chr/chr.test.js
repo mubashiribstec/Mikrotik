@@ -55,6 +55,8 @@ async function recover() {
 (async () => {
   const srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
   for (const p of PROBES) { try { host('ip', 'addr', 'add', `${p}/32`, 'dev', 'lo'); } catch { /* there already */ } } // answers pings instead of the internet
+  // Some GitHub machines let pings out, others don't. Here nobody but the lab answers one, so that "no internet" is the same everywhere.
+  try { host('iptables', '-I', 'OUTPUT', '-p', 'icmp', '-d', '8.8.8.8', '-j', 'DROP'); } catch (e) { console.log('     iptables:', e.message.slice(0, 200)); }
   sh('ip', 'addr', 'replace', '192.168.88.50/24', 'dev', 'xbtap0');
   await login(); console.log('RouterOS', (await ok('/api/terminal/info')).version); v6 = /^6/.test((await ok('/api/terminal/info')).version);
   const tidy = async () => {

@@ -574,7 +574,7 @@ function apiAnswer(router, words) {
     if (!router.config[menu]) { const t = router.run(`${menu} print`); return { rows: t ? [Object.fromEntries(t.split('\n').filter(l => l.includes(':')).map(l => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]))] : [] }; }
     router.run(`${menu} print`);
     // Like the real API: some menus have no such property, and then no comparison with it is true.
-    const flags = { disabled: 'X', ...(/^\/(system|log|file|user|tool netwatch|ppp secret)/.test(menu) ? {} : { dynamic: 'D' }), running: 'R', active: 'A' };
+    const flags = { disabled: 'X', ...(/^\/(system|log|file|user|tool netwatch|ppp secret)/.test(menu) ? {} : { dynamic: 'D' }), running: 'R', active: 'A', ...(menu === '/ip arp' ? { complete: 'C' } : {}) };
     const rows = router.config[menu].map(r => ({ '.id': router.idOf(r), ...Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith('_'))), ...Object.fromEntries((r._bare || []).map(b => [b, ''])), ...Object.fromEntries(Object.entries(flags).map(([k, f]) => [k, String((r._flags || '').includes(f))])) }));
     const q = words.slice(1).filter(w => w.startsWith('?')).map(w => w.slice(1).replace(/^=/, '')), matches = (r) => {
       const stack = [];

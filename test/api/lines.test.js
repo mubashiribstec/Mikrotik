@@ -257,3 +257,12 @@ test('connection patterns', () => {
   assert.deepEqual(['10.1.0.9:1', '10.1.0.11:1', '10.1.0.1:1', '10.1.0.110:1'].map(x => re.test(x)), [true, true, false, false]);
   assert.equal(connectionRegex('10.1.0.9-10.1.1.11'), null);
 });
+
+test('a device that is in the ARP list twice: the address that answers counts', async () => {
+  const mac = 'AA:BB:CC:00:00:0E', arp = cfg()['/ip arp'], seen = async () => (await j('/api/internet-lines')).body.devices.find(d => d.id === mac).addresses;
+  arp.push({ _flags: 'D', address: '192.168.88.60', 'mac-address': mac, interface: 'bridge' }, { _flags: 'DC', address: '192.168.88.61', 'mac-address': mac, interface: 'bridge' });
+  for (const s of [sshSid, apiSid]) { sid = s; assert.deepEqual(await seen(), ['192.168.88.61']); } // RouterOS 6
+  Object.assign(arp.at(-2), { _flags: 'DC', status: 'stale' }); arp.at(-1).status = 'reachable';
+  for (const s of [sshSid, apiSid]) { sid = s; assert.deepEqual(await seen(), ['192.168.88.61']); }
+  arp.splice(-2);
+});
