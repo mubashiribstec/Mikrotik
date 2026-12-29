@@ -4066,7 +4066,7 @@ function vpnTiming() { const t = parseFloat(process.env.XPLOBOX_VPN_TEST_S); ret
 
 const dnsSettings = async (conn) => {
   const kv = parseRouterOSKeyValue(await conn.execute('/ip dns print'))[0];
-  return kv ? { servers: (kv.servers || '').replace(/\s+/g, ''), allowRemote: truthy(kv.allow_remote_requests) } : null;
+  return kv ? { servers: (kv.servers || '').replace(/\s+/g, ''), allowRemote: truthy(kv.allow_remote_requests), inUse: [kv.servers, kv.dynamic_servers].join(',').split(/[\s,]+/).filter(Boolean), doh: kv.use_doh_server || '' } : null;
 };
 // Can XploBox open a new connection to this router? Without logging in.
 async function canConnect(conn) {
@@ -4092,6 +4092,11 @@ async function answersNames(conn, server) {
   const out = String(await conn.execute(`:put [:resolve "example.com" server=${server}]`));
   return !/timeout|timed out|unreachable|no route|refused/i.test(out);
 }
+// Asks this server itself. Without a server the router may answer from its memory, for hours after the line went dead.
+async function serverFinds(conn, server) {
+  if (conn instanceof RouterAPIConnection) return null; // the API can't ask
+  return /^\s*\d+(\.\d+){3}\s*$/.test(String(await conn.execute(`:put [:resolve "example.com" server=${V.ipv4(server, 'DNS server')}]`)));
+}
 // Before "Set everything to automatic": how to put every choice back.
 async function linesBack(conn) {
   const o = await internetLines.overview(conn);
@@ -4103,7 +4108,7 @@ async function linesBack(conn) {
   } : null;
 }
 // The exact opposite of a change (lib/opposites.js), used by the way back for risky changes and the Undo button.
-const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosGet, rosEscape, dnsSettings, linesBack });
+const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack });
 safeUndo = createSafeUndo({
   rosPrint, rosPrintSafe, rosRun, rosEscape, conflict, badInput, opposites, canConnect, internetWorks, cutsOff, stopsInternet,
   vpnWayBack: (conn, body) => vpnBackup.wayBack(conn, body), timing: undoTiming(),
@@ -5770,7 +5775,7 @@ app.get('/api/setup/test', setupGuard(async (req, res, conn) => {
 // ========== INTERNET NOT WORKING? ==========
 
 const internetCheck = createInternetCheck({
-  rosPrint, rosPrintSafe, rosRun, rosEscape, internetWorks, resolveName, dnsSettings, badInput, conflict, lines: fetchWanStatus,
+  rosPrint, rosPrintSafe, rosRun, rosEscape, internetWorks, resolveName, serverFinds, dnsSettings, badInput, conflict, lines: fetchWanStatus,
   pings: async (conn, host) => { const out = await conn.execute(pingCmd(host, 2, ' interval=200ms')), r = rosError(out) ? null : pingTotals(out); return !!r && r.received > 0; },
   pausedDevices: async (conn) => new Set([...await pausedMacs(conn), ...await pausedMacs(conn, LIMIT_TAG)]),
   look: (conn, who) => checker.look(conn, who),

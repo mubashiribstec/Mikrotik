@@ -48,7 +48,9 @@ test('internet check: every fault is found, and its button repairs it', async ()
   // nothing answers: the way, the box, the provider
   router.config._dead = ['1.1.1.1', '8.8.8.8', 'example.com']; router.config._noDns = true; s = await step('internet'); assert.equal(s.state, 'bad'); assert.match(s.text, /box of your provider answers/, JSON.stringify(s));
   router.config._dead.push(s.names); s = await step('internet'); assert.match(s.text, /nothing on the internet answers/);
-  const all = rows('/ip route').splice(0); s = await step('internet'); assert.match(s.text, /no default route/); client['add-default-route'] = 'no'; await fix(s); assert.equal(client['add-default-route'], 'yes'); rows('/ip route').push(...all); router.config._dead = [];
+  // names from the router's memory or the box of the provider prove nothing: without a default route there is no internet
+  router.config._noDns = false; assert.equal((await step('internet')).state, 'bad', 'pings and servers on the internet are silent');
+  const all = rows('/ip route').splice(0); s = await step('internet'); assert.match(s.text, /no default route/); client['add-default-route'] = 'no'; await fix(s); assert.equal(client['add-default-route'], 'yes'); rows('/ip route').push(...all); router.config._dead = []; router.config._noDns = true;
   // names
   s = await step('names'); assert.equal(s.state, 'bad'); await fix(s); assert.match(JSON.stringify((await call('/api/dns')).body), /1\.1\.1\.1.{1,3}8\.8\.8\.8/); s = await step('names'); assert.match(s.fix.label, /9\.9\.9\.9/, 'not the same servers again'); router.config._noDns = false; assert.equal((await step('names')).state, 'ok');
   // sharing

@@ -91,7 +91,7 @@ async function recover() {
     for (const [broken, id, text] of [
       ['/ip dhcp-client disable [find interface=ether1]', null, /DHCP client is switched off/],
       ['/ip dhcp-client set [find interface=ether1] add-default-route=no; /ip dhcp-client release [find interface=ether1]', 'internet', /no default route/],
-      ['/ip dhcp-client set [find interface=ether1] use-peer-dns=no; /ip dns set servers=192.0.2.99; /ip dns cache flush', 'names', /not found \(DNS\)/],
+      ['/ip dhcp-client set [find interface=ether1] use-peer-dns=no; /ip dns set servers=192.0.2.99', 'names', /not found \(DNS\)/],
       ['/ip firewall nat disable [find action=masquerade]', 'sharing', /sharing is switched off/],
       ['/ip dhcp-server disable [find]', 'devices', /DHCP server is switched off/],
       ['/ip dns set allow-remote-requests=no', 'devices', /not allowed to answer/],
@@ -347,6 +347,7 @@ async function recover() {
       ['/ppp secret', '/api/vpn/ppp-secret/remove', { name: 'ali' }], ['/ip hotspot user', '/api/hotspot/user/remove', { id: await id('/api/hotspot/users', x => x.name === 'guest1'), name: 'guest1' }], ['/ip route', '/api/routes/remove', { id: await id('/api/routes', x => x.destination === '10.8.8.0/24'), destination: '10.8.8.0/24' }],
       ['/ip firewall address-list', '/api/address-lists/remove', { id: await id('/api/address-lists', x => x.address === '192.168.88.0/25'), address: '192.168.88.0/25' }], ['/ip firewall nat', '/api/nat/remove', { id: nat, action: 'dst-nat' }], ['/ip firewall nat', '/api/nat/remove', { id: first.id, action: first.action }], ['/ip firewall nat', '/api/masquerade/toggle', { enabled: false }],
       ['/ip firewall nat', '/api/nat/port-forward', { externalPort: 8085, internalIp: '192.168.88.21', protocol: 'tcp+udp' }], ['/ip dns', '/api/dns/update', { servers: ['1.1.1.1'], allowRemoteRequests: true }], ['/interface ethernet', '/api/interfaces/toggle', { name: 'ether4', disable: true }], ['/ip address', '/api/ip-addresses/add', { address: '10.51.0.1/24', interface: 'ether4' }],
+      ['/ip route', '/api/routes/add', { destination: '10.52.0.0/24', gateway: '192.168.88.2' }], ['/ip firewall address-list', '/api/address-lists/add', { list: 'mine', address: '192.168.88.77' }],
       ...(v6 ? [] : [['/interface wireguard peers', '/api/vpn/peer/remove', { publicKey: key }], ['/interface wireguard peers', '/api/vpn/peer/toggle', { publicKey: key, enabled: false }]]),
     ]) {
       try {

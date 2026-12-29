@@ -1378,6 +1378,7 @@
  "Script run": "اسکرپٹ چلایا گیا",
  "An earlier change": "پہلے کی ایک تبدیلی",
  "The undo timer is still on the router. Try again.": "واپسی کا ٹائمر ابھی راؤٹر پر ہے۔ دوبارہ کوشش کریں۔",
+ "Nothing was undone: it is not on the router any more.": "کچھ واپس نہیں ہوا: یہ اب راؤٹر پر موجود نہیں ہے۔",
  "This can no longer be undone here.": "یہ اب یہاں سے واپس نہیں ہو سکتا۔",
  "Nothing is waiting. The router may already have put the old settings back.": "کچھ انتظار میں نہیں۔ شاید راؤٹر پرانی سیٹنگز پہلے ہی واپس لا چکا ہے۔",
  "The router puts its old settings back and restarts. Log in again in about # minutes.": "راؤٹر پرانی سیٹنگز واپس لا کر دوبارہ چلتا ہے۔ تقریباً # منٹ بعد دوبارہ لاگ ان کریں۔",

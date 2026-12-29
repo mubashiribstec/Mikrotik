@@ -320,7 +320,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   function fire(name) {
     const row = config['/system scheduler'].find(r => r.name === name); if (!row) return false;
     const src = row['on-event'];
-    const steps = /:do \{/.test(src) ? [...src.matchAll(/:do \{([\s\S]*?)\} on-error=\{[^}]*\}/g)].map(m => m[1]) : src.split('; ').slice(1);
+    const steps = /:do \{/.test(src) ? [...src.matchAll(/:do \{([\s\S]*?)\} on-error=\{:log [^}]*\}/g)].map(m => m[1]) : src.split('; ').slice(1);
     run(src.split('; ')[0]); // never runs twice
     for (const c of steps) {
       const load = /^\/system backup load name="([^"]+)"/.exec(c);
@@ -337,6 +337,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
 
   function run(cmd) {
     const c = cmd.trim();
+    // Undo of a new route, as the timer does it: every route to a place, by its gateway.
+    const each = c.match(/^:foreach r in=\[\/ip route find dst-address="([^"]+)"\] do=\{:if \(\[:tostr \[\/ip route get \$r gateway\]\] = "([^"]+)"\) do=\{:do \{\/ip route remove \$r\} on-error=\{\}\}\}$/);
+    if (each) { config['/ip route'] = config['/ip route'].filter(r => r['dst-address'] !== each[1] || r.gateway !== each[2] || /D/.test(r._flags || '')); return ''; }
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
     if (answers[c] !== undefined) return answers[c];
     if (c === '/system resource print' && config._version) return SPECIAL[c].replace('7.16.1', config._version);
@@ -365,8 +368,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     const ping = c.match(/^\/ping address=(\S+)/);
     if (ping && ((config._dead || []).includes(ping[1]) || vpnSilent(ping[1]))) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 ' + ping[1] + '                                                        timeout\n    sent=3 received=0 packet-loss=100%\n';
     if (ping) return '  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 1.1.1.1                                    56  57 11ms355us\n    sent=3 received=3 packet-loss=0% min-rtt=10ms avg-rtt=11ms max-rtt=12ms\n';
-    const res = c.match(/^:put \[:resolve "?([^"\]]+)"?\]$/);
+    const res = c.match(/^:put \[:resolve "?([^"\]\s]+)"?(?: server=(\S+?))?\]$/);
     if (res) {
+      if (res[2] && ((config._noDns && ((config._dns && config._dns.servers) || '100.64.10.1').split(',').includes(res[2])) || (config._dead || []).includes(res[2]))) return 'failure: dns server timeout\n';
       const name = res[1].toLowerCase();
       const hit = config['/ip dns static'].find(e => !(e._flags || '').includes('X') && (e.name === name || (e['match-subdomain'] === 'yes' && name.endsWith('.' + e.name))));
       if (!hit && config._noDns) return 'failure: dns server failure\n';

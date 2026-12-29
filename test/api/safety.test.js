@@ -92,6 +92,12 @@ test('undo with one click: removed things come back as they were', async () => {
     assert.equal((await call('/api/undo/last', { id: r.undoId })).status, 409, 'only once');
   }
   assert.equal(rows('/queue simple')[0].name, 'TV', 'back in its old place');
+  // a new route: gone after one click, and a route to the same place through another gateway stays
+  rows('/ip route').push({ 'dst-address': '10.67.0.0/24', gateway: '192.168.88.8' }); const way = { destination: '10.67.0.0/24', gateway: '192.168.88.9' }, left = () => rows('/ip route').filter(x => x['dst-address'] === way.destination).map(x => x.gateway);
+  let n = await call('/api/routes/add', way); assert.equal(left().length, 2); assert.equal((await call('/api/undo/last', { id: n.undoId })).status, 200); assert.deepEqual(left(), ['192.168.88.8']);
+  // somebody removed it in WinBox meanwhile: never "Undone" when nothing happened
+  n = await call('/api/routes/add', way); rows('/ip route').pop(); let gone = await call('/api/undo/last', { id: n.undoId }); assert.equal(gone.status, 409); assert.match(gone.body.error, /Nothing was undone/); rows('/ip route').pop();
+  n = await call('/api/ip-addresses/add', { address: '10.67.0.1/24', interface: 'ether3' }, { accept: ['bridge-port'] }); rows('/ip address').pop(); gone = await call('/api/undo/last', { id: n.undoId }); assert.equal(gone.status, 409); assert.match(gone.body.error, /Nothing was undone/); await until('nothing waits', async () => !timer());
   // the later change of the same thing goes first
   const a = await call('/api/scheduler/toggle', { name: 'nightly', disabled: true }), b = await call('/api/scheduler/toggle', { name: 'nightly', disabled: false });
   const no = await call('/api/undo/last', { id: a.undoId }); assert.equal(no.status, 409); assert.match(no.body.error, /First undo the later change/); assert.equal((await call('/api/undo/last', { id: b.undoId })).status, 200); assert.equal((await call('/api/undo/last', { id: a.undoId })).status, 200);
