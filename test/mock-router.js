@@ -353,7 +353,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (/^\/tool fetch /.test(c) && config._fetchReset) { config._fetchReset--; return config._fetchError || 'failure: SSL: internal error: Connection reset by peer (6)\n'; }
     if (/^\/tool fetch /.test(c)) return config._fetchFails ? '  status: failed\n\nfailure: closing connection: <404 Not Found>\n' : '      status: finished\n  downloaded: 976KiB\n';
     // /system backup save name="x" [password="y"]  → a file whose content records the password
-    const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)"| dont-encrypt=yes)?$/);
+    const bk = c.match(/^\/system backup save name="?([^"\s]+)"?(?: password="((?:[^"\\]|\\.)*)"| dont-encrypt="?yes"?)?$/);
     if (bk) {
       const name = `${bk[1]}.backup`;
       config['/file'] = config['/file'].filter(f => f.name !== name);

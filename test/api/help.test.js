@@ -41,12 +41,16 @@ test('internet check: every fault is found, and its button repairs it', async ()
   const status = client.status, given = rows('/ip address').filter(a => a.interface === wan); client.status = 'searching...'; router.config['/ip address'] = rows('/ip address').filter(a => a.interface !== wan);
   s = await step('address'); assert.equal(s.state, 'bad'); assert.match(s.text, /no address/); const from = router.log.length; await fix(s); assert.ok(router.log.slice(from).some(c => /dhcp-client release/.test(c))); client.status = status; rows('/ip address').push(...given);
   assert.equal((await call('/api/internet-check/fix', { id: 'client-on' })).status, 409);
+  // two lines, one of them asks for no address: the internet works, and the line still gets its button
+  const second = { _flags: 'X', interface: 'ether5', 'add-default-route': 'yes', status: 'stopped' }; rows('/ip dhcp-client').push(second); rows('/interface list member').push({ list: 'WAN', interface: 'ether5' });
+  const unused = { _flags: 'X', interface: 'ether8', status: 'stopped' }, link = rows('/interface').find(i => i.name === 'ether5'), was = link._flags; rows('/ip dhcp-client').splice(0, 0, unused); link._flags = 'R';
+  s = await step('address'); assert.equal(s.state, 'warn', JSON.stringify(s)); assert.match(s.text, /One internet line asks for no address/); assert.equal(s.names, 'ether5'); await fix(s); assert.ok(!second._flags.includes('X')); assert.equal(unused._flags, 'X', 'only the line that was shown'); link._flags = was; rows('/ip dhcp-client').shift(); rows('/ip dhcp-client').pop(); rows('/interface list member').pop();
   // nothing answers: the way, the box, the provider
   router.config._dead = ['1.1.1.1', '8.8.8.8', 'example.com']; router.config._noDns = true; s = await step('internet'); assert.equal(s.state, 'bad'); assert.match(s.text, /box of your provider answers/, JSON.stringify(s));
   router.config._dead.push(s.names); s = await step('internet'); assert.match(s.text, /nothing on the internet answers/);
   const all = rows('/ip route').splice(0); s = await step('internet'); assert.match(s.text, /no default route/); client['add-default-route'] = 'no'; await fix(s); assert.equal(client['add-default-route'], 'yes'); rows('/ip route').push(...all); router.config._dead = [];
   // names
-  s = await step('names'); assert.equal(s.state, 'bad'); await fix(s); assert.match(JSON.stringify((await call('/api/dns')).body), /1\.1\.1\.1.{1,3}8\.8\.8\.8/); router.config._noDns = false; assert.equal((await step('names')).state, 'ok');
+  s = await step('names'); assert.equal(s.state, 'bad'); await fix(s); assert.match(JSON.stringify((await call('/api/dns')).body), /1\.1\.1\.1.{1,3}8\.8\.8\.8/); s = await step('names'); assert.match(s.fix.label, /9\.9\.9\.9/, 'not the same servers again'); router.config._noDns = false; assert.equal((await step('names')).state, 'ok');
   // sharing
   const nat = rows('/ip firewall nat').find(r => r.action === 'masquerade'); nat._flags = 'X'; s = await step('sharing'); assert.equal(s.state, 'bad'); await fix(s); assert.ok(!nat._flags.includes('X')); assert.equal((await step('sharing')).state, 'ok');
   // devices: no addresses, no names, a rule that stops everybody

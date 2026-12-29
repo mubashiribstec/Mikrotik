@@ -5774,7 +5774,7 @@ const internetCheck = createInternetCheck({
 app.get('/api/internet-check/:step', setupGuard(async (req, res, conn, session) => {
   res.json(await internetCheck.run(conn, req.params.step, { session, browser: normalizeIp(req.socket.remoteAddress) }));
 }));
-app.post('/api/internet-check/fix', setupGuard(async (req, res, conn) => { res.json(await internetCheck.fix(conn, String(req.body.id || ''))); }));
+app.post('/api/internet-check/fix', setupGuard(async (req, res, conn) => { res.json(await internetCheck.fix(conn, String(req.body.id || ''), String(req.body.port || ''))); }));
 
 // ========== DEVICES — PAUSE INTERNET & RENAME ==========
 

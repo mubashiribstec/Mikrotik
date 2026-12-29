@@ -83,6 +83,9 @@ async function recover() {
   await step('Internet not working?: every fault is found and repaired', async () => {
     const look = async () => { const seen = []; for (let id = 'cable'; id;) { const r = await ok(`/api/internet-check/${id}`); seen.push(r); id = r.state === 'bad' ? null : r.next; } return seen.at(-1).state === 'bad' ? seen.at(-1) : { state: seen.every(x => x.state === 'ok') ? 'ok' : JSON.stringify(seen.filter(x => x.state !== 'ok')) }; };
     const fine = () => until('everything works', async () => { const r = await look(); return r.state === 'ok' || (console.log('     ' + JSON.stringify(r).slice(0, 200)), false); }, 45000);
+    // One line only, so that the first fault is the whole story. The lab has two.
+    await raw('/interface disable ether2'); await sleep(1500);
+    try {
     await fine(); const dnsWas = (await raw(':put [/ip dns get servers]')).trim().replace(/;/g, ','), t = Date.now(); await look(); console.log(`     all seven steps in ${Date.now() - t} ms`);
     for (const [broken, id, text] of [
       ['/ip dhcp-client disable [find interface=ether1]', null, /DHCP client is switched off/],
@@ -96,6 +99,13 @@ async function recover() {
       const f = await ok(r.fix.path, r.fix.body); await sleep((f.wait || 2) * 1000); await fine();
     }
     await raw(`/ip dhcp-client set [find interface=ether1] use-peer-dns=yes; /ip dns set servers=${dnsWas}`);
+    // Two lines, one switched off: the internet works, the line gets its button.
+    await raw('/interface enable ether2'); await until('the second line', async () => (await ok('/api/wan-status')).filter(l => l.status === 'up').length === 2, 30000);
+    await raw('/ip dhcp-client disable [find interface=ether1]'); await sleep(1500); const w = await ok('/api/internet-check/address'); console.log(`     two lines: ${w.state} ${w.text}`); assert.equal(w.state, 'warn'); await ok(w.fix.path, w.fix.body);
+    } finally {
+      await raw('/interface enable ether2; /ip dhcp-client enable [find]; /ip dhcp-client set [find interface=ether1] add-default-route=yes; /ip firewall nat enable [find action=masquerade]; /ip dhcp-server enable [find]; /ip dns set allow-remote-requests=yes');
+      await until('both lines again', async () => (await ok('/api/wan-status')).filter(l => l.status === 'up').length === 2, 30000);
+    }
   });
   await step('every command in the built-in help is one RouterOS knows', async () => {
     const help = require('../../lib/help'), main = v6 ? 6 : 7, wrong = [], minor = parseInt((await ok('/api/terminal/info')).version.split('.')[1], 10); let n = 0, no = 0;
@@ -298,7 +308,9 @@ async function recover() {
   await step('the check before a change: right, and only reading', async () => {
     const all = async () => (await raw('/export terse')).split('\n').filter(l => !l.startsWith('#')).join('\n'), before = await all(), bad = [];
     // A router where only the own network may log in: without its rule, nobody can.
-    for (const c of ['/ip firewall filter add chain=input action=accept src-address=192.168.88.0/24 comment=chk-in', '/ip firewall filter add chain=input action=drop comment=chk-drop']) await raw(c);
+    // Both on top: a rule further up that also lets the PC in would make chk-in needless.
+    for (const [i, c] of ['action=accept src-address=192.168.88.0/24 comment=chk-in', 'action=drop comment=chk-drop'].entries()) await raw(`/ip firewall filter add chain=input ${c} place-before=[:pick [/ip firewall filter find dynamic=no] ${i}]`);
+    console.log((await raw('/ip firewall filter print terse where chain=input')).replace(/\r/g, '').trim().split('\n').map(l => '     ' + l.slice(0, 200)).join('\n'));
     const start = await all(), addr = (await ok('/api/ip-addresses')).find(a => a.address === '192.168.88.1/24');
     for (const [want, p, b] of [
       ['cut-port', '/api/interfaces/toggle', { name: 'ether3', disable: true }], ['cut-address', '/api/ip-addresses/remove', { id: addr.id, address: addr.address }], ['line-off', '/api/interfaces/toggle', { name: 'ether1', disable: true }],

@@ -217,7 +217,7 @@ test('SSH and API logins change the router in the same way', async () => {
     const text = await res.text();
     // Turning off insecure services leaves on the one XploBox is using, so there the API stays.
     if (body.id === 'services') delete router.config['/ip service'].find(x => x.name === 'api')._flags;
-    return { status: res.status, text: text.slice(0, 160), config: JSON.stringify(router.config).replace(RANDOM, '') };
+    return { status: res.status, text: text.slice(0, 160), config: JSON.stringify({ ...router.config, '/ip firewall connection': undefined }).replace(RANDOM, '') }; // open connections: a pause closes them a second time 2 seconds later, in the middle of another route
   };
   const different = [];
   for (const r of routes.filter(x => VALID[x.path] && !SKIP.has(x.path) && !NO_WRITE.has(x.path) && !SSH_ONLY.has(x.path))) {
