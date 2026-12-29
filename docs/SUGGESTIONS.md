@@ -46,11 +46,13 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B23 | **React 19** no longer ships ready-made browser files, so it needs a bundler step. 18.3.1 has no known vulnerability | Build change | Low / medium |
 | B24 | **Partly done in 2.5.0: a line is switched off only after two lost pings in a row.** **Multi-WAN health check** switches a line off after one unanswered ping (RouterOS netwatch). "Internet per PC" uses the router's own route check instead, which needs two. Moving load balancing to the same method would make it calmer, and would also follow a provider's new gateway address | Changes a working feature on live routers | Medium / medium |
 | B25 | **AI assistant and internet lines**: the AI can't change them. Allowing it is possible with the same approve step | A wrong choice cuts a PC's internet | Low / low |
-| B26 | **A native Urdu speaker reads `languages/ur.json`** (about 840 texts, written by an AI) | Needs a person | High for Urdu users / low |
+| B26 | **A native Urdu speaker reads `languages/ur.json`** (about 1350 texts, written by an AI) | Needs a person | High for Urdu users / low |
 | B27 | **Remove four server calls the page no longer uses** (`getMasquerade`, `toggleMasquerade`, `portForward`, `removeHotspotUser` in `API`) | "Never delete working code" | Low / trivial |
 | B28 | **Restore a copy from the settings history** with one click. Today it only compares: an `/export` can't simply be loaded over a running configuration, a backup can | Risk of a half-loaded configuration | Medium / high |
 | B29 | **Delete 17 old pictures in `screenshots/`** (4 MB, from version 0.4; no page shows them). The 11 the README shows are new and made by `npm run pictures` | "Never delete" without your word | Low / trivial |
 | B30 | **Say it when the other office refuses every tunnel**: today the VPN screen only says that it does not answer. The router's log knows the difference, and the page could name the remedy | None | Low / low |
+| B31 | **Change the Wi-Fi name and password in XploBox.** Today the search leads to a help text with the steps. Many MikroTiks have Wi-Fi in one of three different systems (`wireless`, `wifi`, CAPsMAN) | The virtual router has no Wi-Fi, so it can't be tested without real hardware | High / medium |
+| B32 | **The rest of the help in Urdu**: titles, short answers and the most important steps are translated, the other steps, error texts and commands are English | Needs a person to read it, see B26 | High for Urdu users / medium |
 
 ## C. Items stopped with evidence (rule 5)
 
@@ -66,7 +68,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 
 ## D. What is proven on real RouterOS, and what is not
 
-Since 2.3.0 GitHub runs XploBox against MikroTik's virtual router (CHR) with a PC behind it, on RouterOS 7.25.3, 7.16.2 and 6.49.18 (`test/chr/`). Proven there: login by SSH, API and **MAC address**; Quick Setup on a blank router; every screen; pause; bedtime at its real start time; website and service blocking; line failure, backup line, return and the alerts; load balancing on and off; guest network; data use (compared with a known download); speed test; safe undo, also when locked out; and RouterOS accepting every other change.
+Since 2.3.0 GitHub runs XploBox against MikroTik's virtual router (CHR) with a PC behind it, on RouterOS 7.25.3, 7.16.2 and 6.49.18 (`test/chr/`). Proven there: login by SSH, API and **MAC address**; Quick Setup on a blank router; every screen; pause; bedtime at its real start time; website and service blocking; line failure, backup line, return and the alerts; load balancing on and off; guest network; data use (compared with a known download); speed test; safe undo, also when locked out; and RouterOS accepting every other change. Since 2.7.0 also: the check before a change says the right thing and changes nothing, a good change is kept and a bad one taken back without a click, and "Internet not working?" finds and repairs six faults.
 
 Since 2.4.0 a second lab has **two** routers with three lines and a real IPsec tunnel (IKEv1 with a shared key) between them. Proven there, on the same three versions: every other feature leaves the tunnel working; the router moves the VPN to the next line when a line is cut, when the other office can't be reached and when all lines were gone; switching by hand and in WinBox; the return at night; the test of all tunnels; taking over from a hand-made script; and removal without a trace.
 

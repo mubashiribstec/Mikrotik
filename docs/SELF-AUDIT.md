@@ -141,6 +141,21 @@ This time the question was not "does the feature work" but "what happens on a ba
 
 [Run 50932163616](https://github.com/mubashiribstec/Mikrotik/actions/runs/50932163616) on `23d1a7e` (GitHub's Windows machine): 96 tests, the built exe (19 checks, including an SSH login to the mock router) and Setup (install, upgrade while running, uninstall) all pass. `XploBox.exe` 98.6 MB, `XploBox-Setup.exe` 27.5 MB. GitHub's Windows user is an administrator, so "no administrator rights" follows from the installer's settings and the per-user folder, not from a test with a limited account.
 
+## Round 9: one click, help without internet, 2.7.0 (29 Dec 2026)
+
+| Tried | Found |
+|---|---|
+| Two internet lines, the DHCP client of one switched off (virtual router) | "One internet line has no address", without the reason or a button. It names the line and switches it on now, and only that one |
+| The DNS repair, pressed twice | It offered 1.1.1.1 and 8.8.8.8 again although the router used them already. It offers two others now |
+| Links inside Urdu help texts | A link with a number in its name lost its place, and "port-100" was shown instead of the title. Every link in every language is tested now |
+| A good change on RouterOS 6.49 and 7.16 | It was not kept by itself, because the test login came too soon after the last one |
+| Undo of a script | Lost its line ends |
+| Undo of a route | Added default values that the route did not have |
+| The office VPN on a busy router | Its timer could get lost while its settings were changed |
+| Short answers on a phone | Ran over the edge of the card |
+
+Not tested: a real Ollama and a real AI service.
+
 ## What this audit can't show
 
 No MikroTik hardware (only MikroTik's virtual router), no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).

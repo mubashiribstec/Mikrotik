@@ -37,7 +37,7 @@ UNVERIFIED-NEEDS-ROUTER: that `find` and `print` list items in the same order on
 
 ## Table
 
-Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate or a lockout, 500 when the router refuses (with its message), 401 when there is no session.
+Status codes on every row: 428 with the risks when the request has `X-Check: 1` and the change can do harm (send it again with `X-Accept-Risk`), 400 for bad input, 409 for a stale item, a duplicate or a lockout, 500 when the router refuses (with its message), 401 when there is no session.
 
 | Endpoint | Fields → class | Extra checks |
 |---|---|---|
@@ -89,6 +89,8 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/access-repair/preview`, `/apply` | addAddress/ssh/allow → bool, address → cidr (prefix required, private), interface → one of the listed inside ports | only over a MAC connection; 409 when the network is already used |
 | `POST /api/undo/start` | minutes → 5, 10 or 30 | 409 when something is already waiting; nothing changed when the backup or timer fails |
 | `POST /api/undo/keep`, `/now` | none | 409 when nothing is waiting; keep checks that the timer is really gone |
+| `GET /api/internet-check/:step` | step → one of the seven | only reads |
+| `POST /api/internet-check/fix` | id → oneOf (client-on, renew, default-route, server-on), port → must be a DHCP client that is switched off | what is changed is looked up on the router; 409 when there is nothing to repair |
 | `POST /api/undo/last` | id → one of the last changes made with safe undo (1 hour) | 409 when it is gone, or when a later change of the same thing must be undone first |
 | `POST /api/monitor/settings` | usage, keepWatching → bool | |
 | `POST /api/monitor/enable-checks` | none | one tagged route per line; undo when a step fails |
@@ -132,7 +134,9 @@ Status codes on every row: 400 for bad input, 409 for a stale item, a duplicate 
 | `POST /api/ai/test`, `GET /api/ai/models` | — | errors never contain the key |
 | `POST /api/ai/ask` | message ≤4000, mode → ask/change, history ≤10 | 20 per minute; streams JSON lines; reads only |
 | `POST /api/ai/plan` | operations → allow-list and types in `lib/ai-operations.js` (≤8), then the normal route's own checks | makes a proposal; writes nothing |
-| `POST /api/ai/plan/:id/approve`, `/cancel` | id → plans of this login; confirm → `APPLY` for high risk | 409 used/old/needs the word; 500 with a report per step if anything failed |
+| `POST /api/ai/explain-risk` | ids → known risks, ≤8 | sends only XploBox's own sentences; 20 per minute |
+| `GET /api/ai/ollama`, `POST /api/ai/ollama/pull` | model → one of the suggested models | full router rights; one download at a time (409); streams JSON lines |
+| `POST /api/ai/plan/:id/approve`, `/cancel` | id → plans of this login; the page sends `X-Check` and gets 428 with the risks; other callers send confirm → `APPLY` for high risk | 409 used/old/needs the word; 500 with a report per step if anything failed |
 | `GET /api/ai/plan/:id`, `GET /api/ai/snapshots[/:name[/compare]]` | name → must be in this router's list | read-only |
 | WebSocket `terminal-run`, `terminal-stop` | same path as exec | live output; stops on Stop, page close, logout, 300 s, 2 MB |
 | `GET /api/audit` | limit → 1–500 | entries of this session's router only |

@@ -11,7 +11,7 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 **Simple mode** shows only the everyday tasks, in plain language:
 
 - **Quick Setup**: internet (automatic, PPPoE or fixed IP), home network, which port does what (with RB5009 port names), DNS and recommended protection in about 2 minutes. You see every change before it happens, and a backup is saved first.
-- **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**.
+- **Is everything OK?**: a health score on the home screen. It checks the internet connection, whether the router is open to the internet, unsafe login methods, an empty password, RouterOS updates and backups. Most problems have a one-click **Fix**, and **Fix all** repairs everything that needs no question, with a backup first.
 - **Devices**: see who is connected, **pause internet** for one device, give devices a name, keep their address the same.
 - **Internet per PC**: with two or more internet lines, choose for every PC which line it uses and which one takes over when that line fails. One click switches a PC to another line. The same works for VPN users, whole VPN pools, WireGuard devices and tunnels this router builds, such as IPsec. [How it works](#internet-per-pc-details).
 - **Office VPN with automatic backup**: when two offices are linked by IPsec and this office has two or more internet lines, the router checks the other office and moves the VPN to the next line by itself. Set it up with a preview, test every tunnel, and switch by hand with one click. [How it works](#office-vpn-details).
@@ -19,7 +19,10 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Data use**: how much internet each device used today and this month, with an optional monthly limit that tells you or pauses the device.
 - **Bedtime**: no internet for one device between two times, on the days you choose. The router does it, so it also works when XploBox is closed.
 - **Settings history**: XploBox keeps a daily copy of the router's settings on this computer, without passwords, so "it worked yesterday" has an answer: you see exactly what changed since then.
-- **Safe undo**: after a risky change you have 5 minutes to press **Keep the change**. If you don't, or if the change locked you out, the router puts the old settings back by itself. [How it works](#safe-undo-details).
+- **Internet not working?**: one button looks at everything between your provider and your device: cable, address, internet, website names, sharing, addresses for your devices, and this device. It shows the first thing that is wrong and, where it can, a button that repairs it.
+- **One click, with a check first**: XploBox checks a change before it makes it. A safe change is made at once. If it can cut you off or stop the internet, XploBox says so in plain words and asks once. Many changes have an **Undo** button afterwards. If a change breaks something, the router takes it back by itself. [How it works](#safe-undo-details).
+- **One search box** (Ctrl+K, or the search button on a phone): type what you want ("block tiktok", "wifi password", a device's name, an error message) and go straight there.
+- **Built-in help**: about 225 short texts about problems, steps, error messages, words and commands. They are part of XploBox, so they also work without internet and before you log in.
 - **Several routers in one window**: stay logged in to all your MikroTiks and switch with one click.
 - **English and Urdu** (Urdu for the everyday screens; not yet checked by a professional translator). Choose it on the login page or in Settings.
 - **Connect by MAC address**: reach a MikroTik that has no IP address or that blocks you, like WinBox can, and get the normal login back with **Fix access**. [How it works](#connect-by-mac-address).
@@ -29,7 +32,7 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 
 **Expert mode** adds everything else: interfaces, IP addresses, routes, DNS, NAT, VLANs, multi-WAN load balancing, firewall rules, bandwidth queues, hotspot/PPPoE, Wi-Fi, WireGuard/L2TP/PPTP VPN, logs, scripts, scheduler, backups and config diff, users, port forwards, access control and a RouterOS terminal.
 
-**The AI assistant** (optional) answers questions about your router and prepares changes from a sentence like "Block TikTok on office network". It shows every command first, and nothing runs until you approve. You bring your own key: Google Gemini has a free tier, and Ollama runs on your own computer. What is sent, what is never sent, and what it can't do: [docs/AI.md](docs/AI.md).
+**The AI assistant** (optional) answers questions about your router and prepares changes from a sentence like "Block TikTok on office network". It shows every command first, and nothing runs until you approve. It also knows the built-in help. You bring your own key (Google Gemini has a free tier), or use **Ollama**, which runs on your own computer, free and without an account: XploBox finds it and downloads a fitting model with one click. What is sent, what is never sent, and what it can't do: [docs/AI.md](docs/AI.md).
 
 **What changed** shows the exact RouterOS commands behind every button: what was sent, from which screen, and what the router refused. Switch on "Show the commands after every button" to see them in a small window as you work.
 
@@ -184,10 +187,13 @@ Good to know:
 
 It is on unless you switch it off in **Settings → General**.
 
-- Before a risky change (addresses, routes, ports, DNS servers, NAT, VLANs, load balancing, Quick Setup, guest network, firewall fixes) XploBox puts a 5-minute timer on the **router**. **Keep the change** removes it. So it also works when the change cuts XploBox off.
+- **Before** a change XploBox works out what it would do to your own connection, the internet, the devices and the VPN. This uses fixed rules inside XploBox: no internet and no AI. "No warning" is not a promise, because XploBox can't know everything about a router. That is what the timer is for.
+- For a risky change (addresses, routes, ports, DNS servers, NAT, VLANs, load balancing, Quick Setup, guest network, firewall fixes) XploBox puts a 5-minute timer on the **router** first. So it also works when the change cuts XploBox off.
+- **After** the change XploBox tests whether it can still log in and whether the internet still works. If so, the change stays by itself and you don't have to press anything. If not, the router puts the old settings back.
+- Changes with an exact opposite (an address, a route, a port on or off, a paused device…) keep an **Undo** button for an hour, also under **What changed**.
 - Small changes are taken back at once. For big ones the router loads a backup made just before the change and **restarts** (about 2 minutes without internet).
 - Before your own commands in the Terminal or work in WinBox, press **Start safe undo** in Settings yourself (5, 10 or 30 minutes).
-- The backup for this stays on the router only until you press Keep or the undo has run. It has no password, because the router must be able to load it alone.
+- The backup for this stays on the router only until the change is kept or taken back. It has no password, because the router must be able to load it alone.
 - Not covered: things that can't lock you out (scripts, users, port forwards, blocked sites…), changes by the AI assistant (they have their own *Go back*) and Access control (it has its own check and timer).
 
 ## Alerts, quality and data use: details
@@ -251,7 +257,7 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 
 - **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728) or a MAC connection (UDP port 20561, local network only), both not encrypted.
 - **To Telegram or your webhook**, only if you turn on notifications: alert texts (restarts, processor, memory, internet lines, names and addresses of new devices, data limits). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
-- **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. [Details](docs/AI.md#what-is-sent-and-what-is-not).
+- **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. **Explain with AI** in a warning sends only the text of the warning. [Details](docs/AI.md#what-is-sent-and-what-is-not).
 - **Your MikroTik to Cloudflare** (`speed.cloudflare.com`), only when you press **Test speed**.
 - Nothing else: the page loads nothing from the internet, and there are no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
 
@@ -272,6 +278,8 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 | "Port 4444 is already in use" | The Windows program takes the next free port by itself. From source: install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
 | The Windows program stops answering | If you clicked inside its window, Windows pauses it while text is selected: click the window and press **Esc**. |
 | XploBox doesn't start | Windows program: read the message in its window. Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows from source: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
+| The internet doesn't work | **Internet not working?** in the menu, then **Find the problem**. |
+| An error message you don't understand | Press **What does this mean?** below it, or paste it into the search box. |
 | Something else doesn't work | **Settings → About · Help → Make a report**. It has no addresses or passwords in it. Read it, then send it to whoever helps you. |
 
 ## Screens

@@ -16,7 +16,12 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `lib/vpn-backup.js`, `lib/ipsec.js` | Office VPN with one tunnel per internet line, switched by a script on the router; which NAT rules disturb IPsec |
 | `lib/mac-telnet.js` | Connection by MAC address: packets, login (EC-SRP5), console |
 | `lib/access-repair.js` | "Fix access": address, SSH and firewall, from a MAC connection |
-| `lib/safe-undo.js` | Timer on the router that takes a risky change back unless it is kept |
+| `lib/safe-undo.js` | Timer on the router that takes a change back when it breaks something; the "Undo" button |
+| `lib/impact.js`, `lib/ros-changes.js` | The check before a change: what it would do to your connection, the internet, devices and VPN |
+| `lib/opposites.js` | The exact opposite of a change, read before it is made |
+| `lib/internet-check.js` | "Internet not working?": seven steps, and the repairs no other screen has |
+| `lib/help/` | The built-in help: own texts, and the small search the page and the AI both use |
+| `lib/ollama.js` | An AI on this computer: look for it, download a model, ask it |
 | `lib/monitor.js`, `lib/router-store.js` | Watches lines, devices and data use in the background; what is remembered per router |
 | `lib/usage.js`, `lib/speed-test.js`, `lib/bedtime.js` | Data per device from the connection list; speed of one line; internet off at fixed hours |
 | `lib/settings-history.js` | Daily and "before a change" copies of `/export` in `history/`, and what differs between two of them |
@@ -70,9 +75,13 @@ Larger changes (Quick Setup, health fixes, guest network) are built as **plans**
 
 Items created by older NetForge versions (`netforge-…` tags) are shown and removed as if they had the new tag (`legacyAwareExecute`).
 
+### The check before a change
+
+The page sends `X-Check: 1`. `lib/impact.js` copies the tables a change touches, applies the change to the copy and compares: is there still a way from you to the router, does the firewall still let you in, does each internet line keep its address and route, do networks overlap? Risks come back as **428** with `{ check: { risks: [{ id, level, text, detail }], wayBack } }`; the page asks once and sends the same request with `X-Accept-Risk`. Typed commands and AI plans go through the same check (`lib/ros-changes.js` reads them). It is a model: what it can't tell is said as "XploBox can't tell for sure". Other API callers don't send the header and are not asked.
+
 ### Safe undo
 
-The page sends `X-Safe-Undo: 1` with every change. For the routes in `RULES` (`lib/safe-undo.js`) a middleware first puts a scheduler `xplobox-undo` on the router, then lets the route run; a refused change takes the timer away again. The timer either runs the exact opposite commands or loads a backup saved just before. A second change joins the first: undo goes back to before both. The router's own scheduler is the truth: if it is gone, the undo has run. Other API callers do not send the header, and AI plans have their own undo.
+The page sends `X-Safe-Undo: 1` with every change. For the routes in `RULES` (`lib/safe-undo.js`) a middleware first puts a scheduler `xplobox-undo` on the router, then lets the route run; a refused change takes the timer away again. The timer either runs the exact opposite commands or loads a backup saved just before. After the change XploBox tests a new login and the internet; if both work, the timer is removed and the change stays. With an exact opposite the answer carries `x-undo-id`, which `POST /api/undo/last` takes for an hour. A second change joins the first: undo goes back to before both. The router's own scheduler is the truth: if it is gone, the undo has run. Other API callers do not send the header, and AI plans have their own undo.
 
 ## Watching
 
@@ -105,11 +114,15 @@ RouterOS 6 uses `routing-mark=` and `type=blackhole` instead of routing tables. 
 - Script and scheduler have the right `policy`. Without it RouterOS forgets `:global` variables after every run.
 - RouterOS 7 writes added scripts into its own log, so log lines are only taken when they begin like the script's messages.
 
+## Built-in help and search
+
+`GET /api/help` gives all texts at once, also before a login; the page searches by itself. `build.js` puts `lib/help/search.js` into the page, so the page and the AI find the same things. An article has an id, a title, search words (also in Roman Urdu), a short text, steps and commands. `{Clients}` in a text becomes a link to that screen and `{#one-device}` a link to that article; an error article has a `match` for the message. `test/unit/help.test.js` checks that every screen, article and button named in a text exists, and the virtual routers check that they know every command. The texts are written for XploBox and are not copied from MikroTik's documentation.
+
 ## The web page
 
 `build.js` extracts the `<script type="text/babel">` block, compiles it with `@babel/standalone` and writes `dist/index.html` and `dist/app.js`. React comes from `node_modules` and is served at `/vendor/`. The server rebuilds automatically when the HTML is newer than `dist/`. Only `dist/` and `/vendor/` are served; everything else returns the app page, so files like `notif-config.json` are never exposed.
 
-Inside the page: `API.call` adds the session header, asks for confirmation on destructive endpoints (`CONFIRM_RULES`) and raises the "server unreachable" banner. `UI.toast` / `UI.confirm` replace browser dialogs. Colours are CSS variables, so light and dark themes switch without re-rendering. Below 860px the sidebar becomes a drawer.
+Inside the page: `API.call` adds the session header, asks once when the server answers with a risk (428) or the endpoint destroys something (`CONFIRM_RULES`) and raises the "server unreachable" banner. `UI.toast` / `UI.confirm` replace browser dialogs. Colours are CSS variables, so light and dark themes switch without re-rendering. Below 860px the sidebar becomes a drawer.
 
 ## Running from source or as one program
 

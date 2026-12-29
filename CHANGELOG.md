@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.7.0 (29 Dec 2026)
+
+### New
+- **One click for every change.** XploBox checks a change first, with fixed rules, without internet and without AI. A safe change is made at once. If it can cut you off, stop the internet or break the VPN, XploBox says so in plain words and asks once. No more typed words, and no "Are you sure?" for harmless things.
+- **Undo button** after changes that have an exact opposite, for an hour.
+- **A change that works stays by itself.** You no longer have to press "Keep the change". If it breaks your connection or the internet, the router takes it back.
+- **Internet not working?** looks at seven things between your provider and your device, shows the first one that is wrong, and repairs it with one button where it can.
+- **Built-in help**: about 225 short texts about problems, steps, error messages, words and commands. No internet needed, also on the login page. Below an error you find **What does this mean?**
+- **One search box** (Ctrl+K) for tasks, screens, devices, help and error messages.
+- **Fix all** on the home screen: every problem that needs no question, with a backup first.
+- **AI on your own computer with one click**: XploBox finds Ollama, downloads a model that fits the computer and switches it on.
+- **Explain with AI** in a warning, only when you ask. Only the text of the warning is sent.
+- The AI helper knows the built-in help and links to it. Without an AI, its screen answers from the help.
+- More than 500 new Urdu texts. Some steps in the help are still English.
+
+### Fixed
+- The office VPN could lose its timer on a busy router while its settings were changed.
+- Ollama silently lost the start of long questions.
+
 ## 2.6.1 (26 Dec 2026)
 
 ### Fixed

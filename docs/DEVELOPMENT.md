@@ -18,10 +18,13 @@ Log in to `127.0.0.1`, SSH port `2222`, user `admin`, password `test` to try eve
 | `npm test` | Unit tests (parsers, escaping, plans) and API tests against the mock router, including the exact commands sent |
 | (part of `npm test`) `test/unit/contract.test.js` | Every request the page makes has a server route that reads every field it sends |
 | (part of `npm test`) `mac.test.js` (unit, api) | The MAC connection against `test/mock-mac.js`: keys compared with Node's own X25519, lost and repeated packets, every screen's data equal to SSH |
+| (part of `npm test`) `help.test.js` (unit, api) | The built-in help against the real screens and buttons, the search, every fault "Internet not working?" can find with its repair, Ollama, "Explain with AI" |
+| (part of `npm test`) `impact.test.js`, `safety.test.js` | The check before a change, the Undo button, changes that are kept or taken back by themselves |
 | (part of `npm test`) `production.test.js` | Stopping during a change, damaged files, live updates, settings history, alerts of the router itself, the problem report |
 | `npm run test:e2e` | Playwright logs in through the login page and opens every screen in Simple and Expert mode on a desktop and a phone. Any page or console error fails. External hosts are blocked |
 | (part of `npm run test:e2e`) `looks.e2e.js` | Measures every screen, also with its forms open, on desktop, tablet and phone, light and dark, English and Urdu: contrast, text and button size, cut-off text, names for screen readers, things only a mouse can do |
 | (part of `npm run test:e2e`) `features.e2e.js` | Uses the features in the browser, and presses every form's button with the values it starts with |
+| (part of `npm run test:e2e`) `help.e2e.js` | Help, search box, internet check, Fix all, Ollama and "Explain with AI" in the browser, desktop and phone |
 | `test/chr/` (GitHub Actions, `routeros.yml`) | The same server against **real RouterOS** in MikroTik's free virtual router (CHR), see below |
 | `npm run lint` | ESLint over the server, scripts, tests and the compiled `dist/app.js` (catches undefined variables in the page) |
 
@@ -29,7 +32,7 @@ First time for the browser test: `npx playwright install chromium`.
 
 ## Tests on real RouterOS
 
-`test/chr/boot.sh <version> <folder>` starts MikroTik's virtual router (CHR, free licence, 1 Mbit/s limit per port) in QEMU with two internet lines, a home port and a free port. A "PC" in its own network namespace gets its address from it. `chr.test.js` then uses XploBox as a person would: Quick Setup on a blank router, pause, bedtime, blocking, line failure and return, load balancing, safe undo with a real restore. `probe.js` prints how RouterOS words its answers; `survey.js` calls the screens over the API and lists refused commands.
+`test/chr/boot.sh <version> <folder>` starts MikroTik's virtual router (CHR, free licence, 1 Mbit/s limit per port) in QEMU with two internet lines, a home port and a free port. A "PC" in its own network namespace gets its address from it. `chr.test.js` then uses XploBox as a person would: Quick Setup on a blank router, pause, bedtime, blocking, line failure and return, load balancing, safe undo with a real restore, the check before a change, and every fault of "Internet not working?". It also lets RouterOS read every command in the built-in help. `probe.js` prints how RouterOS words its answers; `survey.js` calls the screens over the API and lists refused commands.
 
 `test/chr/vpn-lab.sh` starts **two** routers joined by three internet lines, for the office VPN: `vpn.test.js` checks that everything else in XploBox leaves an IPsec tunnel alone, and `vpn-backup.test.js` really cuts lines and waits until the router has moved the VPN. Only example addresses are used there; keep it that way, this repository is public.
 

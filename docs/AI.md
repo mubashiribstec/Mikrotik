@@ -14,10 +14,12 @@ You say what you want or ask what is wrong. In **Ask** mode (the default) the as
 | Groq | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | Free plan with limits per minute and per day |
 | OpenRouter | `https://openrouter.ai/api/v1` | `openrouter/free` | `:free` models have low daily limits, and the company behind a model may keep what you send |
 | Vercel AI Gateway | `https://ai-gateway.vercel.sh/v1` | `openai/gpt-oss-120b` | Uses the credit on your account; the free credit covers only some models |
-| Ollama | `http://127.0.0.1:11434/v1` | `llama3.1:8b` | Runs on your own computer: private and free |
+| Ollama | `http://127.0.0.1:11434/v1` | `qwen3.5:4b` | Runs on your own computer: private and free |
 | Other | the address you enter | — | Any service with the OpenAI "chat completions" format |
 
 The model name is free text. **Load the list of models** shows what your account offers.
+
+**Ollama with one click.** The AI screen looks for Ollama on the computer that runs XploBox. If it is there, XploBox suggests a model that fits the memory (`qwen3.5:4b` from about 8 GB, `qwen3.5:9b` from about 16 GB), downloads it with a progress bar and switches it on. Installing Ollama itself is up to you. XploBox uses Ollama's own address (`/api/chat`) and sets the size of the question there: with the OpenAI-compatible address Ollama would silently cut off the start of a long question. Small models make more mistakes than an online service. **UNVERIFIED:** tested against a stand-in for Ollama (`test/mock-ollama.js`), not with a real download, because Ollama's site can't be reached from the build environment.
 
 **Why one format.** All five document an OpenAI-compatible endpoint, so XploBox has one small client (`lib/ai-providers.js`, no added packages) instead of five. Gemini also has its own format; it isn't needed for text.
 
@@ -26,7 +28,7 @@ The model name is free text. **Load the list of models** shows what your account
 ## What happens when you ask
 
 1. XploBox picks the data that fits your question (for example DNS and firewall rules for "block TikTok") and reads it with fixed read-only commands. The AI can ask for more topics, up to two more times.
-2. Passwords and keys are removed, and the text goes to your service. Under each answer you can open **What was sent**.
+2. The texts of the built-in help that fit the question are added, so the AI knows the names of the screens and the usual steps. Passwords and keys are removed, and the text goes to your service. Under each answer you can open **What was sent**.
 3. The AI answers. In Make changes mode it may end with a plan.
 4. XploBox checks the plan against its own list of operations. One unknown operation refuses the whole plan.
 5. XploBox works out the exact commands, without sending them, and shows the plan: what it does, what it affects, risk, commands, and how to undo it.
@@ -49,13 +51,21 @@ A plan works once, for the login that made it, and for 15 minutes. **Edit** make
 
 Block or unblock a service, block a website, safe search, pause/resume/rename a device, reserve an address, open a port, limit speed, guest network on a port, DNS servers, local names, and five ready-made automations. The list is in `lib/ai-operations.js`.
 
-Turning on the **guest network** can cut off the computer you're using, so it also needs the typed word `APPLY`.
+Before an approved plan runs, XploBox checks its commands like any other change. If something can go wrong, for example the **guest network** on the port you are using, you see the warning and decide once. No word has to be typed.
 
 ### What it can never do
 
 These are **refused entirely**, not offered with a stronger confirmation: reboot, shutdown, reset, updates, users and passwords, access control and router services (SSH, WinBox…), routes including the default route, internet/WAN setup, VPN, restoring backups, free-form scripts, and the terminal. For anything outside its list it can only suggest commands, marked **NOT EXECUTED**. You open them in the Terminal and run them yourself, under the Terminal's own checks.
 
 Changes need an SSH login. Over the RouterOS API the settings can't be exported first, so XploBox refuses.
+
+## Explain a warning
+
+When XploBox warns before a change, **Explain with AI** gives the same warning in more words. Only XploBox's own sentence is sent: no names, no addresses, nothing from the router. "Explain every warning with AI" in the settings does this without a click. The check itself never uses the AI.
+
+## Without an AI
+
+The AI screen answers from the built-in help until an AI is set up, and the help works without internet.
 
 ## Going back
 
