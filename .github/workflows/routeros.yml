@@ -54,7 +54,7 @@ jobs:
   mac:
     name: MAC login ${{ matrix.version }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25 # installing QEMU alone took 8 minutes once
     strategy:
       fail-fast: false
       matrix:

@@ -1309,13 +1309,19 @@ function parseRouterOSOutput(output) {
 function parseRouterOSKeyValue(output) {
   if (!output || !output.trim()) return [];
 
-  const row = {};
-  for (const line of output.trim().split('\n')) {
+  const row = {}; let key = '', from = 0;
+  for (const line of output.replace(/\r/g, '').split('\n')) {
+    // New versions print a list with every next value on its own line, under the first one:
+    //     servers: 1.1.1.1
+    //              8.8.8.8
+    const indent = line.search(/\S/);
+    if (key && from && indent >= from && indent <= from + 1) { row[key] = [row[key], line.trim()].filter(Boolean).join(','); continue; }
     // Match lines like "   uptime: 1d2h3m" or "cpu-load: 5"
     // RouterOS keys are lowercase; this skips headers such as "Flags:" and "Columns:"
     const m = line.match(/^\s*([a-z][\w-]*):\s*(.*)$/);
     if (m) {
-      row[m[1].toLowerCase().replace(/-/g, '_')] = m[2].trim();
+      key = m[1].toLowerCase().replace(/-/g, '_'); from = /^\s/.test(line) ? line.indexOf(':') + 1 : 0;
+      row[key] = m[2].trim();
     }
   }
   return Object.keys(row).length > 0 ? [row] : [];

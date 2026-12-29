@@ -98,6 +98,11 @@ test('undo with one click: removed things come back as they were', async () => {
   // somebody removed it in WinBox meanwhile: never "Undone" when nothing happened
   n = await call('/api/routes/add', way); rows('/ip route').pop(); let gone = await call('/api/undo/last', { id: n.undoId }); assert.equal(gone.status, 409); assert.match(gone.body.error, /Nothing was undone/); rows('/ip route').pop();
   n = await call('/api/ip-addresses/add', { address: '10.67.0.1/24', interface: 'ether3' }, { accept: ['bridge-port'] }); rows('/ip address').pop(); gone = await call('/api/undo/last', { id: n.undoId }); assert.equal(gone.status, 409); assert.match(gone.body.error, /Nothing was undone/); await until('nothing waits', async () => !timer());
+  // the newest RouterOS prints every DNS server on its own line: all of them come back
+  const dns = structuredClone(router.config._dns); router.config._dns = { servers: '9.9.9.9,8.8.8.8', 'allow-remote-requests': 'yes' }; router.config._listLines = true;
+  assert.deepEqual((await call('/api/dns')).body.servers, ['9.9.9.9', '8.8.8.8']);
+  n = await call('/api/dns/update', { servers: ['1.1.1.1'], allowRemoteRequests: true }); assert.equal(router.config._dns.servers, '1.1.1.1'); assert.equal((await call('/api/undo/last', { id: n.undoId })).status, 200); assert.equal(router.config._dns.servers, '9.9.9.9,8.8.8.8');
+  router.config._dns = dns; delete router.config._listLines; await until('nothing waits', async () => !timer());
   // the later change of the same thing goes first
   const a = await call('/api/scheduler/toggle', { name: 'nightly', disabled: true }), b = await call('/api/scheduler/toggle', { name: 'nightly', disabled: false });
   const no = await call('/api/undo/last', { id: a.undoId }); assert.equal(no.status, 409); assert.match(no.body.error, /First undo the later change/); assert.equal((await call('/api/undo/last', { id: b.undoId })).status, 200); assert.equal((await call('/api/undo/last', { id: a.undoId })).status, 200);

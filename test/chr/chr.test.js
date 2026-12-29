@@ -108,6 +108,8 @@ async function recover() {
     } finally {
       for (const c of ['/interface enable ether2', '/ip dhcp-client enable [find]', '/ip dhcp-client set [find interface=ether1] add-default-route=yes', '/ip firewall nat enable [find action=masquerade]', '/ip dhcp-server enable [find]', '/ip dns set allow-remote-requests=yes', '/ip dhcp-client release [find interface=ether1]']) { const said = (await raw(c)).trim(); if (said) console.log(`     ${c}: ${said}`); }
       await sleep(3000);
+      // Without its DHCP server the router forgot the PC: it asks for an address again, like after plugging in.
+      try { dhcp(); } catch (e) { console.log('     udhcpc', e.message.slice(0, 200)); } lan = os.networkInterfaces().xbtap0.find(a => a.family === 'IPv4').address; console.log('     the PC has', lan, '\n' + (await raw('/ip arp print detail without-paging')).replace(/\r/g, '').trimEnd() + '\n' + (await raw('/ip dns print')).replace(/\r/g, '').split('\n').slice(0, 5).join('\n'));
       await until('both lines again', async () => (await ok('/api/wan-status')).filter(l => l.status === 'up').length === 2, 30000);
     }
   });

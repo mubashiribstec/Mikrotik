@@ -347,7 +347,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     const dnsSet = c.match(/^\/ip dns set (.+)$/);
     if (dnsSet) { config._dns = { ...(config._dns || {}), ...kv(tokenize(dnsSet[1])) }; return ''; }
     if (c === '/ip dns print' && config._dns) {
-      return SPECIAL[c].replace('servers: \n', `servers: ${config._dns.servers || ''}\n`).replace('allow-remote-requests: yes', `allow-remote-requests: ${config._dns['allow-remote-requests'] || 'yes'}`);
+      return SPECIAL[c].replace('servers: \n', `servers: ${(config._dns.servers || '').split(',').join(config._listLines ? `\n${' '.repeat(31)}` : ',')}\n`) /* _listLines: like RouterOS 7.25 */.replace('allow-remote-requests: yes', `allow-remote-requests: ${config._dns['allow-remote-requests'] || 'yes'}`);
     }
     if (config._answers && config._answers[c] !== undefined) return config._answers[c]; // set by a test
     if (SPECIAL[c] !== undefined) return SPECIAL[c];

@@ -156,6 +156,8 @@ This time the question was not "does the feature work" but "what happens on a ba
 | A firewall rule added a second ago, then the rule that lets you in switched off (virtual router) | No warning: RouterOS shows a new rule as "invalid" for a moment, and the check left it out. It counts now |
 | "Internet not working?" on a router without a default route (virtual router) | It said that everything was fine: a name could still be looked up, from the router's memory or in the box of the provider. Now a server on the internet itself is asked |
 | Undo of a new route on RouterOS 6 (virtual router) | The old command found nothing there and said nothing, so the route stayed while XploBox said "Undone". Fixed, and Undo now looks first if there is something to undo |
+| Two DNS servers on RouterOS 7.25 (virtual router) | Only the first one was read, because this version prints them on two lines. Undo of a DNS change lost the second. Fixed for every list that is printed this way |
+| The DHCP server switched off and on again (virtual router) | The router forgets its devices until they ask again. XploBox then used an address the PC had had before. It takes the one that answers now |
 | MAC login on RouterOS 7.16.2 | The known hang again, after 422 good logins in one run and 177 in the next. The test says so and ends there |
 | Short answers on a phone | Ran over the edge of the card |
 

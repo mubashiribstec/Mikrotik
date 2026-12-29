@@ -70,7 +70,7 @@ for (const [label, viewport] of [['desktop', { viewport: { width: 1280, height: 
     await page.reload(); await main.getByText('Connected by MAC address: slower').waitFor(); // still a MAC session after a reload
     await main.getByRole('button', { name: 'Fix access' }).click();
     await main.getByRole('button', { name: 'Log in with SSH' }).click();
-    await page.getByLabel(/^SSH Port/).waitFor();
+    await page.getByLabel(/^SSH Port/).waitFor(); await page.waitForFunction(() => [...document.querySelectorAll('input')].some(i => i.value === '127.0.0.1')); // filled in a moment later
     assert.equal(await page.getByLabel(/^Host/).inputValue(), '127.0.0.1');
     assert.equal(await page.getByLabel(/^SSH Port/).inputValue(), String(router.port));
     await page.getByLabel(/^Password/).fill('test'); await page.getByRole('button', { name: 'Connect', exact: true }).click();

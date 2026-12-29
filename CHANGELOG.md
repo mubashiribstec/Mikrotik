@@ -18,6 +18,8 @@
 ### Fixed
 - The office VPN could lose its timer on a busy router while its settings were changed.
 - Undo of a new route did nothing on RouterOS 6. It works now, and Undo never says "Undone" when there was nothing left to undo.
+- The newest RouterOS prints every DNS server on its own line. XploBox saw only the first one, and Undo of a DNS change lost the others.
+- A device without a lease that changed its address could be treated under its old address.
 - Load balancing could not be changed or removed any more when the router said "no such item" about its own route. XploBox looks again now, and says when only a restart of the router helps (seen once, on RouterOS 7.16.2 after a hang).
 - Ollama silently lost the start of long questions.
 

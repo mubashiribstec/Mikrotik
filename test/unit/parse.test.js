@@ -27,6 +27,11 @@ test('parseTerse: bare value containing spaces runs until the next key', () => {
   assert.equal(r.mtu, '1500');
 });
 
+test('parseRouterOSKeyValue: a list with every value on its own line (RouterOS 7.25)', () => {
+  const [r] = X.parseRouterOSKeyValue('                      servers: 1.1.1.1\r\n                               8.8.8.8\r\n                               fd00::1\r\n              dynamic-servers: 10.0.3.3\r\n                               10.0.2.3\r\n               use-doh-server: \r\n        allow-remote-requests: yes\r\n');
+  assert.deepEqual(r, { servers: '1.1.1.1,8.8.8.8,fd00::1', dynamic_servers: '10.0.3.3,10.0.2.3', use_doh_server: '', allow_remote_requests: 'yes' });
+});
+
 test('parseRouterOSKeyValue keeps the first line (uptime)', () => {
   const [r] = X.parseRouterOSKeyValue('                   uptime: 1d2h3m\n                  version: 7.16.1 (stable)\n        free-memory: 845.6MiB\n');
   assert.equal(r.uptime, '1d2h3m');
