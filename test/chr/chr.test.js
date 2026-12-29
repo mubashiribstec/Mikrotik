@@ -83,19 +83,22 @@ async function recover() {
   await step('Internet not working?: every fault is found and repaired', async () => {
     const look = async () => { const seen = []; for (let id = 'cable'; id;) { const r = await ok(`/api/internet-check/${id}`); seen.push(r); id = r.state === 'bad' ? null : r.next; } return seen.at(-1).state === 'bad' ? seen.at(-1) : { state: seen.every(x => x.state === 'ok') ? 'ok' : JSON.stringify(seen.filter(x => x.state !== 'ok')) }; };
     const fine = () => until('everything works', async () => { const r = await look(); return r.state === 'ok' || (console.log('     ' + JSON.stringify(r).slice(0, 200)), false); }, 45000);
+    const state = async () => { for (const c of ['/ip dhcp-client print detail without-paging', '/ip route print detail without-paging where dst-address=0.0.0.0/0']) console.log(`     ${c}\n` + (await raw(c)).replace(/\r/g, '').trim().split('\n').map(l => '       ' + l.slice(0, 220)).join('\n')); };
     // One line only, so that the first fault is the whole story. The lab has two.
     await raw('/interface disable ether2'); await sleep(1500);
     try {
     await fine(); const dnsWas = (await raw(':put [/ip dns get servers]')).trim().replace(/;/g, ','), t = Date.now(); await look(); console.log(`     all seven steps in ${Date.now() - t} ms`);
     for (const [broken, id, text] of [
       ['/ip dhcp-client disable [find interface=ether1]', null, /DHCP client is switched off/],
-      ['/ip dhcp-client set [find interface=ether1] add-default-route=no', 'internet', /no default route/],
+      ['/ip dhcp-client set [find interface=ether1] add-default-route=no; /ip dhcp-client release [find interface=ether1]', 'internet', /no default route/],
       ['/ip dhcp-client set [find interface=ether1] use-peer-dns=no; /ip dns set servers=192.0.2.99; /ip dns cache flush', 'names', /not found \(DNS\)/],
       ['/ip firewall nat disable [find action=masquerade]', 'sharing', /sharing is switched off/],
       ['/ip dhcp-server disable [find]', 'devices', /DHCP server is switched off/],
       ['/ip dns set allow-remote-requests=no', 'devices', /not allowed to answer/],
     ]) {
-      await raw(broken); await sleep(1500); const r = await look(); console.log(`     ${r.id}: ${r.text}`); assert.match(r.text || JSON.stringify(r), text); if (id) assert.equal(r.id, id); assert.ok(r.fix, 'a button');
+      await raw(broken); let r; for (let i = 0; i < 8; i++) { await sleep(1500); r = await look(); if (text.test(r.text || '')) break; } // a new address takes a few seconds
+      if (!text.test(r.text || '')) await state();
+      console.log(`     ${r.id}: ${r.text}`); assert.match(r.text || JSON.stringify(r), text); if (id) assert.equal(r.id, id); assert.ok(r.fix, 'a button');
       const f = await ok(r.fix.path, r.fix.body); await sleep((f.wait || 2) * 1000); await fine();
     }
     await raw(`/ip dhcp-client set [find interface=ether1] use-peer-dns=yes; /ip dns set servers=${dnsWas}`);
@@ -103,7 +106,8 @@ async function recover() {
     await raw('/interface enable ether2'); await until('the second line', async () => (await ok('/api/wan-status')).filter(l => l.status === 'up').length === 2, 30000);
     await raw('/ip dhcp-client disable [find interface=ether1]'); await sleep(1500); const w = await ok('/api/internet-check/address'); console.log(`     two lines: ${w.state} ${w.text}`); assert.equal(w.state, 'warn'); await ok(w.fix.path, w.fix.body);
     } finally {
-      await raw('/interface enable ether2; /ip dhcp-client enable [find]; /ip dhcp-client set [find interface=ether1] add-default-route=yes; /ip firewall nat enable [find action=masquerade]; /ip dhcp-server enable [find]; /ip dns set allow-remote-requests=yes');
+      for (const c of ['/interface enable ether2', '/ip dhcp-client enable [find]', '/ip dhcp-client set [find interface=ether1] add-default-route=yes', '/ip firewall nat enable [find action=masquerade]', '/ip dhcp-server enable [find]', '/ip dns set allow-remote-requests=yes', '/ip dhcp-client release [find interface=ether1]']) { const said = (await raw(c)).trim(); if (said) console.log(`     ${c}: ${said}`); }
+      await sleep(3000);
       await until('both lines again', async () => (await ok('/api/wan-status')).filter(l => l.status === 'up').length === 2, 30000);
     }
   });

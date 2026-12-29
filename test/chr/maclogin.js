@@ -41,14 +41,14 @@ function trace(con) {
   const tell = (name, answers, good) => { const again = second - before; before = second; const wrong = answers.filter(a => !good(a)); bad += wrong.length + (answers.length ? 0 : 1); console.log(`${wrong.length || !answers.length ? 'FAIL' : 'ok  '} ${name}: ${answers.length} logins, ${wrong.length} wrong${again ? `, ${again} needed a second try` : ''} ${[...new Set(wrong)].join(' | ')}`); if (again > 2 + answers.length / 100) { bad++; console.log('FAIL that is too often'); } };
   // Under this load the MAC service of RouterOS 7.16.2 sometimes hangs: it takes the whole processor and answers
   // nobody, while SSH still works. That is the router's fault, but show that nothing of ours is left on it.
-  const version = (await run(':put [/system resource get version]')).trim(); let silent = 0, hung = '';
+  const version = (await run(':put [/system resource get version]')).trim(); let silent = 0, hung = '', dead = false;
   const watch = async (a) => {
     silent = /^No answer to the MAC/.test(a) ? silent + 1 : 0; if (silent < 4 || hung) return a;
     hung = await alive(); if (/no answer/.test(hung)) return a;
     const show = async (c) => console.log(`     ${c}\n${(await Promise.race([run(c), sleep(15000).then(() => 'nothing')]).catch(e => e.message)).trim().split('\n').slice(-22).map(l => `       ${l.trim()}`).join('\n')}`);
     console.log(`     the MAC service of the router hangs: ${hung}`); for (const c of ['/tool profile duration=3', '/user active print', '/system script job print']) await show(c);
     const t = Date.now(); let back = false; while (!back && Date.now() - t < 100000) { await sleep(3000); back = await login('stay', 'Str0ng-pass-5') === ''; }
-    console.log(back ? `     it answers again after ${Math.round((Date.now() - t) / 1000)} s` : '     it does not answer again within 100 s'); await show('/tool profile duration=3'); return a;
+    dead = !back; console.log(back ? `     it answers again after ${Math.round((Date.now() - t) / 1000)} s` : '     it does not answer again within 100 s'); await show('/tool profile duration=3'); return a;
   };
   const known = (a) => hung && /^7\.16\./.test(version) && /^No answer to the MAC|in time$|was lost$/.test(a);
   const judge = (name, answers) => { const n = answers.filter(known).length; if (n) console.log(`note RouterOS ${version} hung after ${answers.length - n} logins that worked; ${n} got no answer`); tell(name, answers.filter(a => !known(a)), fine); if (n && answers.length - n < 200) { bad++; console.log('FAIL that is too early'); } };
@@ -65,6 +65,7 @@ function trace(con) {
   const end = Date.now() + 60000, many = [];
   await Promise.all([1, 2, 3].map(async () => { while (Date.now() < end && !hung) many.push(await watch(await login('stay', 'Str0ng-pass-5'))); }));
   judge('the right password', many);
+  if (dead && /^7\.16\./.test(version)) { console.log('note the rest needs the MAC service and is left out: only a restart of the router brings it back'); ssh.end(); process.exit(bad ? 1 : 0); }
   // These users are shown the old warnings, and the router has only just learned about them.
   const fresh = []; for (let i = 0; i < 40; i++) { await run(`/user add name=n${i} group=full password="Str0ng-pass-${i}"`); fresh.push(await login(`n${i}`, `Str0ng-pass-${i}`)); }
   tell('a user made a moment ago', fresh, fine);

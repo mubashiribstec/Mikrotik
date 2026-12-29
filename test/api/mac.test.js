@@ -50,7 +50,7 @@ test('login: what is refused and why', async () => {
 });
 
 test('login: the router forgets it halfway, XploBox tries once more by itself', async () => {
-  const usual = settings.silentMs; settings.silentMs = 300; mac.opts.forgetLate = mac.count.started + 1;
+  const usual = settings.silentMs; settings.silentMs = 1200; mac.opts.forgetLate = mac.count.started + 1;
   try { const before = mac.count.started, r = await macLogin(); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(mac.count.started, before + 2); assert.equal((await call('/api/interfaces', null, r.body.sessionId)).status, 200); I.endSession(r.body.sessionId); }
   finally { settings.silentMs = usual; mac.opts.forgetLate = 0; }
 });

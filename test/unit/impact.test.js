@@ -96,6 +96,9 @@ test('firewall: the rules are walked through like the router does', async () => 
   assert.deepEqual(await r.type('/ip firewall filter add chain=input action=drop src-address=192.168.88.0/24'), ['cut-firewall']);
   assert.deepEqual(await r.type('/ip firewall filter add chain=input action=accept src-address=192.168.88.20 place-before=*0', '/ip firewall filter add chain=input action=drop src-address=192.168.88.0/24'), [], 'you are let in before');
   assert.deepEqual(await r.type('/ip firewall filter add chain=forward action=drop'), ['net-blocked']);
+  // a rule from a moment ago is shown as invalid and counts; one for a port that is gone does nothing
+  const g = home(); g['/ip firewall filter'].unshift({ id: '*91', chain: 'input', action: 'accept', src_address: '192.168.88.0/24', comment: 'mine' }, { id: '*92', chain: 'input', action: 'drop', invalid: true }); const f = router(g);
+  assert.deepEqual(await f.type('/ip firewall filter disable [find comment=mine]'), ['cut-firewall']); g['/ip firewall filter'][1].in_interface = '!*5'; assert.deepEqual(await f.type('/ip firewall filter disable [find comment=mine]'), []);
   assert.deepEqual(await r.type('/ip firewall filter add chain=forward action=drop src-mac-address=AA:BB:CC:00:00:01'), ['own-off']);
   assert.deepEqual(await r.type('/ip firewall filter add chain=forward action=drop protocol=tcp tls-host=*tiktok*'), []);
   assert.deepEqual(await r.type('/ip firewall filter remove [find in-interface-list="!LAN"]'), ['open']);

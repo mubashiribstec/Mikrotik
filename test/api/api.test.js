@@ -346,6 +346,11 @@ test('item 5: multi-WAN apply / preview / rollback / remove against the mock', a
   for (const w of ['ether1', 'sfp-sfpplus1']) { const at = fr.findIndex(f => f['connection-mark'] === `xplobox-lb-${w}`); assert.ok(at >= 0 && at < ft, w); }
   assert.equal(tagged('/tool netwatch').length, 2);
   assert.equal(cfg['/ip dhcp-client'].find(d => d.interface === 'sfp-sfpplus1')['default-route-distance'], '2');
+  // A route went away while it was being removed: XploBox looks again. A route the router can't remove: it says what helps.
+  const cut = '/ip route remove [find comment~"^xplobox-lb"]'; router.answers[cut] = 'no such item (4)\n'; setTimeout(() => { delete router.answers[cut]; }, 500);
+  r = await j('/api/wan/remove-lb', { method: 'POST', body: {} }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  router.answers[cut] = 'no such item (4)\n'; r = await j('/api/wan/remove-lb', { method: 'POST', body: {} }); delete router.answers[cut]; assert.equal(r.status, 500); assert.match(r.body.error, /Restart the router/);
+  r = await j('/api/wan/apply-lb', { method: 'POST', body }); assert.equal(r.status, 200, JSON.stringify(r.body));
   // remove
   r = await j('/api/wan/remove-lb', { method: 'POST', body: {} });
   assert.equal(r.status, 200);

@@ -4005,8 +4005,12 @@ function ifStillDown(comment, action) { return `:delay 13s; :if ([/tool netwatch
 async function runMultiWanCommands(conn, cmds) {
   const done = [];
   for (const c of cmds) {
-    const out = await conn.execute(c.cmd);
-    if (rosError(out)) { if (c.optional) continue; return { done, failed: { label: c.label, error: rosErrorLine(out) } }; }
+    let out = await conn.execute(c.cmd);
+    // "no such item" for what the router itself just found: it went away in between, so look again. Seen on
+    // RouterOS 7.16.2: after a hang the router lists a route that it can't remove. Only a restart helps then.
+    const gone = () => / remove \[find /.test(c.cmd) && /no such item/.test(out);
+    for (let i = 0; i < 2 && gone(); i++) { await new Promise(r => setTimeout(r, 1000)); out = await conn.execute(c.cmd); }
+    if (rosError(out)) { if (c.optional) continue; return { done, failed: { label: c.label, error: gone() ? 'the router lists something that it can not remove. Restart the router, then try again' : rosErrorLine(out) } }; }
     done.push(c.label);
   }
   return { done, failed: null };
