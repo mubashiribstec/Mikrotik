@@ -69,12 +69,21 @@ test('changing a login: group, off and on, addresses, limits; at once, with Undo
 test('own groups: made, changed, removed; those of RouterOS stay', async () => {
   const boss = await login('boss'), post = (u, b) => go(boss, 'POST', `/api/users/groups/${u}`, b); let g = (await go(boss, 'GET', '/api/users/groups')).body;
   assert.ok(g.all.includes('policy') && g.all.includes('ssh') && !g.all.some(x => x.startsWith('!'))); assert.deepEqual(g.groups.map(x => [x.name, x.builtIn, x.manages]), [['full', true, true], ['read', true, false], ['write', true, false]]);
-  let r = await post('save', { name: 'helpers', rights: ['ssh', 'read', 'write'] }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(router.config['/user group'].find(x => x.name === 'helpers').policy, 'ssh,read,write');
+  let r = await post('save', { name: 'helpers', rights: ['ssh', 'read', 'write'] }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(router.config['/user group'].find(x => x.name === 'helpers').policy.split(',').filter(x => !x.startsWith('!')).join(), 'ssh,read,write');
   r = await post('save', { name: 'helpers', rights: ['ssh', 'read'] }); assert.equal(r.status, 200); g = (await go(boss, 'GET', '/api/users/groups')).body.groups.find(x => x.name === 'helpers'); assert.deepEqual(g.rights, ['ssh', 'read']);
   await go(boss, 'POST', '/api/users/set', { name: 'guest', group: 'helpers' }); r = await post('remove', { name: 'helpers' }); assert.equal(r.status, 409); assert.match(r.body.error, /guest/); await go(boss, 'POST', '/api/users/set', { name: 'guest', group: 'read' }); assert.equal((await post('remove', { name: 'helpers' })).status, 200);
   for (const [u, b, s] of [['save', { name: 'full', rights: ['read'] }, 409], ['remove', { name: 'write' }, 409], ['save', { name: 'x', rights: ['fly'] }, 400], ['save', { name: 'x', rights: [] }, 400], ['save', { name: 'x; /system reboot', rights: ['read'] }, 400], ['remove', { name: 'gone' }, 409]]) assert.equal((await post(u, b)).status, s, JSON.stringify(b));
   // A group that XploBox itself needs.
   await post('save', { name: 'chiefs', rights: ['ssh', 'read', 'write', 'policy', 'test'] }); await go(boss, 'POST', '/api/users/set', { name: 'boss', group: 'chiefs' }); assert.equal((await post('save', { name: 'chiefs', rights: ['read', 'write', 'policy'] })).status, 409, 'without ssh XploBox is out'); assert.equal((await post('save', { name: 'chiefs', rights: ['ssh', 'read', 'write'] })).status, 409);
+});
+
+test('the search knows names on the router, asks once, and never sees a password', async () => {
+  const boss = await login('boss'); router.config['/ppp secret'] = [{ name: 'laptop-vpn', password: 'geheim-77', service: 'l2tp' }]; router.config['/ip firewall nat'].push({ chain: 'dstnat', action: 'dst-nat', comment: 'Camera', 'dst-port': '8080', protocol: 'tcp', 'to-addresses': '192.168.88.9' });
+  const n = router.log.length, r = await go(boss, 'GET', '/api/find'); assert.equal(r.status, 200, JSON.stringify(r.body)); const by = (page) => r.body.items.filter(i => i.page === page).map(i => i.name);
+  assert.ok(by('PortForward').includes('Camera')); assert.deepEqual(by('VPN'), ['laptop-vpn']); assert.ok(by('Users').includes('boss')); assert.ok(by('Interfaces').includes('ether1')); assert.ok(!JSON.stringify(r.body).includes('geheim')); assert.ok(!JSON.stringify(r.body).includes('[xplobox'));
+  const asked = router.log.slice(n); assert.ok(asked.length > 5); assert.ok(!asked.some(c => /password|secret=|private-key/.test(c)), 'only names are asked for'); assert.ok(r.body.services.some(s => s.name === 'TikTok' && s.blocked === false));
+  const m = router.log.length; await go(boss, 'GET', '/api/find'); assert.equal(router.log.length, m, 'kept for half a minute');
+  assert.equal((await go('nobody', 'GET', '/api/find')).status, 401);
 });
 
 test('open logins: seen, ended from elsewhere, never with their number; only look', async () => {

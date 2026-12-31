@@ -34,8 +34,12 @@ async function look({ router, view, theme, mode, lang = 'en' }) {
   await menu(); if (small) await see('Menu'); const ids = await page.locator('aside nav [data-page]').evaluateAll(l => l.map(e => e.dataset.page)); if (small) await page.keyboard.press('Escape');
   assert.ok(ids.length > (mode === 'expert' ? 30 : 12), `${ids.length} screens`);
   for (const id of ids) { await menu(); await page.locator(`aside nav [data-page="${id}"]`).click(); await page.waitForTimeout(300); await see(id);
+    if (id === 'Settings') { // every part of it
+      const parts = small ? main.getByRole('combobox', { name: /Part of the settings|سیٹنگز کا حصہ/ }) : main.locator('nav button'), n = small ? await parts.locator('option').count() : await parts.count(); assert.ok(n > 8, `${n} parts`);
+      for (let i = 1; i < n; i++) { if (small) await parts.selectOption({ index: i }); else await parts.nth(i).click(); await page.waitForTimeout(250); await see(`Settings, part ${i + 1}`); }
+    }
     const add = main.getByRole('button', { name: /^(\+ |Add (address|route|rule|VLAN)|New (script|backup)|New password)/ }), n = mode === 'expert' ? Math.min(await add.count(), 2) : 0; // the forms as well
-    for (let i = 0; i < n; i++) if (await add.nth(i).isEnabled()) { await add.nth(i).click(); await page.waitForTimeout(150); await see(`${id}, form ${i + 1}`); }
+    for (let i = 0; i < n; i++) if (await add.nth(i).isEnabled()) { await add.nth(i).click(); await page.waitForTimeout(150); await see(`${id}, form ${i + 1}`); if (await page.locator('form[role=dialog]').count()) await page.keyboard.press('Escape'); }
   }
   await ctx.close(); assert.deepEqual(found, []);
 }

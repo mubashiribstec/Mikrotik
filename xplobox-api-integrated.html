@@ -15,7 +15,7 @@
     @font-face { font-family: "JetBrains Mono"; src: url(/fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
     :root, [data-theme="dark"] {
       --bg: #0B1220;
-      --bg-layered: radial-gradient(120% 80% at 0% 0%, rgba(56,118,255,0.18), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.10), transparent 60%), #0B1220;
+      --bg-layered: radial-gradient(120% 80% at 0% 0%, rgba(var(--accent-rgb),0.18), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.10), transparent 60%), #0B1220;
       --ink: 255,255,255;
       --surface: rgba(255,255,255,0.035);
       --surface-strong: rgba(255,255,255,0.06);
@@ -37,11 +37,12 @@
       --tx: #A78BFA;
       --chart-1: #338ced;
       --chart-2: #e76624;
+      --accent: #3B82F6; --accent-rgb: 59,130,246; --accent-2: #6366F1; --fill: #2563EB;
       color-scheme: dark;
     }
     [data-theme="light"] {
       --bg: #F3F5FA;
-      --bg-layered: radial-gradient(120% 80% at 0% 0%, rgba(59,130,246,0.10), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.07), transparent 60%), #F3F5FA;
+      --bg-layered: radial-gradient(120% 80% at 0% 0%, rgba(var(--accent-rgb),0.10), transparent 55%), radial-gradient(80% 60% at 100% 100%, rgba(99,102,241,0.07), transparent 60%), #F3F5FA;
       --ink: 15,23,42;
       --surface: rgba(255,255,255,0.85);
       --surface-strong: #FFFFFF;
@@ -63,8 +64,22 @@
       --tx: #7C3AED;
       --chart-1: #257de0;
       --chart-2: #f47230;
+      --accent: #3B82F6; --accent-rgb: 59,130,246; --accent-2: #6366F1; --fill: #2563EB;
       color-scheme: light;
     }
+    /* Settings → Look: another colour. White text on --fill and --accent-text on the page stay readable (4.5:1). */
+    [data-accent="teal"]   { --accent: #14B8A6; --accent-rgb: 20,184,166;  --accent-2: #0EA5E9; --fill: #0F766E; --accent-text: #99F6E4; }
+    [data-accent="violet"] { --accent: #8B5CF6; --accent-rgb: 139,92,246;  --accent-2: #EC4899; --fill: #7C3AED; --accent-text: #DDD6FE; }
+    [data-accent="pink"]   { --accent: #EC4899; --accent-rgb: 236,72,153;  --accent-2: #8B5CF6; --fill: #BE185D; --accent-text: #FBCFE8; }
+    [data-accent="grey"]   { --accent: #64748B; --accent-rgb: 100,116,139; --accent-2: #475569; --fill: #475569; --accent-text: #CBD5E1; }
+    [data-theme="light"][data-accent="teal"]   { --accent-text: #115E59; }
+    [data-theme="light"][data-accent="violet"] { --accent-text: #6D28D9; }
+    [data-theme="light"][data-accent="pink"]   { --accent-text: #9D174D; }
+    [data-theme="light"][data-accent="grey"]   { --accent-text: #334155; }
+    /* Settings → Look: the size of everything */
+    [data-size="small"] #root { zoom: 0.92; }
+    [data-size="large"] #root { zoom: 1.12; }
+    [data-size="huge"]  #root { zoom: 1.25; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; background: var(--page); color: var(--text); overflow: hidden; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
     #root { width: 100%; height: 100%; }
@@ -73,7 +88,7 @@
     *::-webkit-scrollbar-thumb { background: rgba(var(--ink),0.16); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
     *::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--ink),0.28); }
     *::-webkit-scrollbar-track { background: transparent; }
-    :focus-visible { outline: 2px solid #3B82F6; outline-offset: 2px; border-radius: 6px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
     input, select, textarea, button { font: inherit; color: inherit; }
     select option { background: var(--modal); color: var(--text); }
     input::placeholder, textarea::placeholder { color: var(--text-faint); }
@@ -84,6 +99,10 @@
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
     @keyframes drawerIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+
+    .xb-found { animation: found 2.4s ease-out; border-radius: 6px; }
+    @keyframes found { 0%, 60% { background: rgba(var(--accent-rgb), 0.28); box-shadow: 0 0 0 2px var(--accent); } 100% { background: transparent; box-shadow: 0 0 0 2px transparent; } }
+    @media (hover: none) { .xb-keys { display: none !important; } } /* no keyboard */
 
     /* ---- Languages written from right to left ---- */
     [dir="rtl"] body { font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, Inter, system-ui, sans-serif; }
@@ -233,8 +252,32 @@ const CANCELLED = 'Cancelled';
 const MAC_RE = /^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i;
 const Prefs = {
   get(key, fallback) { try { const v = localStorage.getItem('xplobox_pref_' + key); return v === null ? fallback : JSON.parse(v); } catch (e) { return fallback; } },
-  set(key, value) { try { localStorage.setItem('xplobox_pref_' + key, JSON.stringify(value)); } catch (e) {} },
+  set(key, value) {
+    try { localStorage.setItem('xplobox_pref_' + key, JSON.stringify(value)); } catch (e) {}
+    if (key === 'accent' || key === 'textSize') Look.apply();
+    window.dispatchEvent(new CustomEvent('xplobox:pref', { detail: key }));
+  },
 };
+// A setting, as a part of the page: whoever shows it is drawn again when it changes, here or in another tab.
+const usePref = (key, fallback) => {
+  const [value, setValue] = React.useState(() => Prefs.get(key, fallback));
+  React.useEffect(() => {
+    const here = (e) => { if (e.detail === key) setValue(Prefs.get(key, fallback)); }, tab = (e) => { if (e.key === 'xplobox_pref_' + key) setValue(Prefs.get(key, fallback)); };
+    window.addEventListener('xplobox:pref', here); window.addEventListener('storage', tab);
+    return () => { window.removeEventListener('xplobox:pref', here); window.removeEventListener('storage', tab); };
+  }, [key]);
+  return [value, React.useCallback(v => Prefs.set(key, v), [key])];
+};
+// Colour and size of the page. boot.js does the same before anything is drawn.
+const ACCENTS = [['blue', 'Blue', '#2563EB'], ['teal', 'Teal', '#0F766E'], ['violet', 'Violet', '#7C3AED'], ['pink', 'Pink', '#BE185D'], ['grey', 'Grey', '#475569']];
+const TEXT_SIZES = [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large'], ['huge', 'Very large']];
+const Look = {
+  apply() {
+    const root = document.documentElement, put = (name, value, list) => { if (list.some(x => x[0] === value)) root.setAttribute(name, value); else root.removeAttribute(name); };
+    put('data-accent', Prefs.get('accent', 'blue'), ACCENTS); put('data-size', Prefs.get('textSize', 'normal'), TEXT_SIZES);
+  },
+};
+Look.apply();
 const UI = {
   // A list or panel that failed to load says so (instead of looking empty). Throttled so
   // a screen that polls doesn't repeat the same toast; session-expired and server-down
@@ -405,13 +448,13 @@ const A = {
   textFaint: 'var(--text-faint)',
   textMuted: 'var(--text-muted)',
   input: 'var(--surface)',
-  accent: '#3B82F6',
-  accentSoft: 'rgba(59,130,246,0.16)',
+  accent: 'var(--accent)',
+  accentSoft: 'rgba(var(--accent-rgb),0.16)',
   good: '#22C55E',
   warn: '#F59E0B',
   bad: '#EF4444',
   // Text and buttons need darker or lighter steps of the same colours to stay readable (4.5:1).
-  fill: '#2563EB',
+  fill: 'var(--fill)',
   accentText: 'var(--accent-text)',
   goodText: 'var(--good-text)',
   warnText: 'var(--warn-text)',
@@ -433,7 +476,8 @@ class WebSocketManagerClass {
     this.subscriptions = new Map(); // endpoint → callbacks; sent again after every reconnect
     this.tries = 0;
     this.now = () => { if (this.timer) this.connect(); };
-    window.addEventListener('online', this.now);
+    this.paced = (e) => { if (e.detail === 'pace') this.pace(); };
+    window.addEventListener('online', this.now); window.addEventListener('xplobox:pref', this.paced);
     this.connect();
   }
 
@@ -446,7 +490,7 @@ class WebSocketManagerClass {
     ws.onopen = () => {
       if (this.closed) return ws.close();
       this.tries = 0;
-      this.send({ action: 'auth', sessionId: this.sessionId });
+      this.send({ action: 'auth', sessionId: this.sessionId }); this.pace();
       for (const endpoint of this.subscriptions.keys()) this.send({ action: 'subscribe', endpoint });
     };
     ws.onmessage = (event) => {
@@ -459,7 +503,8 @@ class WebSocketManagerClass {
       // 4001: the server ended this session (logout elsewhere, or it expired). Don't retry.
       if (ev.code === 4001) {
         this.close();
-        if (/expired/i.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:session-expired', { detail: this.sessionId }));
+        if (/from another device/.test(ev.reason || '')) UI.toast('This login was ended from another device.', 'warn');
+        if (/expired|from another device/i.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:session-expired', { detail: this.sessionId }));
         if (/was stopped/.test(ev.reason || '')) window.dispatchEvent(new CustomEvent('xplobox:stopped'));
       }
       if (!this.closed) this.timer = setTimeout(() => this.connect(), Math.min(30000, 1000 * 2 ** this.tries++));
@@ -472,6 +517,8 @@ class WebSocketManagerClass {
     this.ws.send(JSON.stringify(message));
     return true;
   }
+
+  pace() { this.send({ action: 'pace', ms: paceOf(5000) }); }
 
   subscribe(endpoint, callback) {
     if (!this.subscriptions.has(endpoint)) {
@@ -491,7 +538,7 @@ class WebSocketManagerClass {
   close() {
     this.closed = true; // a close we asked for is not a reason to reconnect
     clearTimeout(this.timer); this.timer = null;
-    window.removeEventListener('online', this.now);
+    window.removeEventListener('online', this.now); window.removeEventListener('xplobox:pref', this.paced);
     this.ws.close();
   }
 }
@@ -499,17 +546,23 @@ class WebSocketManagerClass {
 // Repeats a request while a screen is open: never a second one while the first is still on its way,
 // once a minute while the page is in the background, and at once when you come back to it.
 // It doesn't stop in the background, because then the session would end, and the watching with it.
-function every(ms, fn) {
+// Settings → General decides how often: a slow router, or one by its MAC address, is asked less.
+const PACES = [['fast', 'Often'], ['normal', 'Normal'], ['slow', 'Rarely']];
+const paceOf = (ms) => ({ fast: Math.max(2000, ms / 2), slow: ms * 3 }[Prefs.get('pace', 'normal')] || ms);
+function every(normalMs, fn) {
+  let ms = paceOf(normalMs), iv = null;
   let since = 0, last = Date.now();
   const run = async () => {
     if (since && Date.now() - since < 60000) return;
     const mine = since = last = Date.now();
     try { await fn(); } finally { if (since === mine) since = 0; }
   };
-  const iv = setInterval(() => { if (!document.hidden || Date.now() - last >= 60000) run(); }, ms);
+  const start = () => { clearInterval(iv); iv = setInterval(() => { if (!document.hidden || Date.now() - last >= 60000) run(); }, ms); };
+  const paced = (e) => { if (e.detail === 'pace') { ms = paceOf(normalMs); start(); } };
+  start();
   const back = () => { if (!document.hidden && Date.now() - last >= ms) run(); };
-  document.addEventListener('visibilitychange', back);
-  return () => { clearInterval(iv); document.removeEventListener('visibilitychange', back); };
+  document.addEventListener('visibilitychange', back); window.addEventListener('xplobox:pref', paced); window.addEventListener('xplobox:changed', run); // something was changed from the search
+  return () => { clearInterval(iv); document.removeEventListener('visibilitychange', back); window.removeEventListener('xplobox:pref', paced); window.removeEventListener('xplobox:changed', run); };
 }
 
 // ========== API HELPER ==========
@@ -553,8 +606,9 @@ const API = {
       headers['X-Check'] = '1'; // what can go wrong? (answer 428, see below)
       if (accepted.length) headers['X-Accept-Risk'] = accepted.join(); // risks the screen itself has shown
       // The router gets a timer that takes a risky change back unless everything still works (see UndoBanner).
-      if (Prefs.get('safeUndo', true)) headers['X-Safe-Undo'] = '1';
+      if (Prefs.get('safeUndo', true)) headers['X-Safe-Undo'] = String(Prefs.get('undoMinutes', 5));
     }
+    if (endpoint === '/api/login') { let id = Prefs.get('browser', ''); if (!/^[\w-]{8,64}$/.test(id)) { id = randomPassword(20); Prefs.set('browser', id); } headers['X-Browser'] = id; stillHere(); }
     if (method !== 'GET' && currentScreen) headers['X-Screen'] = currentScreen; // for "What changed"
 
     let response;
@@ -1109,7 +1163,7 @@ const APill = ({ children, tone = 'dim', mono = false }) => {
     good:   { bg: 'rgba(34,197,94,0.12)',    fg: 'var(--good-text)',  dot: A.good },
     warn:   { bg: 'rgba(245,158,11,0.12)',   fg: 'var(--warn-text)',  dot: A.warn },
     bad:    { bg: 'rgba(239,68,68,0.12)',    fg: 'var(--bad-text)',  dot: A.bad },
-    accent: { bg: 'rgba(59,130,246,0.16)',   fg: 'var(--accent-text)',  dot: A.accent },
+    accent: { bg: 'rgba(var(--accent-rgb),0.16)',   fg: 'var(--accent-text)',  dot: A.accent },
   }[tone] || { bg: 'rgba(var(--ink),0.05)', fg: A.textDim, dot: A.textFaint };
   return (
     <span style={{ display: 'inline-flex', justifySelf: 'start', alignItems: 'center', gap: 6, padding: '3px 9px 3px 8px', borderRadius: 999, background: tones.bg, fontFamily: mono ? A.mono : A.ui, fontSize: 11, color: tones.fg, fontWeight: 500, flexShrink: 0 }}>
@@ -1142,7 +1196,7 @@ const ACard = ({ children, pad = 12, style, ...rest }) => (
 const ABtn = ({ children, kind, variant, icon, onClick, disabled = false, full = false, style: styleProp, ...rest }) => {
   const k = kind || variant || 'ghost';
   const s = {
-    primary:   { bg: A.fill,        fg: '#fff',    border: 'transparent',  shadow: '0 1px 0 rgba(var(--ink),0.15) inset, 0 4px 14px rgba(59,130,246,0.35)' },
+    primary:   { bg: A.fill,        fg: '#fff',    border: 'transparent',  shadow: '0 1px 0 rgba(var(--ink),0.15) inset, 0 4px 14px rgba(var(--accent-rgb),0.35)' },
     secondary: { bg: 'rgba(var(--ink),0.06)', fg: A.text, border: 'rgba(var(--ink),0.12)', shadow: 'none' },
     ghost:     { bg: 'transparent',   fg: A.textDim, border: 'transparent',  shadow: 'none' },
     danger:    { bg: 'rgba(239,68,68,0.15)', fg: 'var(--bad-text)', border: 'rgba(239,68,68,0.3)', shadow: 'none' },
@@ -1281,7 +1335,7 @@ const AAlert = ({ children, tone = 'error', title }) => {
     error:   { bg: 'rgba(239,68,68,0.1)',  fg: 'var(--bad-text)',    border: 'rgba(239,68,68,0.3)' },
     success: { bg: 'rgba(34,197,94,0.1)',  fg: 'var(--good-text)',   border: 'rgba(34,197,94,0.3)' },
     warn:    { bg: 'rgba(245,158,11,0.1)', fg: 'var(--warn-text)',   border: 'rgba(245,158,11,0.3)' },
-    info:    { bg: 'rgba(59,130,246,0.1)', fg: 'var(--accent-text)', border: 'rgba(59,130,246,0.3)' },
+    info:    { bg: 'rgba(var(--accent-rgb),0.1)', fg: 'var(--accent-text)', border: 'rgba(var(--accent-rgb),0.3)' },
   };
   palette.bad = palette.error; palette.good = palette.success;
   const tones = palette[tone] || palette.info;
@@ -1312,10 +1366,9 @@ const pathFromValues = (vals, w, h, fill) => {
 };
 
 const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) => {
-  const f = fill || `${stroke}22`;
   return (
     <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ display: 'block' }}>
-      <path d={pathFromValues(values, w, h, true)} fill={f} />
+      <path d={pathFromValues(values, w, h, true)} fill={fill || stroke} fillOpacity={fill ? 1 : 0.13} />
       <path d={pathFromValues(values, w, h, false)} fill="none" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -1323,6 +1376,17 @@ const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) =>
 
 // ========== LAYOUT COMPONENTS ==========
 
+
+// The top of every screen: what it is, one line about it, and what you can do here.
+const AHead = ({ title, sub, right, style }) => (
+  <div style={{ padding: '16px 20px 14px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flexShrink: 0, ...style }}>
+    <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+      <h1 style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em', margin: 0, color: A.text }}>{title}</h1>
+      {sub && <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 3, lineHeight: 1.45 }}>{sub}</div>}
+    </div>
+    {right && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{right}</div>}
+  </div>
+);
 
 const ATopBar = ({ title, sub, right }) => (
   <div style={{ height: 56, padding: '0 22px', display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${A.border}`, flex: '0 0 auto' }}>
@@ -1378,7 +1442,9 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
   const list = useRouters();
   const [pick, setPick] = React.useState(false);
   const mine = list.find(s => s.sessionId === sessionId) || {};
-  const items = NAV_ITEMS.filter(item => (!simpleMode || item.simple) && (!item.macOnly || router?.connectionType === 'mac'));
+  const [pins] = usePref('pins', []), rights = useRights(sessionId), blocked = rights && rights.areas && !rights.areas.includes('terminal');
+  const all = allScreens(simpleMode, router?.connectionType === 'mac').filter(i => !(blocked && i.page === 'Terminal'));
+  const items = [...pins.map(p => all.find(i => i.page === p)).filter(Boolean).map(i => ({ ...i, group: 'Your favourites' })), ...all.filter(i => !pins.includes(i.page))];
   const others = list.filter(s => s.sessionId !== sessionId);
   React.useEffect(() => { if (mine.sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model })).catch(() => {}); }, [sessionId, mine.sessionId, !mine.name]);
   return (
@@ -1386,7 +1452,7 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
     {/* Device info card */}
     <div style={{ padding: '14px 14px 10px' }}>
       <button type="button" aria-expanded={pick} aria-label="Change router" onClick={() => setPick(!pick)} style={{ width: '100%', textAlign: 'start', cursor: 'pointer', color: A.text, display: 'flex', alignItems: 'center', gap: 9, padding: '6px 8px', borderRadius: 9, background: A.surface, border: `1px solid ${A.border}` }}>
-        <div style={{ width: 26, height: 26, borderRadius: 7, background: 'linear-gradient(135deg,#3B82F6,#6366F1)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+        <div style={{ width: 26, height: 26, borderRadius: 7, background: 'linear-gradient(135deg,var(--accent),var(--accent-2))', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
           <XploBoxMark size={14} color="#fff" />
         </div>
         <div style={{ minWidth: 0 }}>
@@ -1429,12 +1495,12 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
     <nav style={{ flex: 1, overflowY: 'auto', padding: '4px 8px' }}>
       {items.map((item, i) => {
         const isActive = item.page === active;
-        const head = item.group && item.group !== (items[i - 1] || {}).group;
+        const head = item.group !== (items[i - 1] || {}).group && (item.group || (i ? 'More' : ''));
         const label = simpleMode && item.simple ? item.simple[0] : item.label;
         const sub   = simpleMode && item.simple ? item.simple[1] : item.sub;
         return (<React.Fragment key={item.page}>
-          {head && <div style={{ padding: '14px 10px 5px', fontSize: 11, fontWeight: 600, color: A.textFaint }}>{item.group}</div>}
-          <div data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(59,130,246,0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
+          {head && <div style={{ padding: '14px 10px 5px', fontSize: 11, fontWeight: 600, color: A.textFaint }}>{head}</div>}
+          <div data-page={item.page} role="button" tabIndex={0} aria-current={isActive ? 'page' : undefined} onClick={() => onNavigate(item.page)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigate(item.page); } }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 8, marginBottom: 1, background: isActive ? 'rgba(var(--accent-rgb),0.16)' : 'transparent', borderLeft: `2px solid ${isActive ? A.accent : 'transparent'}`, cursor: 'pointer' }}>
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: isActive ? A.accentText : A.textFaint }}>
               <path d={item.icon} />
             </svg>
@@ -2023,7 +2089,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
                 background: activeIdx === i ? 'rgba(var(--ink),0.06)' : 'rgba(var(--ink),0.035)',
                 border: `1px solid ${activeIdx === i ? 'rgba(var(--ink),0.12)' : 'rgba(var(--ink),0.07)'}`,
               }}>
-                <div style={{ width: 30, height: 30, borderRadius: 7, background: 'rgba(59,130,246,0.10)', border: `1px solid rgba(var(--ink),0.07)`, display: 'grid', placeItems: 'center', color: A.accentText, flexShrink: 0 }}>
+                <div style={{ width: 30, height: 30, borderRadius: 7, background: 'rgba(var(--accent-rgb),0.10)', border: `1px solid rgba(var(--ink),0.07)`, display: 'grid', placeItems: 'center', color: A.accentText, flexShrink: 0 }}>
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="3" width="14" height="10" rx="2"/><path d="M5 13v-2M8 13v-2M11 13v-2"/></svg>
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -2078,7 +2144,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
               <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 6 }}>Connection type</div>
               <div role="radiogroup" aria-label="Connection type" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 {[['ssh','SSH (port 22)','Encrypted · recommended'],['api-ssl','API-SSL (8729)','Encrypted · needs a certificate on the router'],['api','RouterOS API (8728)','Not encrypted · password visible on the network'],['mac','MAC address','Works without an IP address · same network only']].map(([v, label, sub]) => (
-                  <div key={v} role="radio" aria-checked={connType === v} tabIndex={0} onClick={() => setConnType(v)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setConnType(v); } }} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(59,130,246,0.1)' : 'transparent' }}>
+                  <div key={v} role="radio" aria-checked={connType === v} tabIndex={0} onClick={() => setConnType(v)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setConnType(v); } }} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(var(--accent-rgb),0.1)' : 'transparent' }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: connType === v ? 'var(--accent-text)' : A.text }}>{label}</div>
                     <div style={{ fontSize: 10.5, color: v === 'api' ? 'var(--warn-text)' : A.textFaint, marginTop: 2 }}>{sub}</div>
                   </div>
@@ -2231,7 +2297,7 @@ const OneClickActions = ({ sessionId }) => {
           return (
             <div key={a.id} {...press(() => !isBusy && handleAction(a))} style={{
               display: 'flex', alignItems: 'center', gap: 10, padding: '10px 11px',
-              background: isActive ? 'rgba(59,130,246,0.10)' : A.surface,
+              background: isActive ? 'rgba(var(--accent-rgb),0.10)' : A.surface,
               border: `1px solid ${isActive ? A.accent : A.border}`,
               borderRadius: 9, cursor: isBusy ? 'wait' : 'pointer', opacity: isBusy ? 0.7 : 1, transition: 'all 0.15s',
             }}>
@@ -2340,6 +2406,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
   const [loading,     setLoading]     = React.useState(true);
   const [refreshing,  setRefreshing]  = React.useState(false);
   const [timeRange,   setTimeRange]   = React.useState('5m');
+  const [hidden] = usePref('homeHidden', []), shows = (id) => !hidden.includes(id);
   const alertCtx = React.useContext(AlertCtx);
   const alertStateCache = React.useRef(new Map());
 
@@ -2425,7 +2492,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
       {/* ── Grid ── */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
         {!setupHidden && onNavigate && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '14px 16px', marginBottom: 14, borderRadius: 12, border: '1px solid rgba(59,130,246,0.3)', background: 'rgba(59,130,246,0.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '14px 16px', marginBottom: 14, borderRadius: 12, border: '1px solid rgba(var(--accent-rgb),0.3)', background: 'rgba(var(--accent-rgb),0.08)' }}>
             <div style={{ flex: '1 1 240px', minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 600 }}>New router, or not sure it's set up right?</div>
               <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 2 }}>Quick Setup walks you through internet, home network and security in about 2 minutes. Plain language, nothing changes until you confirm.</div>
@@ -2436,10 +2503,10 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
         )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 14 }}>
 
-          <HealthCard sessionId={sessionId} onNavigate={onNavigate} />
+          {shows('health') && <HealthCard sessionId={sessionId} onNavigate={onNavigate} />}
 
           {/* ── KPI cards ── */}
-          {[
+          {shows('numbers') && [
             { label: 'CPU load',      plain: 'processor',   val: stats?.cpu    || 0,  unit: '%',  trend: stats?.cpuHistory    || traffic.rx, tone: cpuTone,  detail: null },
             { label: 'Memory',        plain: 'ram in use',  val: stats?.memory || 0,  unit: '%',  trend: stats?.memoryHistory || null,        tone: memTone,  detail: stats?.memoryDetail || null },
             { label: 'Storage',       plain: 'flash',       val: stats?.storage|| 0,  unit: '%',  trend: null,       tone: diskTone, detail: stats?.storageDetail || null },
@@ -2467,7 +2534,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
           })}
 
           {/* ── Traffic chart (span 2) ── */}
-          <ACard pad={0} style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column' }}>
+          {shows('traffic') && <ACard pad={0} style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px 8px' }}>
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>Internet traffic</div>
@@ -2499,16 +2566,16 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
             <div style={{ flex: 1, padding: '4px 12px 12px', minHeight: 120 }}>
               <svg width="100%" height="120" viewBox="0 0 480 120" preserveAspectRatio="none" style={{ display: 'block' }}>
                 {[0,1,2,3].map(i => <line key={i} x1="0" x2="480" y1={i*30+5} y2={i*30+5} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />)}
-                <path d={pathFromValues(traffic.rx, 480, 120, true)}  fill="rgba(59,130,246,0.18)" />
+                <path d={pathFromValues(traffic.rx, 480, 120, true)}  fill="rgba(var(--accent-rgb),0.18)" />
                 <path d={pathFromValues(traffic.rx, 480, 120, false)} fill="none" stroke={A.accent} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                 <path d={pathFromValues(traffic.tx, 480, 120, true)}  fill="rgba(167,139,250,0.10)" />
                 <path d={pathFromValues(traffic.tx, 480, 120, false)} fill="none" stroke="var(--tx)" strokeWidth="1.4" strokeDasharray="4 3" strokeLinecap="round" />
               </svg>
             </div>
-          </ACard>
+          </ACard>}
 
           {/* ── WAN status (span 2) ── */}
-          <ACard pad={0} style={{ gridColumn: 'span 2' }}>
+          {shows('lines') && <ACard pad={0} style={{ gridColumn: 'span 2' }}>
             <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 10px' }}>
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>WAN & load balance</div>
@@ -2523,7 +2590,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                 <div style={{ color: A.textFaint, fontSize: 12, padding: '8px 0', textAlign: 'center' }}>No WAN links</div>
               ) : wans.map((w, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 9 }}>
-                  <div style={{ width: 26, height: 26, borderRadius: 7, display: 'grid', placeItems: 'center', background: w.status === 'down' ? 'rgba(239,68,68,0.10)' : 'rgba(59,130,246,0.10)', color: w.status === 'down' ? A.badText : A.accentText, flexShrink: 0 }}>
+                  <div style={{ width: 26, height: 26, borderRadius: 7, display: 'grid', placeItems: 'center', background: w.status === 'down' ? 'rgba(239,68,68,0.10)' : 'rgba(var(--accent-rgb),0.10)', color: w.status === 'down' ? A.badText : A.accentText, flexShrink: 0 }}>
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c-2 3-2 7 0 12M8 2c2 3 2 7 0 12"/></svg>
                   </div>
                   <div style={{ minWidth: 100 }}>
@@ -2538,13 +2605,13 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                 </div>
               ))}
             </div>
-          </ACard>
+          </ACard>}
 
           {/* ── One-click actions (span 2) ── */}
-          <OneClickActions sessionId={sessionId} />
+          {shows('actions') && <OneClickActions sessionId={sessionId} />}
 
           {/* ── Top talkers (span 2) ── */}
-          <ACard style={{ gridColumn: 'span 2' }}>
+          {shows('talkers') && <ACard style={{ gridColumn: 'span 2' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>Most active devices</div>
@@ -2572,7 +2639,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                 </div>
               ))}
             </div>
-          </ACard>
+          </ACard>}
 
         </div>
       </div>
@@ -2648,7 +2715,7 @@ const InterfacesScreen = ({ sessionId }) => {
                 <ARow labels={['', 'Name', 'Status', 'Role / Comment', 'MTU', 'MAC', 'RX', 'TX']} key={i} {...press(() => setSelected(isActive ? null : i), { 'aria-expanded': isActive })} style={{
                   display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px',
                   padding: '10px 16px', borderBottom: i < interfaces.length - 1 ? `1px solid ${A.border}` : 'none',
-                  background: isActive ? 'rgba(59,130,246,0.08)' : i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent',
+                  background: isActive ? 'rgba(var(--accent-rgb),0.08)' : i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent',
                   cursor: 'pointer', alignItems: 'center', transition: 'background 0.1s',
                 }}>
                   <div style={{ width: 8, height: 8, borderRadius: 999, background: up ? A.good : 'rgba(var(--ink),0.15)', boxShadow: up ? `0 0 6px ${A.good}` : 'none' }} />
@@ -2901,7 +2968,7 @@ const WANScreen = ({ sessionId }) => {
               const cfg      = wanConfig[wan.name] || { selected: false, weight: 1 };
               const selected = cfg.selected;
               return (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: i < wans.length - 1 ? `1px solid ${A.border}` : 'none', background: selected ? 'rgba(59,130,246,0.04)' : up ? 'transparent' : 'rgba(239,68,68,0.03)', cursor: 'pointer' }}
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: i < wans.length - 1 ? `1px solid ${A.border}` : 'none', background: selected ? 'rgba(var(--accent-rgb),0.04)' : up ? 'transparent' : 'rgba(239,68,68,0.03)', cursor: 'pointer' }}
                   {...press(() => toggleWanSelected(wan.name), { role: 'checkbox', 'aria-checked': !!selected, 'aria-label': wan.comment || wan.name })}>
                   {/* checkbox */}
                   <div style={{ width: 16, height: 16, borderRadius: 3, border: `2px solid ${selected ? A.accent : 'rgba(var(--ink),0.25)'}`, background: selected ? A.accent : 'transparent', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s' }}>
@@ -3796,7 +3863,7 @@ const GuestScreen = ({ sessionId }) => {
               return (
                 <button key={c.name} disabled={!c.usable} onClick={() => choose(c.name)} aria-pressed={sel}
                   style={{ textAlign: 'left', padding: 12, borderRadius: 10, cursor: c.usable ? 'pointer' : 'not-allowed', opacity: c.usable ? 1 : 0.5,
-                    background: sel ? 'rgba(59,130,246,0.12)' : A.surface, border: `1px solid ${sel ? A.accent : A.border}`, color: A.text }}>
+                    background: sel ? 'rgba(var(--accent-rgb),0.12)' : A.surface, border: `1px solid ${sel ? A.accent : A.border}`, color: A.text }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ width: 8, height: 8, borderRadius: 999, background: c.running ? A.good : A.textFaint }} />
                     <span style={{ fontSize: 13.5, fontWeight: 600 }}>{c.name}</span>
@@ -4067,7 +4134,7 @@ const WirelessScreen = ({ sessionId }) => {
             {wireless.map((ssid, i) => (
               <div key={i} {...press(() => setSelectedSsid(selectedSsid === i ? null : i), { 'aria-expanded': selectedSsid === i })} style={{
                 padding: '11px 14px', borderBottom: i < wireless.length - 1 ? `1px solid ${A.border}` : 'none',
-                cursor: 'pointer', background: selectedSsid === i ? 'rgba(59,130,246,0.08)' : 'transparent', transition: 'background 0.1s',
+                cursor: 'pointer', background: selectedSsid === i ? 'rgba(var(--accent-rgb),0.08)' : 'transparent', transition: 'background 0.1s',
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>{ssid.name || ssid.ssid || '—'}</span>
@@ -4490,7 +4557,7 @@ const VpnScreen = ({ sessionId }) => {
           {VPN_PROTOCOLS_META.map(proto => {
             const st = protoStats[proto.id] || {};
             return (
-              <ACard key={proto.id} pad={16} style={{ cursor: 'pointer', border: `1px solid ${activeProto === proto.id ? A.accent : A.border}`, background: activeProto === proto.id ? 'rgba(59,130,246,0.06)' : A.surface }} {...press(() => { setActiveProto(proto.id); setAddMsg(''); setServerMsg(''); }, { 'aria-pressed': activeProto === proto.id })}>
+              <ACard key={proto.id} pad={16} style={{ cursor: 'pointer', border: `1px solid ${activeProto === proto.id ? A.accent : A.border}`, background: activeProto === proto.id ? 'rgba(var(--accent-rgb),0.06)' : A.surface }} {...press(() => { setActiveProto(proto.id); setAddMsg(''); setServerMsg(''); }, { 'aria-pressed': activeProto === proto.id })}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: A.text }}>{proto.label}</span>
                   <APill tone={st.enabled ? 'good' : 'dim'}>{st.enabled ? 'active' : 'off'}</APill>
@@ -5425,7 +5492,7 @@ const AutomationScreen = ({ sessionId }) => {
     setTimeout(() => setCMsg(keepError), 3000);
   };
 
-  const toneBg = { good: 'rgba(34,197,94,0.08)', accent: 'rgba(59,130,246,0.08)', warn: 'rgba(245,158,11,0.08)', bad: 'rgba(239,68,68,0.08)', dim: 'rgba(var(--ink),0.03)' };
+  const toneBg = { good: 'rgba(34,197,94,0.08)', accent: 'rgba(var(--accent-rgb),0.08)', warn: 'rgba(245,158,11,0.08)', bad: 'rgba(239,68,68,0.08)', dim: 'rgba(var(--ink),0.03)' };
   const toneColor = { good: A.good, accent: A.accent, warn: A.warn, bad: A.bad, dim: A.textDim };
 
   return (
@@ -5986,7 +6053,7 @@ const AccessControlScreen = ({ sessionId }) => {
               </button>
             )}
             <button onClick={handleApply} disabled={applying || !canApply}
-              style={{ padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', background: !canApply ? 'rgba(59,130,246,0.2)' : A.accent, color: '#fff', cursor: !canApply ? 'not-allowed' : 'pointer', opacity: applying ? 0.7 : 1 }}>
+              style={{ padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', background: !canApply ? 'rgba(var(--accent-rgb),0.2)' : A.accent, color: '#fff', cursor: !canApply ? 'not-allowed' : 'pointer', opacity: applying ? 0.7 : 1 }}>
               {applying ? 'Applying…' : isActive ? 'Re-apply' : 'Apply Rules'}
             </button>
           </div>
@@ -6026,7 +6093,7 @@ const AccessControlScreen = ({ sessionId }) => {
               const on = selPorts.includes(p.port);
               return (
                 <div key={p.port} {...press(() => togglePort(p.port), { role: 'checkbox', 'aria-checked': on })}
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: on ? 'rgba(59,130,246,0.1)' : 'rgba(var(--ink),0.02)', border: `1px solid ${on ? A.accent : A.border}` }}>
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: on ? 'rgba(var(--accent-rgb),0.1)' : 'rgba(var(--ink),0.02)', border: `1px solid ${on ? A.accent : A.border}` }}>
                   <div style={{ width: 16, height: 16, borderRadius: 4, background: on ? A.accent : 'transparent', border: `2px solid ${on ? A.accent : A.border}`, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
                     {on && <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5l2.5 2.5L8 2.5" stroke="#fff" strokeWidth="1.5" fill="none" strokeLinecap="round"/></svg>}
                   </div>
@@ -6043,7 +6110,7 @@ const AccessControlScreen = ({ sessionId }) => {
           {/* Brute force toggle */}
           <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${A.border}` }}>
             <div {...press(() => setBruteForce(v => !v), { role: 'switch', 'aria-checked': bruteForce })}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: bruteForce ? 'rgba(59,130,246,0.1)' : 'rgba(var(--ink),0.02)', border: `1px solid ${bruteForce ? A.accent : A.border}` }}>
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: bruteForce ? 'rgba(var(--accent-rgb),0.1)' : 'rgba(var(--ink),0.02)', border: `1px solid ${bruteForce ? A.accent : A.border}` }}>
               <div style={{ width: 32, height: 18, borderRadius: 999, background: bruteForce ? A.accent : 'rgba(var(--ink),0.1)', position: 'relative', flexShrink: 0 }}>
                 <div style={{ width: 14, height: 14, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: bruteForce ? 16 : 2, transition: 'left 0.2s' }} />
               </div>
@@ -6287,7 +6354,7 @@ const TerminalScreen = ({ sessionId }) => {
     const cur = { id, command, first: first || id, viaSocket: false, remembered: !!confirmToken };
     runRef.current = cur;
     setRunning({ id, stream: false });
-    if (API.wsManager && API.wsManager.send({ action: 'terminal-run', id, command, confirm: confirmToken, safeUndo: Prefs.get('safeUndo', true) })) { cur.viaSocket = true; return; }
+    if (API.wsManager && API.wsManager.send({ action: 'terminal-run', id, command, confirm: confirmToken, safeUndo: Prefs.get('safeUndo', true) && Prefs.get('undoMinutes', 5) })) { cur.viaSocket = true; return; }
     try {
       const r = await API.call(sessionId, '/api/terminal/exec', { method: 'POST', body: JSON.stringify({ command, confirm: confirmToken }) });
       onEvent({ id, event: 'start', secret: r.secret });
@@ -6433,7 +6500,7 @@ const TerminalScreen = ({ sessionId }) => {
                 {suggest.empty && <div style={{ fontSize: 12, color: '#94A3B8', padding: '4px 8px' }}>No suggestions here. You can still type the command.</div>}
                 {suggest.items.map((it, i) => (
                   <div key={it.type + it.text} role="option" aria-selected={i === suggest.active} ref={el => { if (el && i === suggest.active) el.scrollIntoView({ block: 'nearest' }); }} onMouseDown={e => { e.preventDefault(); accept(it); }}
-                    style={{ display: 'flex', gap: 12, padding: '4px 8px', borderRadius: 6, cursor: 'pointer', background: i === suggest.active ? 'rgba(59,130,246,0.3)' : 'transparent' }}>
+                    style={{ display: 'flex', gap: 12, padding: '4px 8px', borderRadius: 6, cursor: 'pointer', background: i === suggest.active ? 'rgba(var(--accent-rgb),0.3)' : 'transparent' }}>
                     <span style={{ ...mono, color: '#F8FAFC', flex: '0 0 24ch', maxWidth: '45%', overflowWrap: 'anywhere' }}>{it.text}</span>
                     <span style={{ fontSize: 12, color: '#CBD5E1', minWidth: 0 }}>{it.desc}{it.note ? ` (${it.note})` : ''}</span>
                   </div>
@@ -6648,129 +6715,122 @@ const CommandsPeek = ({ sessionId, onOpen }) => {
 };
 
 // ========== USERS SCREEN ==========
-
+// The logins of the router (/user) and their groups, in plain words, and what each may change here.
+const GROUP_TEXT = { full: ['Everything', 'Changes everything and manages the logins'], write: ['Change settings', 'Changes settings, but no logins'], read: ['Only look', 'Sees the settings and changes nothing'] };
+const RIGHT_TEXT = {
+  read: 'See the settings', write: 'Change the settings', policy: 'Manage logins and groups', test: 'Ping, traceroute and other tests', reboot: 'Restart the router', sensitive: 'See passwords and keys', password: 'Change the own password',
+  ssh: 'Log in with SSH (XploBox uses this)', winbox: 'Log in with WinBox', api: 'Log in with the API', 'rest-api': 'Log in with the REST API', web: 'Log in with WebFig', local: 'Log in at the router itself', telnet: 'Log in with Telnet', ftp: 'Copy files', romon: 'Log in through another router (RoMON)', sniff: 'Look into the traffic', tikapp: 'Use the MikroTik phone app', dude: 'Use The Dude',
+};
+const LoginForm = ({ user, groups, me, busy, onClose, onSave }) => {
+  const [f, setF] = React.useState(user ? { group: user.group, address: user.address || '', comment: user.comment || '', kind: !user.areas ? 'all' : user.areas.length ? 'some' : 'look', areas: user.areas || [] } : { name: '', password: '', group: 'read', address: '', comment: '', kind: 'all', areas: ['devices', 'blocking'] });
+  const g = groups.find(x => x.name === f.group), manages = f.group === 'full' || !!(g && g.manages), looks = !!g && !g.rights.includes('write'), put = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const ready = user || (f.name.trim() && f.password.length >= 8), pick = f.kind === 'some' && !f.areas.length && !manages && !looks;
+  const save = () => { if (ready && !pick) onSave({ ...(user ? { name: user.name } : { name: f.name.trim(), password: f.password }), group: f.group, address: f.address.trim(), comment: f.comment.trim(), areas: manages || looks || f.kind === 'all' ? null : f.kind === 'look' ? [] : f.areas }); };
+  return (
+    <AModal width={520} title={user ? 'Change a login' : 'New login'} sub={user ? <span translate="no">{user.name}</span> : 'For WinBox, XploBox and the terminal of the router'} onClose={onClose} onSubmit={save} footer={<><ABtn kind="secondary" type="button" onClick={onClose}>Cancel</ABtn><ABtn kind="primary" type="submit" disabled={busy || !ready || pick}>{busy ? 'Saving…' : user ? 'Save' : 'Add login'}</ABtn></>}>
+      {!user && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0 14px' }}>
+        <AInput label="Name" value={f.name} onChange={put('name')} autoFocus autoComplete="off" spellCheck={false} maxLength={60} />
+        <AInput label="Password (at least 8 characters)" type="password" value={f.password} onChange={put('password')} autoComplete="new-password" />
+      </div>}
+      <label style={{ display: 'block', marginBottom: 14 }}><span style={{ display: 'block', fontSize: 12, fontWeight: 500, marginBottom: 6 }}>What it may do on the router</span>
+        <ASelect value={f.group} onChange={put('group')} disabled={!!user && user.name === me}>{groups.map(x => <option key={x.name} value={x.name}>{GROUP_TEXT[x.name] ? `${GROUP_TEXT[x.name][0]} (${x.name})` : x.name}</option>)}</ASelect>
+        <span style={{ display: 'block', fontSize: 12, color: A.textDim, marginTop: 6 }}>{user && user.name === me ? 'XploBox uses this login now, so its group stays.' : GROUP_TEXT[f.group] ? GROUP_TEXT[f.group][1] : g ? g.rights.map(r => I18n.t(RIGHT_TEXT[r] || r)).join(', ') : ''}</span>
+      </label>
+      {!looks && <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px', minWidth: 0 }}>
+        <legend style={{ fontSize: 12, fontWeight: 500, marginBottom: 8 }}>What it may change with XploBox</legend>
+        {manages ? <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5 }}>Everything. A login that manages the logins can't be limited: it could lift the limit itself.</div> : <>
+          <ATabs label="What it may change with XploBox" options={[['all', 'Everything'], ['some', 'Only some things'], ['look', 'Nothing, only look']]} value={f.kind} onChange={kind => setF({ ...f, kind })} />
+          {f.kind === 'some' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '2px 12px', marginTop: 10 }}>
+            {Object.entries(AREA_NAMES).map(([id, [name, about]]) => <label key={id} style={{ display: 'flex', gap: 9, alignItems: 'flex-start', padding: '7px 0', cursor: 'pointer' }}><input type="checkbox" checked={f.areas.includes(id)} onChange={() => setF({ ...f, areas: flip(f.areas, id) })} style={{ width: 16, height: 16, marginTop: 1, accentColor: 'var(--accent)' }} /><span><span style={{ display: 'block', fontSize: 12.5 }}>{name}</span><span style={{ display: 'block', fontSize: 11.5, color: A.textDim, lineHeight: 1.4 }}>{about}</span></span></label>)}
+          </div>}
+          {f.kind !== 'all' && <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, marginTop: 8 }}>XploBox keeps to this on every computer. WinBox does not: there the group on the router decides.</div>}
+        </>}
+      </fieldset>}
+      <AInput label="Only from these addresses (empty: from everywhere)" value={f.address} onChange={put('address')} placeholder="192.168.88.0/24" spellCheck={false} />
+      <AInput label="Note (optional)" value={f.comment} onChange={put('comment')} maxLength={150} style={{ marginBottom: 0 }} />
+    </AModal>
+  );
+};
+const GroupForm = ({ group, all, busy, onClose, onSave }) => {
+  const [name, setName] = React.useState(group ? group.name : ''), [rights, setRights] = React.useState(group ? group.rights : ['read', 'ssh', 'winbox', 'test'].filter(r => all.includes(r)));
+  const order = [...Object.keys(RIGHT_TEXT).filter(r => all.includes(r)), ...all.filter(r => !RIGHT_TEXT[r])];
+  return (
+    <AModal width={520} title={group ? 'Change a group' : 'New group'} sub={group ? <span translate="no">{group.name}</span> : 'Rights on the router, for WinBox as well'} onClose={onClose} onSubmit={() => { if (name.trim() && rights.length) onSave({ name: name.trim(), rights }); }}
+      footer={<><ABtn kind="secondary" type="button" onClick={onClose}>Cancel</ABtn><ABtn kind="primary" type="submit" disabled={busy || !name.trim() || !rights.length}>{busy ? 'Saving…' : group ? 'Save' : 'Add group'}</ABtn></>}>
+      {!group && <AInput label="Name" value={name} onChange={e => setName(e.target.value)} autoFocus spellCheck={false} maxLength={40} />}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0 12px' }}>
+        {order.map(r => <label key={r} style={{ display: 'flex', gap: 9, alignItems: 'center', padding: '7px 0', cursor: 'pointer', fontSize: 12.5 }}><input type="checkbox" checked={rights.includes(r)} onChange={() => setRights(flip(rights, r))} style={{ width: 16, height: 16, flexShrink: 0, accentColor: 'var(--accent)' }} /><span>{RIGHT_TEXT[r] || r}</span></label>)}
+      </div>
+      {!rights.includes('ssh') && !rights.includes('api') && <div style={{ marginTop: 10 }}><AAlert tone="warn">Without SSH or API these logins can't use XploBox.</AAlert></div>}
+    </AModal>
+  );
+};
 const UsersScreen = ({ sessionId }) => {
-  const [users, setUsers]       = React.useState([]);
-  const [loading, setLoading]   = React.useState(true);
-  const [showAdd, setShowAdd]   = React.useState(false);
-  const [uName, setUName]       = React.useState('');
-  const [uPass, setUPass]       = React.useState('');
-  const [uGroup, setUGroup]     = React.useState('read');
-  const [uComment, setUComment] = React.useState('');
-  const [addMsg, setAddMsg]     = React.useState('');
-
-  const load = React.useCallback(async () => {
-    try { const d = await API.getUsers(sessionId); setUsers(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('users', e); }
-    setLoading(false);
-  }, [sessionId]);
-
-  React.useEffect(() => {
-    if (!sessionId) return;
-    load();
-  }, [sessionId, load]);
-
-  const handleAdd = async () => {
-    if (!uName.trim() || !uPass.trim()) { setAddMsg('Username and password required'); return; }
-    setAddMsg('Adding…');
-    try {
-      await API.addUser(sessionId, uName.trim(), uPass, uGroup, uComment);
-      setAddMsg('✓ User added');
-      setUName(''); setUPass(''); setUComment(''); setShowAdd(false);
-      await load();
-    } catch (e) { setAddMsg('✗ ' + e.message); }
-    setTimeout(() => setAddMsg(keepError), 3000);
-  };
-
-  const handleRemove = async (name) => {
-    try { await API.removeUser(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
-  };
-
   const { router } = React.useContext(AuthCtx), me = router?.username;
-  const [pwOf, setPwOf] = React.useState(null);  // { name, a, b, busy }
-  const savePw = async () => {
-    setPwOf({ ...pwOf, busy: true });
-    try { await API.setUserPassword(sessionId, pwOf.name, pwOf.a); UI.toast(`The password of ${pwOf.name} is changed.`, 'good'); setPwOf(null); }
-    catch (e) { UI.toast(e.message, 'bad'); setPwOf(x => x && { ...x, busy: false }); }
+  const [users, setUsers] = React.useState(null), [groups, setGroups] = React.useState({ all: [], groups: [] }), [tab, setTab] = React.useState('logins'), [form, setForm] = React.useState(null), [busy, setBusy] = React.useState(''), [error, setError] = React.useState('');
+  const load = React.useCallback(async () => {
+    const [u, g] = await Promise.allSettled([API.getUsers(sessionId), API.call(sessionId, '/api/users/groups')]);
+    setUsers(old => (u.status === 'fulfilled' && Array.isArray(u.value) ? u.value : old || [])); if (g.status === 'fulfilled') setGroups(g.value);
+    const bad = [u, g].find(x => x.status === 'rejected'); setError(bad ? bad.reason.message : '');
+  }, [sessionId]);
+  React.useEffect(() => { load(); }, [load]);
+  const act = async (key, path, body, done) => {
+    setBusy(key);
+    try { await API.call(sessionId, path, { method: 'POST', body: JSON.stringify(body) }); setForm(null); if (done) UI.toast(done, 'good'); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
+    setBusy('');
   };
-
-  if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
-
+  const savePw = async () => {
+    setBusy('pw');
+    try { await API.setUserPassword(sessionId, form.name, form.a); UI.toast(`The password of ${form.name} is changed.`, 'good'); setForm(null); } catch (e) { UI.toast(e.message, 'bad'); }
+    setBusy('');
+  };
+  if (!users) return <div style={{ flex: 1, padding: 20 }}><ASkeleton /></div>;
+  const small = { padding: '5px 11px', fontSize: 12 };
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Users · Access</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Who can log in to the router. /user</div>
-        </div>
-        <ABtn kind="primary" onClick={() => { setShowAdd(true); setPwOf(null); setAddMsg(''); }}>+ Add user</ABtn>
-      </div>
-
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
-          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '150px 100px 130px 1fr 210px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
-            <span>Username</span><span>Group</span><span>Last login</span><span>Comment</span><span>Action</span>
-          </div>
-          <div style={{ flex: 1, overflow: 'auto' }}>
-            {users.length === 0 ? (
-              <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No users found</div>
-            ) : users.map((u, i) => (
-              <ARow labels={['Username', 'Group', 'Last login', 'Comment', 'Action']} key={u.name} style={{
-                display: 'grid', gridTemplateColumns: '150px 100px 130px 1fr 210px',
-                padding: '11px 16px', borderBottom: i < users.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
-              }}>
-                <span style={{ fontSize: 12, fontWeight: 500, fontFamily: A.mono, color: u.disabled ? A.textFaint : A.text }}>{u.name}{u.name === me && <span style={{ color: A.textFaint, fontFamily: A.ui, fontWeight: 400 }}> (you)</span>}</span>
-                <APill tone={u.group === 'full' ? 'bad' : u.group === 'write' ? 'warn' : 'dim'}>{u.group}</APill>
-                <span style={{ fontSize: 10.5, fontFamily: A.mono, color: A.textFaint }}>{u.lastLogin || 'never'}</span>
-                <span style={{ fontSize: 11, color: A.textDim }}>{u.comment || '—'}</span>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <ABtn kind="secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => { setShowAdd(false); setPwOf({ name: u.name, a: '', b: '' }); }}>New password</ABtn>
-                  {u.name !== me && <ABtn kind="danger" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => handleRemove(u.name)}>Remove</ABtn>}
+      <AHead title="Logins and rights" sub="Who can log in to the router, and what each login may do." right={<><ATabs label="Logins or groups" options={[['logins', 'Logins'], ['groups', 'Groups']]} value={tab} onChange={setTab} />{tab === 'logins' ? <ABtn kind="primary" onClick={() => setForm({ kind: 'user' })}>+ Add login</ABtn> : <ABtn kind="primary" onClick={() => setForm({ kind: 'group' })}>+ Add group</ABtn>}</>} />
+      <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px' }}>
+        {error && <AAlert>{error}</AAlert>}
+        <ACard pad={0} style={{ overflow: 'hidden', maxWidth: 980 }}>
+          {tab === 'logins' && (users.length === 0 ? <div style={{ padding: 28, textAlign: 'center', color: A.textDim, fontSize: 12.5 }}>No logins found</div> : users.map((u, i) => (
+            <div key={u.name} data-login={u.name} style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '13px 16px', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+              <div aria-hidden="true" style={{ width: 34, height: 34, borderRadius: 999, background: u.disabled ? 'rgba(var(--ink),0.08)' : A.accentSoft, color: u.disabled ? A.textDim : A.accentText, display: 'grid', placeItems: 'center', fontSize: 13.5, fontWeight: 600, flexShrink: 0 }} translate="no">{(u.name[0] || '?').toUpperCase()}</div>
+              <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13.5, fontWeight: 600 }}><span translate="no" style={{ overflowWrap: 'anywhere' }}>{u.name}</span>{u.name === me && <APill tone="accent">You</APill>}{u.disabled && <APill tone="warn">Off</APill>}</div>
+                <div style={{ fontSize: 12, color: A.textDim, marginTop: 3, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+                  <span>{GROUP_TEXT[u.group] ? GROUP_TEXT[u.group][0] : u.group}</span>
+                  {u.areas && <>{' · '}<span>{u.areas.length ? 'with XploBox only:' : 'with XploBox only looking'}</span>{u.areas.length ? ` ${u.areas.map(a => I18n.t(AREA_NAMES[a][0])).join(', ')}` : ''}</>}
+                  {u.address && <>{' · '}<span>only from</span>{' '}<span translate="no" dir="ltr">{u.address}</span></>}
                 </div>
-              </ARow>
-            ))}
-          </div>
-        </div>
-
-        {pwOf && (
-          <div style={{ width: 272, flexShrink: 0, marginLeft: 12 }}>
-            <ACard pad={16}>
-              <form onSubmit={e => { e.preventDefault(); savePw(); }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>New password for {pwOf.name}</div>
-                <AInput label="New password" type="password" autoComplete="new-password" value={pwOf.a} onChange={e => setPwOf({ ...pwOf, a: e.target.value })} autoFocus />
-                <AInput label="New password again" type="password" autoComplete="new-password" value={pwOf.b} onChange={e => setPwOf({ ...pwOf, b: e.target.value })} />
-                <div style={{ fontSize: 11.5, color: A.textMuted, lineHeight: 1.5, marginBottom: 12 }}>{pwOf.a.length < 8 ? 'At least 8 characters.' : pwOf.a !== pwOf.b ? 'The two passwords differ.' : pwOf.name === me ? 'You use this account now. Remember the new password for WinBox and for your next login here.' : 'Tell it to the person who uses this account.'}</div>
-                <div style={{ display: 'flex', gap: 8 }}><ABtn kind="secondary" type="button" onClick={() => setPwOf(null)}>Cancel</ABtn><ABtn kind="primary" type="submit" full disabled={pwOf.busy || pwOf.a.length < 8 || pwOf.a !== pwOf.b}>{pwOf.busy ? 'Saving…' : 'Change password'}</ABtn></div>
-              </form>
-            </ACard>
-          </div>
-        )}
-        {showAdd && (
-          <div style={{ width: 272, flexShrink: 0, marginLeft: 12 }}>
-            <ACard pad={16}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>Add user</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <ALabeledField label="Username" sub="alphanumeric + . - _" value={uName} onChange={e => setUName(e.target.value)} mono />
-                <ALabeledField label="Password" sub="at least 8 characters" value={uPass} onChange={e => setUPass(e.target.value)} type="password" />
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 6 }}>Access group</div>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    {['read','write','full'].map(g => (
-                      <button key={g} onClick={() => setUGroup(g)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${uGroup === g ? A.accent : A.border}`, background: uGroup === g ? A.accentSoft : 'transparent', color: uGroup === g ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{g}</button>
-                    ))}
-                  </div>
-                </div>
-                <ALabeledField label="Comment" sub="optional note" value={uComment} onChange={e => setUComment(e.target.value)} />
-                {addMsg && <div style={{ fontSize: 11, color: msgTone(addMsg) }}>{addMsg}</div>}
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <ABtn kind="secondary" onClick={() => setShowAdd(false)}>Cancel</ABtn>
-                  <ABtn kind="primary" onClick={handleAdd} full>Add</ABtn>
-                </div>
+                <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 2, overflowWrap: 'anywhere' }}><span>{u.lastLogin ? 'Last login' : 'Never logged in'}</span>{u.lastLogin && <span translate="no"> {u.lastLogin}</span>}{u.comment && <span translate="no"> · {u.comment}</span>}</div>
               </div>
-            </ACard>
-          </div>
-        )}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <ABtn kind="secondary" style={small} disabled={!!busy} onClick={() => setForm({ kind: 'user', user: u })}>Change</ABtn>
+                <ABtn kind="secondary" style={small} disabled={!!busy} onClick={() => setForm({ kind: 'pw', name: u.name, a: '', b: '' })}>New password</ABtn>
+                {u.name !== me && <ABtn kind="secondary" style={small} disabled={!!busy} onClick={() => act(`off ${u.name}`, '/api/users/set', { name: u.name, disabled: !u.disabled })}>{u.disabled ? 'Switch on' : 'Switch off'}</ABtn>}
+                {u.name !== me && <ABtn kind="danger" style={small} disabled={!!busy} onClick={() => act(`del ${u.name}`, '/api/users/remove', { name: u.name }, `${u.name} is removed.`)}>Remove</ABtn>}
+              </div>
+            </div>
+          )))}
+          {tab === 'groups' && groups.groups.map((g, i) => (
+            <div key={g.name} data-group={g.name} style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '13px 16px', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+              <div style={{ flex: '1 1 300px', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13.5, fontWeight: 600 }}><span translate="no">{g.name}</span>{g.builtIn && <APill>Part of RouterOS</APill>}</div>
+                <div style={{ fontSize: 12, color: A.textDim, marginTop: 3, lineHeight: 1.5 }}>{GROUP_TEXT[g.name] ? GROUP_TEXT[g.name][1] : g.rights.map(r => I18n.t(RIGHT_TEXT[r] || r)).join(', ')}</div>
+                <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 2 }}><span>{g.users.length ? 'Logins:' : 'No login uses it'}</span>{g.users.length > 0 && <span translate="no"> {g.users.join(', ')}</span>}</div>
+              </div>
+              {!g.builtIn && <div style={{ display: 'flex', gap: 6 }}><ABtn kind="secondary" style={small} disabled={!!busy} onClick={() => setForm({ kind: 'group', group: g })}>Change</ABtn><ABtn kind="danger" style={small} disabled={!!busy || g.users.length > 0} title={g.users.length ? 'Give its logins another group first' : undefined} onClick={() => act(`group ${g.name}`, '/api/users/groups/remove', { name: g.name })}>Remove</ABtn></div>}
+            </div>
+          ))}
+        </ACard>
       </div>
+      {form && form.kind === 'user' && <LoginForm user={form.user} groups={groups.groups} me={me} busy={!!busy} onClose={() => setForm(null)} onSave={b => act('save', form.user ? '/api/users/set' : '/api/users/add', b, form.user ? '' : 'The login is added.')} />}
+      {form && form.kind === 'group' && <GroupForm group={form.group} all={groups.all} busy={!!busy} onClose={() => setForm(null)} onSave={b => act('save', '/api/users/groups/save', b)} />}
+      {form && form.kind === 'pw' && <AModal title={`New password for ${form.name}`} onClose={() => setForm(null)} onSubmit={() => { if (form.a.length >= 8 && form.a === form.b) savePw(); }} footer={<><ABtn kind="secondary" type="button" onClick={() => setForm(null)}>Cancel</ABtn><ABtn kind="primary" type="submit" disabled={!!busy || form.a.length < 8 || form.a !== form.b}>{busy ? 'Saving…' : 'Change password'}</ABtn></>}>
+        <AInput label="New password" type="password" autoComplete="new-password" value={form.a} onChange={e => setForm({ ...form, a: e.target.value })} autoFocus />
+        <AInput label="New password again" type="password" autoComplete="new-password" value={form.b} onChange={e => setForm({ ...form, b: e.target.value })} />
+        <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5 }}>{form.a.length < 8 ? 'At least 8 characters.' : form.a !== form.b ? 'The two passwords differ.' : form.name === me ? 'You use this account now. Remember the new password for WinBox and for your next login here.' : 'Tell it to the person who uses this account.'}</div>
+      </AModal>}
     </div>
   );
 };
@@ -7124,13 +7184,16 @@ const AiSettings = ({ sessionId }) => {
 };
 
 const SETTINGS_NAV = [
-  { id: 'general',    label: 'General',    sub: 'Start screen · safety', icon: 'M8 5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1.5 14s-.5-4 6.5-4 6.5 4 6.5 4' },
-  { id: 'display',    label: 'Display',    sub: 'Theme · simple mode',   icon: 'M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z' },
-  { id: 'connection', label: 'Connection', sub: 'SSH & auth',            icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
-  { id: 'updates',    label: 'Updates',    sub: 'RouterOS version',      icon: 'M8 3v6M5 6l3 3 3-3M3 13h10' },
-  { id: 'notifications', label: 'Notifications', sub: 'Telegram · Webhook', icon: 'M8 2a5 5 0 0 1 5 5v2l1 3H2l1-3V7a5 5 0 0 1 5-5zM6 13a2 2 0 0 0 4 0' },
-  { id: 'ai',         label: 'AI assistant', sub: 'Service · your key',  icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6zM13 11v4M11 13h4' },
-  { id: 'about',      label: 'About · Help', sub: 'version · problems',               icon: 'M8 7v2M8 5v.5M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
+  { id: 'general',    label: 'General',    icon: 'M2 4h7M13 4h1M2 8h1M7 8h7M2 12h6M12 12h2M11 2.5v3M5 6.500v3M10 10.500v3' },
+  { id: 'display',    label: 'Look and language', icon: 'M8 1.500a6.500 6.500 0 1 0 0 13c1.500 0 1.500-1 1.200-1.800-.400-1.200.300-2.200 1.500-2.200h1.800c1.200 0 2-.800 2-2.300C14.500 4.500 11.500 1.500 8 1.500zM5 7h.1M8 4.500h.1M11 6.500h.1' },
+  { id: 'menu',       label: 'Menu and home', icon: 'M8 1.800l1.900 3.900 4.300.600-3.100 3 .700 4.300L8 11.600l-3.800 2 .700-4.300-3.100-3 4.300-.600z' },
+  { id: 'security',   label: 'Security',   icon: 'M4 7h8v7H4zM5.500 7V5a2.500 2.500 0 0 1 5 0v2M8 10v1.500' },
+  { id: 'devices',    label: 'Phones and other devices', icon: 'M5 1.500h6v13H5zM7.500 12.500h1' },
+  { id: 'connection', label: 'Connection', icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
+  { id: 'updates',    label: 'Updates',    icon: 'M8 3v6M5 6l3 3 3-3M3 13h10' },
+  { id: 'notifications', label: 'Alerts', icon: 'M8 2a5 5 0 0 1 5 5v2l1 3H2l1-3V7a5 5 0 0 1 5-5zM6 13a2 2 0 0 0 4 0' },
+  { id: 'ai',         label: 'AI assistant', icon: 'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.600-4.400L2 7l4.400-1.600zM13 11v4M11 13h4' },
+  { id: 'about',      label: 'About and help', icon: 'M8 7v4M8 5v.1M2 8a6 6 0 1 0 12 0A6 6 0 0 0 2 8z' },
 ];
 
 // ========== NOTIFICATIONS PANEL ==========
@@ -7350,7 +7413,7 @@ const UndoBanner = ({ sessionId }) => {
   };
   const clock = left === null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   return (
-    <div role={trouble ? 'alert' : 'status'} className="xb-note" style={{ flex: '0 0 auto', padding: '10px 16px', borderBottom: `1px solid ${A.border}`, background: trouble ? 'rgba(245,158,11,0.14)' : 'rgba(59,130,246,0.12)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
+    <div role={trouble ? 'alert' : 'status'} className="xb-note" style={{ flex: '0 0 auto', padding: '10px 16px', borderBottom: `1px solid ${A.border}`, background: trouble ? 'rgba(245,158,11,0.14)' : 'rgba(var(--accent-rgb),0.12)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
       <div style={{ flex: '1 1 260px', minWidth: 0 }}>
         <div style={{ fontWeight: 600, color: trouble ? 'var(--warn-text)' : A.text }}><span>{title}</span>{clock && <span dir="ltr" style={{ fontFamily: A.mono, marginInlineStart: 8, color: 'var(--accent-text)' }}>{clock}</span>}</div>
         <div style={{ color: A.textDim, marginTop: 2, lineHeight: 1.45, overflowWrap: 'anywhere' }}>
@@ -7430,7 +7493,7 @@ const TimeChart = ({ label, points, series, type = 'line', from, to, gap = 0, fm
   const x = (p, i) => (type === 'bars' ? L + step * (i + 0.5) : L + ((p.at - from) / Math.max(1, to - from)) * W);
   const y = (v) => T + H - (v / max) * H;
   const pick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect(), px = e.clientX - r.left;
+    const r = e.currentTarget.getBoundingClientRect(), px = (e.clientX - r.left) * (e.currentTarget.offsetWidth / r.width || 1); // the text size setting enlarges the page
     let best = null, d = Infinity;
     points.forEach((p, i) => { const k = Math.abs(x(p, i) - px); if (k < d) { d = k; best = i; } });
     setHot(best);
@@ -7680,79 +7743,119 @@ const TASKS = [
   { title: 'Restore a backup', find: 'back import load old settings', page: 'Backup' },
   { title: 'Undo a change', find: 'back revert mistake wrong history', page: 'Changes' },
   { title: 'Change the password of the router', find: 'admin login password user', page: 'Users' },
-  { title: 'Update RouterOS', find: 'upgrade version firmware new', page: 'Settings', set: { settings: 'updates' } },
   { title: 'Restart the router', find: 'reboot power off on', help: 'restart-router' },
   { title: 'Change the DNS servers', find: 'dns 1.1.1.1 8.8.8.8 google cloudflare resolver', page: 'DNS' },
   { title: 'Give a device a fixed address', find: 'static ip reserve dhcp lease printer', page: 'Clients' },
   { title: 'Change the address of the router', find: 'lan ip 192.168 network subnet', page: 'QuickSetup' },
   { title: 'Set up the router', find: 'new first start wizard pppoe setup', page: 'QuickSetup' },
   { title: 'Who may log in to the router', find: 'winbox ssh access security allowed brute force', page: 'AccessControl' },
-  { title: 'Alerts by Telegram', find: 'notification message webhook new device down', page: 'Settings', set: { settings: 'notifications' } },
-  { title: 'Set up the AI helper', find: 'chatgpt gemini ollama key assistant', page: 'Settings', set: { settings: 'ai' } },
-  { title: 'Language', find: 'urdu english zaban translate', page: 'Settings', set: { settings: 'display' } },
-  { title: 'Dark or light', find: 'theme colour color night mode', page: 'Settings', set: { settings: 'display' } },
 ];
 const goTo = (item, onNavigate) => {
   if (item.help) return Help.open({ id: item.help });
   const { settings, ...rest } = item.set || {}; if (settings) Prefs.set('settingsSection', settings);
-  Object.assign(Handoff, rest); onNavigate(item.page);
+  Object.assign(Handoff, rest); onNavigate(item.page); if (rest.show) showOnPage(Handoff.take('show'));
+};
+// The screen that opens now shows this name somewhere: bring it into view and mark it for a moment.
+const showOnPage = (name) => {
+  let left = 20; const want = String(name).trim().toLowerCase();
+  const t = setInterval(() => {
+    const main = document.querySelector('main.xb-main'); if (!--left || !main) return clearInterval(t);
+    const walk = document.createTreeWalker(main, window.NodeFilter.SHOW_TEXT); let el = null;
+    while (walk.nextNode()) if (walk.currentNode.nodeValue.trim().toLowerCase() === want && !walk.currentNode.parentElement.closest('option')) { el = walk.currentNode.parentElement; break; }
+    if (!el) return;
+    clearInterval(t); const row = el.closest('tr, [data-login], [data-group]') || el; row.scrollIntoView({ block: 'center' });
+    row.classList.add('xb-found'); setTimeout(() => row.classList.remove('xb-found'), 2600);
+  }, 200);
 };
 const Search = { open() { window.dispatchEvent(new CustomEvent('xplobox:search')); } };
+// Words that say what to do with a device or an app, also in Roman Urdu.
+const STOP_WORDS = /^(?:pause|stop|block|ban|blok|band)\s+|\s+(?:band)(?:\s+kar(?:o|na|do)?)?$/i, GO_WORDS = /^(?:resume|unpause|unblock|allow|start|chalu|khol(?:o)?)\s+|\s+(?:chalu|khol(?:o)?)(?:\s+kar(?:o|na|do)?)?$/i;
 const SearchHost = ({ sessionId, onNavigate, mac }) => {
-  const [open, setOpen] = React.useState(false), [q, setQ] = React.useState(''), [at, setAt] = React.useState(0);
-  const [, setLoaded] = React.useState(false), [devices, setDevices] = React.useState([]);
-  const input = React.useRef(null), list = React.useRef(null);
+  const [open, setOpen] = React.useState(false), [q, setQ] = React.useState(''), [at, setAt] = React.useState(0), [busy, setBusy] = React.useState('');
+  const [, setLoaded] = React.useState(false), [devices, setDevices] = React.useState([]), [onRouter, setOnRouter] = React.useState({ items: [], services: [] });
+  const input = React.useRef(null), list = React.useRef(null), rights = useRights(sessionId);
   React.useEffect(() => {
-    const show = () => { setQ(''); setAt(0); setOpen(true); };
+    const show = () => { setQ(''); setAt(0); setBusy(''); setOpen(true); };
     const key = (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); show(); } };
     window.addEventListener('xplobox:search', show); window.addEventListener('keydown', key);
     return () => { window.removeEventListener('xplobox:search', show); window.removeEventListener('keydown', key); };
   }, []);
+  React.useEffect(() => { setDevices([]); setOnRouter({ items: [], services: [] }); }, [sessionId]);
   React.useEffect(() => {
-    if (!open) return; const from = document.activeElement;
+    if (!open) return; let here = true; const from = document.activeElement;
     if (input.current) input.current.focus();
-    Help.load().then(() => setLoaded(true)).catch(() => {});
-    API.getDhcpClients(sessionId).then(l => setDevices(Array.isArray(l) ? l : [])).catch(() => {});
-    return () => { if (from && from.isConnected && from.focus) from.focus(); };
-  }, [open, sessionId]);
+    Help.load().then(() => here && setLoaded(true)).catch(() => {});
+    API.getDhcpClients(sessionId).then(l => here && setDevices(Array.isArray(l) ? l : [])).catch(() => {});
+    if (!mac) API.call(sessionId, '/api/find').then(d => here && setOnRouter(d)).catch(() => {}); // over a MAC address every list takes seconds
+    return () => { here = false; if (from && from.isConnected && from.focus) from.focus(); };
+  }, [open, sessionId, mac]);
   const places = React.useMemo(() => {
-    const items = [...TASKS.map(t => ({ ...t, kind: 'task' })), ...NAV_ITEMS.filter(i => (!i.macOnly || mac) && i.page !== 'Check').map(i => ({ kind: 'screen', title: pageName(i.page), find: [i.label, i.sub, ...(i.simple || [])].join(' '), page: i.page }))];
+    const items = [...TASKS.map(t => ({ ...t, kind: 'task' })), ...NAV_ITEMS.filter(i => (!i.macOnly || mac) && i.page !== 'Check').map(i => ({ kind: 'screen', title: pageName(i.page), find: [i.label, i.sub, ...(i.simple || [])].join(' '), page: i.page })),
+      ...SETTINGS_FIND.map(([section, title, find]) => ({ kind: 'setting', title, find, page: 'Settings', set: { settings: section, setting: title } }))];
     return HelpSearch.createSearch(items, i => [[8, `${i.title} ${I18n.lang === 'en' ? '' : I18n.t(i.title)}`], [5, i.find]]);
   }, [open, mac]);
+  const people = React.useMemo(() => HelpSearch.createSearch(devices, d => [[8, [d.hostname, d.deviceName].filter(Boolean).join(' ')], [2, d.vendor === 'Device' ? '' : d.vendor]]), [devices]);
+  const named = React.useMemo(() => HelpSearch.createSearch(onRouter.items, i => [[8, i.name], [3, `${i.about} ${i.kind}`]]), [onRouter]);
   if (!open) return null;
   const words = q.trim(), low = words.toLowerCase();
+  const stop = STOP_WORDS.test(words), go = !stop && GO_WORDS.test(words), what = stop ? words.replace(STOP_WORDS, '').trim() : go ? words.replace(GO_WORDS, '').trim() : words;
+  const has = (v) => String(v || '').toLowerCase().includes(what.toLowerCase());
   const near = words ? places(words, 7).map(r => r.item) : TASKS.slice(0, 7).map(t => ({ ...t, kind: 'task' }));
-  const own = low.length < 2 ? [] : devices.filter(d => [d.deviceName, d.hostname, d.ip, d.mac].some(v => String(v || '').toLowerCase().includes(low))).slice(0, 4).map(d => ({ kind: 'device', title: d.deviceName || d.hostname || d.ip || d.mac, sub: [d.ip, d.mac].filter(Boolean).join(' · '), page: 'Clients', set: { find: d.mac || d.ip } }));
-  const texts = words ? Help.search(words, 5).map(a => ({ kind: 'help', title: a.title, help: a.id })) : [];
-  const error = words && Help.explain(words), groups = [['Do it', near], ['Devices', own], ['Help', texts]];
+  // Devices and names: the same letters first, then what sounds like it.
+  const some = (all, test, search, max) => { if (what.length < 2) return []; const sure = all.filter(test); return [...sure, ...(sure.length ? [] : search(what, max).filter(r => r.score > 3).map(r => r.item))].slice(0, max); };
+  const own = some(devices, d => [d.deviceName, d.hostname, d.ip, d.mac].some(has), people, 4), nameOf = (d) => d.deviceName || d.hostname || d.ip || d.mac;
+  const apps = what.length < 3 ? [] : onRouter.services.filter(s => has(s.name) || HelpSearch.nearly(what.toLowerCase(), s.name.toLowerCase())).slice(0, 2);
+  const may = (area) => !rights || (!rights.look && rights.write !== false && !rights.deviceLook && (!rights.areas || rights.areas.includes(area)));
+  const act = [];
+  if (may('devices')) for (const d of (stop || go ? own.slice(0, 2) : own.slice(0, 1))) if (d.mac && !(go && !d.paused) && !(stop && d.paused)) act.push({ kind: 'act', title: d.paused ? 'Switch the internet on again for:' : 'Pause the internet of:', name: nameOf(d), run: () => API.pauseDevice(sessionId, d.mac, d.ip, !d.paused), done: d.paused ? 'The internet is on again.' : 'The internet is paused.' });
+  if (may('blocking')) for (const s of apps) if (!(go && !s.blocked) && !(stop && s.blocked)) act.push({ kind: 'act', title: s.blocked ? 'Allow for everybody again:' : 'Block for everybody:', name: s.name, run: () => API.toggleFirewallService(sessionId, s.id, !s.blocked, 'comprehensive'), done: s.blocked ? 'Allowed again.' : 'Blocked.' });
+  const things = some(onRouter.items, i => has(i.name) || has(i.about), named, 6).map(i => ({ kind: 'thing', title: i.name, sub: i.about, tag: i.kind, page: i.page, set: { show: i.name } }));
+  const texts = words ? Help.search(words, 4).map(a => ({ kind: 'help', title: a.title, help: a.id })) : [];
+  const recent = words ? [] : Prefs.get('found', []).filter(r => r && typeof r.title === 'string' && (r.page || r.help)).slice(0, 5), error = words && Help.explain(words);
+  const groups = [...(stop || go ? [['Do it now', act]] : []), ['Last used', recent], [words ? 'Do it' : 'Often wanted', near.filter(i => !recent.some(r => r.title === i.title))], ['Devices', own.map(d => ({ kind: 'device', title: nameOf(d), sub: [d.ip, d.mac].filter(Boolean).join(' · '), page: 'Clients', set: { find: d.mac || d.ip } }))], ...(stop || go ? [] : [['Do it now', act]]), ['On your router', things], ['Help', texts]];
+  // A name that fits exactly is what was meant, before screens that only sound like it.
+  if (!stop && !go && words.length > 2 && own.some(d => has(nameOf(d))) && !(near[0] && near[0].title.toLowerCase().includes(low))) groups.unshift(...groups.splice(groups.findIndex(g => g[0] === 'Devices'), 2));
   if (error) groups.unshift(groups.pop()); // an error message was pasted: its explanation first
-  if (words) groups.push(['', [{ kind: 'ask', title: 'Ask the AI helper', sub: words, page: 'AI', set: { ask: words } }]]);
+  if (words && may('terminal')) groups.push(['', [{ kind: 'ask', title: 'Ask the AI helper', sub: words, page: 'AI', set: { ask: words } }]]);
   const shown = groups.filter(g => g[1].length), all = shown.flatMap(g => g[1]), now = Math.min(at, all.length - 1);
-  const pick = (item) => { setOpen(false); goTo(item, onNavigate); };
-  const move = (n) => { setAt((now + n + all.length) % all.length); setTimeout(() => { const el = list.current && list.current.querySelector('[aria-selected="true"]'); if (el) el.scrollIntoView({ block: 'nearest' }); }, 0); };
+  const pick = async (item) => {
+    if (busy) return;
+    if (item.kind === 'act') { setBusy(item.title + item.name); try { await item.run(); setOpen(false); UI.toast(item.done, 'good'); window.dispatchEvent(new CustomEvent('xplobox:changed')); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(''); return; }
+    setOpen(false);
+    // Only screens, settings and help are remembered: never a device or what was typed.
+    if (['task', 'screen', 'setting', 'help'].includes(item.kind)) { const { kind, title, page, help, set } = item; Prefs.set('found', [{ kind, title, page, help, set }, ...Prefs.get('found', []).filter(r => r.title !== title)].slice(0, 5)); }
+    goTo(item, onNavigate);
+  };
+  const move = (n) => { if (!all.length) return; setAt((now + n + all.length) % all.length); setTimeout(() => { const el = list.current && list.current.querySelector('[aria-selected="true"]'); if (el) el.scrollIntoView({ block: 'nearest' }); }, 0); };
   let n = -1;
   return (
     <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', zIndex: 8900, padding: '9vh 12px 12px' }}>
-      <div role="dialog" aria-modal="true" aria-label="Search" onClick={e => e.stopPropagation()} style={{ width: 'min(600px, 100%)', maxHeight: '78vh', display: 'flex', flexDirection: 'column', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', overflow: 'hidden', fontFamily: A.ui }}>
+      <div role="dialog" aria-modal="true" aria-label="Search" onClick={e => e.stopPropagation()} style={{ width: 'min(620px, 100%)', maxHeight: '78vh', display: 'flex', flexDirection: 'column', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', overflow: 'hidden', fontFamily: A.ui }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px 4px 14px', borderBottom: `1px solid ${A.border}` }}>
           <input ref={input} value={q} onChange={e => { setQ(e.target.value); setAt(0); }} role="combobox" aria-expanded="true" aria-controls="xb-found" aria-activedescendant={all.length ? `xb-found-${now}` : undefined} aria-label="What do you want to do?" placeholder="What do you want to do?" autoComplete="off" spellCheck={false}
             onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1); } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); } else if (e.key === 'Enter' && all[now]) { e.preventDefault(); pick(all[now]); } else if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}
             style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', color: A.text, fontFamily: A.ui, fontSize: 16, padding: '12px 0' }} />
           <ABtn kind="ghost" onClick={() => setOpen(false)}>Close</ABtn>
         </div>
-        <div ref={list} id="xb-found" role="listbox" aria-label="Results" style={{ overflowY: 'auto', padding: '6px 6px 10px' }}>
+        <div ref={list} id="xb-found" role="listbox" aria-label="Results" aria-busy={!!busy} style={{ overflowY: 'auto', padding: '6px 6px 10px' }}>
+          {words && all.length <= 1 && <div style={{ padding: '14px 10px', fontSize: 13, color: A.textDim }}>Nothing found. Try another word.</div>}
           {shown.map(([name, items]) => (
             <div key={name || 'ask'} role="group" aria-label={name || undefined}>
               {name && <div style={{ fontSize: 11, fontWeight: 600, color: A.textFaint, padding: '10px 10px 4px' }}>{name}</div>}
-              {items.map(item => { const i = ++n, on = i === now; return (
-                <div key={`${item.kind}-${item.title}-${item.page || item.help}-${i}`} id={`xb-found-${i}`} role="option" aria-selected={on} onClick={() => pick(item)} onMouseMove={() => { if (!on) setAt(i); }} style={{ padding: '9px 10px', borderRadius: 9, cursor: 'pointer', background: on ? A.accentSoft : 'transparent', display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                  <span translate={item.kind === 'device' ? 'no' : undefined} style={{ fontSize: 13.5, fontWeight: 500, overflowWrap: 'anywhere' }}>{item.title}</span>
+              {items.map(item => { const i = ++n, on = i === now, mine = item.kind === 'device' || item.kind === 'thing'; return (
+                <div key={`${item.kind}-${item.title}-${item.name || item.page || item.help}-${i}`} id={`xb-found-${i}`} role="option" aria-selected={on} onClick={() => pick(item)} onMouseMove={() => { if (!on) setAt(i); }} style={{ padding: '9px 10px', borderRadius: 9, cursor: 'pointer', background: on ? A.accentSoft : 'transparent', display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                  <span translate={mine ? 'no' : undefined} style={{ fontSize: 13.5, fontWeight: 500, overflowWrap: 'anywhere', color: item.kind === 'act' ? A.accentText : A.text }}>{item.title}</span>
+                  {item.kind === 'act' && item.name && <span translate="no" style={{ fontSize: 13.5, fontWeight: 600, overflowWrap: 'anywhere', marginInlineStart: -4 }}>{item.name}</span>}
+                  {busy && busy === item.title + item.name && <span style={{ fontSize: 12, color: A.textDim }}>Working…</span>}
                   {item.sub && <span translate="no" style={{ fontSize: 12, color: A.textDim, overflowWrap: 'anywhere' }}>{item.sub}</span>}
+                  {item.tag && <span style={{ fontSize: 12, color: A.textFaint, marginInlineStart: 'auto' }}>{item.tag}</span>}
+                  {item.kind === 'setting' && <span style={{ fontSize: 12, color: A.textFaint }}>{pageName('Settings')}</span>}
                   {item.kind === 'task' && item.page && pageName(item.page) !== item.title && <span style={{ fontSize: 12, color: A.textFaint }}>{pageName(item.page)}</span>}
                 </div>); })}
             </div>
           ))}
         </div>
+        <div className="xb-keys" style={{ display: 'flex', gap: 14, padding: '7px 14px', borderTop: `1px solid ${A.border}`, fontSize: 11, color: A.textFaint }}><span>↑↓ to choose</span><span>Enter to open</span><span>Esc to close</span></div>
       </div>
     </div>
   );
@@ -8531,13 +8634,6 @@ const VlanScreen = ({ sessionId }) => (
     columns={[{ label: 'Name', width: 'minmax(120px, 1.2fr)', mono: true, show: r => r.name }, { label: 'Number', width: '80px', show: r => r.vlanId }, { label: 'On', width: 'minmax(100px, 1fr)', mono: true, show: r => r.interface }, { label: 'Note', width: 'minmax(100px, 1.4fr)', show: r => r.comment }]} />
 );
 
-const START_PAGES = [
-  { id: 'Dashboard', label: 'Home / Dashboard' },
-  { id: 'Clients',   label: 'Connected devices' },
-  { id: 'Interfaces', label: 'Interfaces' },
-  { id: 'Logs',      label: 'Logs' },
-];
-
 const ChoiceList = ({ options, value, onChange }) => (
   <div role="radiogroup" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
     {options.map(opt => {
@@ -8608,24 +8704,232 @@ const UpdatesPanel = ({ sessionId }) => {
   );
 };
 
-const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
-  const [activeSection, setActiveSection] = React.useState(() => { const s = Prefs.get('settingsSection', 'general'); Prefs.set('settingsSection', 'general'); return s; });
-  const [startPage, setStartPageState]    = React.useState(() => Prefs.get('startPage', 'Dashboard'));
-  const [themePref, setThemePref]         = React.useState(Theme.get());
-  const [appVersion, setAppVersion]       = React.useState('');
-  const [canStop, setCanStop]             = React.useState(false);
-  const setStartPage = (v) => { setStartPageState(v); Prefs.set('startPage', v); };
-  const [safeUndo, setSafeUndoState]      = React.useState(() => Prefs.get('safeUndo', true));
-  const setSafeUndo = (v) => { setSafeUndoState(v); Prefs.set('safeUndo', v); };
-  const setTheme = (v) => { setThemePref(v); Theme.set(v); };
-  React.useEffect(() => { API.call(sessionId, '/api/app-info').then(d => { setAppVersion(d.version || ''); setCanStop(!!d.canStop); }).catch(() => {}); }, [sessionId]);
-  // connection fields
-  const [host, setHost]         = React.useState(router?.host || '');
-  const [port, setPort]         = React.useState(router?.port || 22);
-  const [username, setUsername] = React.useState(router?.username || '');
-  const [password, setPassword] = React.useState('');
-  const [connMsg, setConnMsg]   = React.useState('');
+// What Settings can do, for its own search field and for the search of the whole page: [section, name, other words].
+const SETTINGS_FIND = [
+  ['general', 'Open this screen after login', 'start page home first'], ['general', 'Take changes back that break something', 'safe undo timer safety lock out rollback'],
+  ['general', 'How long the router waits', 'undo minutes time timer'], ['general', 'How often screens are refreshed', 'refresh speed live update slow router pace'],
+  ['general', 'Save, load or reset these settings', 'export import copy file backup default another computer'],
+  ['display', 'Language', 'urdu english zaban translate'], ['display', 'Dark or light', 'theme colour color night mode'], ['display', 'Colour', 'accent color blue teal violet pink grey'],
+  ['display', 'Size of the text', 'font bigger zoom small large letters'], ['display', 'Simple or Expert', 'mode menu advanced easy'],
+  ['menu', 'Screens at the top of the menu', 'pin favourite star shortcut'], ['menu', 'What the home screen shows', 'cards dashboard hide widgets'],
+  ['security', 'Log out by itself', 'auto logout idle inactivity timeout lock'], ['security', 'Only look', 'read only guard wrong click protect'], ['security', 'Who is logged in now', 'sessions logins devices end kick sign out'],
+  ['devices', 'Open XploBox on a phone or another computer', 'network lan qr code share wifi mobile tablet https certificate'], ['devices', 'Other devices may only look', 'guest read only phone'],
+  ['connection', 'Reconnect to a MikroTik', 'ip address port password other router'], ['updates', 'Update RouterOS', 'upgrade version firmware new'],
+  ['notifications', 'Alerts by Telegram', 'notification message webhook new device down processor memory'], ['ai', 'Set up the AI helper', 'chatgpt gemini ollama key assistant'],
+  ['about', 'Something does not work?', 'problem report help bug'], ['about', 'Version of XploBox', 'about update number'],
+];
+const findSettings = (words) => HelpSearch.createSearch(SETTINGS_FIND.map(([section, title, find]) => ({ section, title, find })), i => [[8, `${i.title} ${I18n.lang === 'en' ? '' : I18n.t(i.title)}`], [5, i.find]])(words, 8).map(r => r.item);
 
+const SetCard = ({ title, sub, children }) => (
+  <ACard pad={16} data-setting={title}>
+    <h2 style={{ fontSize: 13, fontWeight: 600, color: A.text, margin: sub ? '0 0 4px' : '0 0 12px' }}>{title}</h2>
+    {sub && <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.55, marginBottom: 12 }}>{sub}</div>}
+    {children}
+  </ACard>
+);
+const allScreens = (simple, mac) => NAV_ITEMS.filter(i => (!i.macOnly || mac) && (!simple || i.simple));
+
+// ---------- save, load, reset ----------
+// What may be in a settings file, and how a value has to look. Never a login, an address or a password.
+const isOneOf = (list) => (v) => list.some(x => (Array.isArray(x) ? x[0] : x.id || x) === v), isYesNo = (v) => typeof v === 'boolean';
+const isScreen = (v) => NAV_ITEMS.some(i => i.page === v), isListOf = (ok) => (v) => Array.isArray(v) && v.length <= 60 && v.every(ok);
+const SETTING_RULES = {
+  lang: isOneOf(LANGUAGES), accent: isOneOf(ACCENTS), textSize: isOneOf(TEXT_SIZES), pace: isOneOf(PACES), startPage: isScreen, safeUndo: isYesNo, undoMinutes: isOneOf([5, 10, 15]),
+  autoLogout: isOneOf([0, 5, 15, 30, 60]), pins: isListOf(isScreen), homeHidden: isListOf(v => typeof v === 'string' && v.length < 20), showCommands: isYesNo, aiExplain: isYesNo,
+};
+const LookFile = {
+  text() {
+    const settings = {}; for (const key of Object.keys(SETTING_RULES)) { const v = Prefs.get(key, undefined); if (v !== undefined && SETTING_RULES[key](v)) settings[key] = v; }
+    return JSON.stringify({ xplobox: 'settings', version: 1, theme: Theme.get(), mode: localStorage.getItem('xplobox_mode') === 'expert' ? 'expert' : 'simple', settings }, null, 2);
+  },
+  read(text) {
+    let d; try { d = JSON.parse(text); } catch { throw new Error('This is not a settings file of XploBox.'); }
+    if (!d || d.xplobox !== 'settings' || typeof d.settings !== 'object' || !d.settings) throw new Error('This is not a settings file of XploBox.');
+    let n = 0;
+    for (const [key, ok] of Object.entries(SETTING_RULES)) if (Object.hasOwn(d.settings, key) && ok(d.settings[key])) { Prefs.set(key, d.settings[key]); n++; }
+    if (['dark', 'light', 'system'].includes(d.theme)) Theme.set(d.theme);
+    if (['simple', 'expert'].includes(d.mode)) localStorage.setItem('xplobox_mode', d.mode);
+    return n;
+  },
+  reset() { for (const key of Object.keys(SETTING_RULES)) localStorage.removeItem('xplobox_pref_' + key); localStorage.removeItem('xplobox_theme'); localStorage.removeItem('xplobox_mode'); localStorage.removeItem('xplobox_setup_banner'); },
+};
+const SettingsFileCard = () => {
+  const file = React.useRef(null);
+  const load = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { if (f.size > 100000) throw new Error('This is not a settings file of XploBox.'); LookFile.read(await f.text()); window.location.reload(); } catch (x) { UI.toast(x.message, 'bad'); }
+  };
+  const reset = async () => { if (await UI.confirm('Language, look, menu, home screen and safety go back to how they were at the start. Your logins and your router stay as they are.', { title: 'Reset these settings?', okLabel: 'Reset' })) { LookFile.reset(); window.location.reload(); } };
+  return (
+    <SetCard title="Save, load or reset these settings" sub="For another computer or browser. The file holds how XploBox looks and works, no addresses, logins or passwords.">
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <ABtn kind="secondary" onClick={() => saveTextFile('xplobox-settings.json', LookFile.text())}>Save to a file</ABtn>
+        <ABtn kind="secondary" onClick={() => file.current.click()}>Load a file</ABtn>
+        <ABtn kind="ghost" onClick={reset}>Reset</ABtn>
+        <input ref={file} type="file" accept=".json,application/json" onChange={load} aria-label="Settings file" style={{ display: 'none' }} />
+      </div>
+    </SetCard>
+  );
+};
+
+const GeneralSettings = ({ sessionId, simpleMode, mac }) => {
+  const [startPage, setStartPage] = usePref('startPage', 'Dashboard'), [safeUndo, setSafeUndo] = usePref('safeUndo', true), [minutes, setMinutes] = usePref('undoMinutes', 5), [pace, setPace] = usePref('pace', 'normal');
+  const screens = allScreens(simpleMode, mac); if (!screens.some(i => i.page === startPage)) screens.push(NAV_ITEMS.find(i => i.page === startPage) || NAV_ITEMS[1]);
+  return <>
+    <SetCard title="Open this screen after login">
+      <ASelect value={startPage} onChange={e => setStartPage(e.target.value)} aria-label="Open this screen after login" style={{ maxWidth: 320 }}>{screens.map(i => <option key={i.page} value={i.page}>{pageName(i.page)}</option>)}</ASelect>
+    </SetCard>
+    <SetCard title="Safety">
+      <AToggleRow label="Take changes back that break something" sub="After a change to addresses, routes, ports or the firewall XploBox checks that the router and the internet still work. If not, the router takes the change back by itself, also when you are locked out." on={safeUndo} onChange={setSafeUndo} />
+      {safeUndo && <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 12 }}>
+        <span style={{ fontSize: 12.5, flex: '1 1 200px' }}>How long the router waits before it takes a change back</span>
+        <ATabs label="How long the router waits" options={[[5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes']]} value={minutes} onChange={setMinutes} />
+      </div>}
+      <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, marginTop: 12 }}>Before every change XploBox also checks what can go wrong, without internet or AI. It asks you only when there is a risk.</div>
+      <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, margin: '14px 0 8px' }}>For work in WinBox you can start this by hand. XploBox saves a backup on the router first.</div>
+      <SafeUndoStart sessionId={sessionId} />
+    </SetCard>
+    <SetCard title="How often screens are refreshed" sub="“Rarely” is good for a slow router or a slow connection.">
+      <ATabs label="How often screens are refreshed" options={PACES} value={pace} onChange={setPace} />
+    </SetCard>
+    <SettingsFileCard />
+  </>;
+};
+
+const LookSettings = ({ simpleMode, onToggleMode }) => {
+  const [theme, setTheme] = React.useState(Theme.get()), [accent, setAccent] = usePref('accent', 'blue'), [size, setSize] = usePref('textSize', 'normal');
+  React.useEffect(() => { const on = (e) => setTheme(e.detail); window.addEventListener('xplobox:theme', on); return () => window.removeEventListener('xplobox:theme', on); }, []);
+  return <>
+    <SetCard title="Dark or light"><ATabs label="Dark or light" options={[['dark', 'Dark'], ['light', 'Light'], ['system', 'Same as this device']]} value={theme} onChange={Theme.set} /></SetCard>
+    <SetCard title="Colour">
+      <div role="radiogroup" aria-label="Colour" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {ACCENTS.map(([id, label, color]) => <button key={id} type="button" role="radio" aria-checked={accent === id} onClick={() => setAccent(id)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px 7px 8px', borderRadius: 999, border: `1px solid ${accent === id ? A.accent : A.border}`, background: accent === id ? A.accentSoft : 'transparent', color: A.text, fontFamily: A.ui, fontSize: 12.5, cursor: 'pointer' }}>
+          <span aria-hidden="true" style={{ width: 18, height: 18, borderRadius: 999, background: color, flexShrink: 0 }} />{label}</button>)}
+      </div>
+    </SetCard>
+    <SetCard title="Size of the text"><ATabs label="Size of the text" options={TEXT_SIZES} value={size} onChange={setSize} /></SetCard>
+    <SetCard title="Language" sub="Urdu covers the everyday (Simple) screens. Expert screens and messages from the router stay in English.">
+      <ATabs label="Language" options={LANGUAGES.map(l => [l.id, l.label])} value={I18n.lang} onChange={v => { if (v !== I18n.lang) I18n.set(v); }} />
+    </SetCard>
+    <SetCard title="Simple or Expert">
+      <ChoiceList value={simpleMode ? 'simple' : 'expert'} onChange={v => onToggleMode && onToggleMode(v === 'simple')} options={[
+        { id: 'simple', label: 'Simple', sub: 'Everyday tasks in plain language' }, { id: 'expert', label: 'Expert', sub: 'Every RouterOS feature XploBox supports' },
+      ]} />
+    </SetCard>
+  </>;
+};
+
+// Buttons that can each be on or off
+const AChips = ({ label, options, on, onToggle }) => (
+  <div role="group" aria-label={label} style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+    {options.map(([id, text]) => <button key={id} type="button" aria-pressed={on(id)} onClick={() => onToggle(id)} style={{ padding: '7px 12px', borderRadius: 999, border: `1px solid ${on(id) ? A.accent : A.border}`, background: on(id) ? A.accentSoft : 'transparent', color: on(id) ? A.accentText : A.textDim, fontFamily: A.ui, fontSize: 12.5, fontWeight: on(id) ? 600 : 500, cursor: 'pointer' }}>
+      <span aria-hidden="true" style={{ marginInlineEnd: 6 }}>{on(id) ? '✓' : '+'}</span>{text}</button>)}
+  </div>
+);
+const HOME_CARDS = [['health', 'Is everything OK?'], ['numbers', 'Processor, memory, storage, devices'], ['traffic', 'Internet traffic'], ['lines', 'Internet lines'], ['actions', 'One-click actions'], ['talkers', 'Most active devices']];
+const flip = (list, id) => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]);
+const MenuSettings = ({ simpleMode, mac }) => {
+  const [pins, setPins] = usePref('pins', []), [hidden, setHidden] = usePref('homeHidden', []);
+  return <>
+    <SetCard title="Screens at the top of the menu" sub="The ones you use most. The star next to the name of a screen does the same.">
+      <AChips label="Screens at the top of the menu" options={allScreens(simpleMode, mac).map(i => [i.page, pageName(i.page)])} on={id => pins.includes(id)} onToggle={id => setPins(flip(pins, id))} />
+    </SetCard>
+    <SetCard title="What the home screen shows">
+      <AChips label="What the home screen shows" options={HOME_CARDS} on={id => !hidden.includes(id)} onToggle={id => setHidden(flip(hidden, id))} />
+    </SetCard>
+  </>;
+};
+
+// ---------- security ----------
+const AREA_NAMES = {
+  devices: ['Devices', 'Pause, names, speed limits, data limits, guests'], blocking: ['Blocking', 'Websites, apps and firewall rules'], internet: ['Internet lines', 'Lines, backup lines, load balancing'],
+  vpn: ['VPN', 'Remote access and the link to another office'], security: ['Ports and access', 'Open ports, who may reach the router'], network: ['Network', 'Addresses, routes, DNS, VLANs, Wi-Fi, Quick Setup'],
+  router: ['The router itself', 'Backup, restart, update, scripts, logins'], terminal: ['Terminal and AI', 'Typed commands and AI plans'],
+};
+// What this login may change here, asked once for all screens that want to know.
+const Rights = {
+  me: null, of: null,
+  async load(sessionId) { const { me } = await API.call(sessionId, '/api/logins'); this.me = me; this.of = sessionId; window.dispatchEvent(new CustomEvent('xplobox:rights')); return me; },
+};
+const useRights = (sessionId) => {
+  const [me, setMe] = React.useState(Rights.of === sessionId ? Rights.me : null);
+  React.useEffect(() => { const on = () => setMe(Rights.of === sessionId ? Rights.me : null); on(); window.addEventListener('xplobox:rights', on); return () => window.removeEventListener('xplobox:rights', on); }, [sessionId]);
+  return me;
+};
+const SecuritySettings = ({ sessionId, onNavigate }) => {
+  const [data, setData] = React.useState(null), [busy, setBusy] = React.useState(''), [auto, setAuto] = usePref('autoLogout', 0);
+  const load = React.useCallback(async () => { try { const d = await API.call(sessionId, '/api/logins'); setData(d); Rights.me = d.me; Rights.of = sessionId; window.dispatchEvent(new CustomEvent('xplobox:rights')); } catch (e) { UI.loadError('the open logins', e); } }, [sessionId]);
+  React.useEffect(() => { load(); return every(10000, load); }, [load]);
+  const act = async (key, path, body, done) => { setBusy(key); try { const r = await API.call(sessionId, path, { method: 'POST', body: JSON.stringify(body) }); if (done) UI.toast(done(r), 'good'); } catch (e) { UI.toast(e.message, 'bad'); } await load(); setBusy(''); };
+  const me = data && data.me, others = data ? data.logins.filter(l => !l.mine) : [], far = others.filter(l => !l.sameBrowser);
+  return <>
+    <SetCard title="Log out by itself" sub="After this time without a click or a key, in all windows of this browser. One minute before, XploBox asks.">
+      <ATabs label="Log out by itself" options={[[0, 'Never'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour']]} value={auto} onChange={setAuto} />
+    </SetCard>
+    <SetCard title="Only look" sub="Against a wrong click: this login can change nothing until you switch it off again.">
+      <AToggleRow label="Only look" sub={me && me.look ? 'On: every button that changes something is refused.' : 'Off'} on={!!(me && me.look)} onChange={v => { if (!busy) act('look', '/api/logins/look', { on: v }); }} />
+    </SetCard>
+    <SetCard title="Who is logged in now" sub="Every browser and phone that has XploBox open on this computer.">
+      {!data ? <ASkeleton height={60} /> : data.logins.map((l, i) => (
+        <div key={l.ref} data-who={l.username} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: i ? `1px solid ${A.border}` : 'none', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span translate="no">{l.device || 'Unknown device'}</span>{l.mine ? <APill tone="good">This window</APill> : l.sameBrowser ? <APill>This browser</APill> : null}</div>
+            <div style={{ fontSize: 12, color: A.textDim, marginTop: 2, overflowWrap: 'anywhere' }}><span translate="no">{[l.username, l.router, l.from].filter(Boolean).join(' · ')}</span>{' · '}<span>{ago(l.lastSeen || l.since)}</span></div>
+          </div>
+          {!l.mine && <ABtn kind="secondary" disabled={!!busy} onClick={() => act(l.ref, '/api/logins/end', { ref: l.ref }, () => 'This login has ended.')}>{busy === l.ref ? 'Ending…' : 'End'}</ABtn>}
+        </div>
+      ))}
+      {far.length > 1 && <div style={{ marginTop: 10 }}><ABtn kind="danger" disabled={!!busy} onClick={() => act('all', '/api/logins/end', { others: true }, r => (r.count === 1 ? '1 login has ended.' : `${r.count} logins have ended.`))}>End all on other devices</ABtn></div>}
+    </SetCard>
+    {me && <SetCard title="What you may change">
+      <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.6 }}><span>You are logged in as</span> <b translate="no" style={{ color: A.text }}>{me.username}</b>{me.group && <> (<span translate="no">{me.group}</span>)</>}. {me.write === false ? 'The router lets this login only look.' : !me.areas ? 'It may change everything its group on the router allows.' : !me.areas.length ? 'It may only look.' : <><span>It may change:</span> {me.areas.map(a => I18n.t(AREA_NAMES[a][0])).join(', ')}.</>}</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>{me.manages && <ABtn kind="secondary" onClick={() => onNavigate('Users')}>Logins and their rights</ABtn>}<ABtn kind="secondary" onClick={() => onNavigate('AccessControl')}>Who may reach the router</ABtn></div>
+    </SetCard>}
+  </>;
+};
+
+// ---------- phones and other computers ----------
+const DeviceSettings = ({ sessionId }) => {
+  const [net, setNet] = React.useState(null), [busy, setBusy] = React.useState(false), [at, setAt] = React.useState(0), [why, setWhy] = React.useState(false);
+  const load = React.useCallback(async () => { try { setNet(await API.call(sessionId, '/api/network-access')); } catch (e) { UI.loadError('the network settings', e); } }, [sessionId]);
+  React.useEffect(() => { load(); return every(15000, load); }, [load]);
+  const set = async (body) => { setBusy(true); try { setNet(await API.call(sessionId, '/api/network-access', { method: 'POST', body: JSON.stringify(body) })); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(false); };
+  if (!net) return <ASkeleton />;
+  // In Docker or behind a proxy XploBox does not know its own address: the one this page was opened with works.
+  const here = !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) ? window.location.origin : '', urls = [...new Set([here, ...net.urls].filter(Boolean))].slice(0, 6), url = urls[Math.min(at, urls.length - 1)];
+  const copy = async () => { try { await navigator.clipboard.writeText(url); UI.toast('Copied', 'good'); } catch { UI.toast('Copying did not work here.', 'bad'); } };
+  return <>
+    <SetCard title="Open XploBox on a phone or another computer" sub="In the same Wi-Fi or network. The other device opens a web page, nothing is installed there.">
+      {net.canChange ? <AToggleRow label="Other devices may open XploBox" sub={net.on ? 'On' : 'Off: only this computer can open it'} on={net.on} onChange={v => { if (!busy) set({ on: v }); }} />
+        : <AAlert tone="info">{net.fixed ? 'XploBox was started so that other devices can open it (--lan or HOST). It can only be changed there.' : 'This can only be changed on the computer XploBox runs on.'}</AAlert>}
+      {net.on && net.problem && <div style={{ marginTop: 12 }}><AAlert tone="warn">{net.problem}</AAlert></div>}
+      {net.on && url && <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', marginTop: 16 }}>
+        <div style={{ background: '#fff', padding: 10, borderRadius: 10, alignSelf: 'flex-start' }}><QrImage text={url} size={168} /></div>
+        <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+          {urls.length > 1 && <div style={{ marginBottom: 12 }}><ATabs label="Address" options={urls.map((u, i) => [i, u.replace(/^https?:\/\//, '')])} value={Math.min(at, urls.length - 1)} onChange={setAt} /></div>}
+          <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 12.5, lineHeight: 1.65, color: A.textDim }}>
+            <li>Connect the phone to the same Wi-Fi.</li>
+            <li><span>Scan the code with the camera, or type:</span> <b translate="no" dir="ltr" style={{ color: A.text, fontFamily: A.mono, overflowWrap: 'anywhere' }}>{url}</b></li>
+            {net.encrypted && <li>The phone warns you once that the page is not trusted. Choose “Advanced” or “Details”, then go on to the page.</li>}
+          </ol>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}><ABtn kind="secondary" onClick={copy}>Copy the address</ABtn>{net.encrypted && net.fingerprint && <ABtn kind="ghost" aria-expanded={why} onClick={() => setWhy(!why)}>Why does it warn?</ABtn>}</div>
+          {why && <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.6, marginTop: 10 }}>
+            <p style={{ marginBottom: 8 }}>The connection is encrypted, so nobody in your network can read the router password. XploBox made the key for that itself, and a phone only trusts keys from companies it knows. To be sure it is really your computer, compare this fingerprint with the one the phone shows:</p>
+            <code dir="ltr" style={{ display: 'block', fontFamily: A.mono, fontSize: 11, overflowWrap: 'anywhere', background: 'var(--sunken)', padding: 10, borderRadius: 8 }}>{net.fingerprint}</code>
+          </div>}
+        </div>
+      </div>}
+      {net.on && !net.encrypted && <div style={{ marginTop: 12 }}><AAlert tone="warn">The page is not encrypted (XPLOBOX_HTTPS=off). Others in this network can read the router password while you log in on a phone.</AAlert></div>}
+      {net.on && <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.55, marginTop: 14 }}>The page does not open? Windows asks once if XploBox may be reached: allow it for private networks. The phone must not be in the guest network.</div>}
+    </SetCard>
+    {net.on && <SetCard title="Other devices may only look" sub="They can see everything and change nothing. This computer is not limited.">
+      <AToggleRow label="Other devices may only look" sub={net.canLook ? (net.lookOnly ? 'On' : 'Off') : 'This can only be changed on the computer XploBox runs on.'} on={net.lookOnly} onChange={v => { if (net.canLook && !busy) set({ lookOnly: v }); }} />
+    </SetCard>}
+  </>;
+};
+
+const ConnectionSettings = ({ router }) => {
+  const sessionId = router.sessionId, [host, setHost] = React.useState(router.host || ''), [port, setPort] = React.useState(router.port || 22), [username, setUsername] = React.useState(router.username || ''), [password, setPassword] = React.useState(''), [connMsg, setConnMsg] = React.useState('');
   const handleReconnect = async () => {
     if (!host || !username) { setConnMsg('Router address and username are required'); return; }
     setConnMsg('Connecting…');
@@ -8643,125 +8947,94 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode }) => {
       setConnMsg('✗ ' + e.message + (e.status === 409 ? ' Log out and connect from the login screen to review it.' : ''));
     }
   };
+  return <>
+    <SetCard title="Current connection">
+      {[
+        { label: 'MikroTik', val: router.host || 'N/A', mono: true }, { label: 'Port', val: router.port || 'N/A' }, { label: 'Username', val: router.username || 'N/A' },
+        { label: 'Method', val: { api: 'RouterOS API', 'api-ssl': 'API-SSL', mac: 'MAC address' }[router.connectionType] || 'SSH' },
+      ].map((row, i) => (
+        <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '7px 0', borderTop: i ? `1px solid ${A.border}` : 'none' }}>
+          <span style={{ fontSize: 12, color: A.textDim }}>{row.label}</span>
+          <span translate="no" style={{ fontSize: 12, color: A.text, fontFamily: row.mono ? A.mono : A.ui, overflowWrap: 'anywhere' }}>{row.val}</span>
+        </div>
+      ))}
+    </SetCard>
+    <SetCard title="Reconnect to a MikroTik">
+      <form onSubmit={e => { e.preventDefault(); handleReconnect(); }} style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 420 }}>
+        <ALabeledField label="Address"  value={host}     onChange={e => setHost(e.target.value)} mono />
+        <ALabeledField label="SSH port" value={port}     onChange={e => setPort(e.target.value)} type="number" />
+        <ALabeledField label="Username" value={username} onChange={e => setUsername(e.target.value)} />
+        <ALabeledField label="Password" value={password} onChange={e => setPassword(e.target.value)} type="password" />
+        {connMsg && <div style={{ fontSize: 12, color: msgTone(connMsg) }}>{connMsg}</div>}
+        <ABtn kind="primary" type="submit">Connect</ABtn>
+      </form>
+    </SetCard>
+  </>;
+};
 
+const AboutSettings = ({ sessionId }) => {
+  const [info, setInfo] = React.useState({});
+  React.useEffect(() => { API.call(sessionId, '/api/app-info').then(setInfo).catch(() => {}); }, [sessionId]);
+  return <>
+    <ACard pad={20}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+        <XploBoxLogo size={44} />
+        <div>
+          <div style={{ fontSize: 16, fontWeight: 600 }}>XploBox {info.version && <span style={{ fontSize: 12, color: A.textFaint, fontFamily: A.mono }}>v{info.version}</span>}</div>
+          <div style={{ fontSize: 12, color: A.textDim }}>Easy MikroTik Manager</div>
+        </div>
+      </div>
+      <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.6 }}>
+        XploBox is a management tool for MikroTik devices running RouterOS, like WinBox but easy. It talks to your MikroTik over SSH or the RouterOS API and changes its configuration for you. XploBox does not route any traffic itself; your MikroTik does.
+      </div>
+      <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.6, marginTop: 12 }}>
+        Your router password is only used to open the connection and is never stored on disk. XploBox runs on your own computer and does not send data anywhere else.
+      </div>
+    </ACard>
+    <ProblemReport sessionId={sessionId} />
+    {info.canStop && <StopProgram sessionId={sessionId} />}
+  </>;
+};
+
+const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode, onNavigate }) => {
+  const [section, setSection] = React.useState(() => { const s = Prefs.get('settingsSection', 'general'); Prefs.set('settingsSection', 'general'); return SETTINGS_NAV.some(x => x.id === s) ? s : 'general'; });
+  const [find, setFind] = React.useState(''), mobile = useIsMobile(), body = React.useRef(null), hits = find.trim() ? findSettings(find) : null, mac = router?.connectionType === 'mac';
+  // The setting that was looked for is shown and marked for a moment.
+  const [mark, setMark] = React.useState(() => Handoff.take('setting') || '');
+  React.useEffect(() => {
+    if (!mark || !body.current) return undefined;
+    let el = null; const t = setTimeout(() => { el = [...body.current.querySelectorAll('[data-setting]')].find(x => x.dataset.setting === mark); if (el) { el.scrollIntoView({ block: 'center' }); el.style.boxShadow = '0 0 0 2px var(--accent)'; } }, 60), off = setTimeout(() => { if (el) el.style.boxShadow = ''; setMark(''); }, 2500);
+    return () => { clearTimeout(t); clearTimeout(off); if (el) el.style.boxShadow = ''; };
+  }, [mark, section]);
+  const open = (id, name) => { setSection(id); setFind(''); setMark(name || ''); };
+  const field = <input value={find} onChange={e => setFind(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && hits && hits[0]) open(hits[0].section, hits[0].title); if (e.key === 'Escape') setFind(''); }} placeholder="Search settings" aria-label="Search settings" type="search"
+    style={{ width: '100%', padding: '9px 12px', background: A.surface, color: A.text, border: `1px solid ${A.border}`, borderRadius: 9, fontFamily: A.ui, fontSize: 12.5 }} />;
+  const props = { sessionId, router, simpleMode, onToggleMode, onNavigate, mac };
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Settings</div>
-        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>XploBox preferences are stored in this browser. Router settings live on the MikroTik.</div>
-      </div>
-
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', padding: '0 20px 20px', gap: 12 }}>
-        <div style={{ width: 196, flexShrink: 0 }}>
-          <ACard pad={6}>
-            {SETTINGS_NAV.map(item => (
-              <div key={item.id} role="button" tabIndex={0} onClick={() => setActiveSection(item.id)} onKeyDown={e => { if (e.key === 'Enter') setActiveSection(item.id); }} style={{
-                display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 8,
-                cursor: 'pointer', background: activeSection === item.id ? A.accentSoft : 'transparent',
-                transition: 'background 0.15s',
-              }}>
-                <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" style={{ color: activeSection === item.id ? A.accentText : A.textFaint, flexShrink: 0 }} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d={item.icon} />
-                </svg>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: activeSection === item.id ? 'var(--accent-text)' : A.text }}>{item.label}</div>
-                  <div style={{ fontSize: 10.5, color: A.textFaint }}>{item.sub}</div>
-                </div>
-              </div>
-            ))}
-          </ACard>
+      <AHead title="Settings" sub="Kept in this browser, on this device." />
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: mobile ? 'column' : 'row', padding: '0 20px 20px', gap: mobile ? 12 : 16 }}>
+        <div style={mobile ? {} : { width: 216, flexShrink: 0, overflowY: 'auto' }}>
+          {field}
+          {mobile ? <ASelect value={section} onChange={e => open(e.target.value)} aria-label="Part of the settings" style={{ marginTop: 8 }}>{SETTINGS_NAV.map(i => <option key={i.id} value={i.id}>{i.label}</option>)}</ASelect>
+            : <nav aria-label="Settings" style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {SETTINGS_NAV.map(item => { const on = !hits && section === item.id; return (
+                <button key={item.id} type="button" aria-current={on ? 'page' : undefined} onClick={() => open(item.id)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 8, border: 'none', textAlign: 'start', fontFamily: A.ui, cursor: 'pointer', background: on ? A.accentSoft : 'transparent', color: on ? A.accentText : A.text, fontSize: 12.5, fontWeight: on ? 600 : 500 }}>
+                  <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true" style={{ color: on ? A.accentText : A.textFaint, flexShrink: 0 }} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={item.icon} /></svg>
+                  <span>{item.label}</span>
+                </button>); })}
+            </nav>}
         </div>
-
-        <div style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
-          {activeSection === 'general' && <>
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Open this screen after login</div>
-              <ChoiceList options={START_PAGES} value={startPage} onChange={setStartPage} />
+        <div ref={body} style={{ flex: 1, overflow: 'auto', minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 }}>
+            {hits ? <ACard pad={8}>
+              {!hits.length && <div style={{ padding: 14, fontSize: 12.5, color: A.textDim }}>Nothing found. Try another word.</div>}
+              {hits.map(h => <button key={h.title} type="button" onClick={() => open(h.section, h.title)} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', padding: '10px 12px', borderRadius: 8, border: 'none', background: 'transparent', color: A.text, fontFamily: A.ui, fontSize: 13, textAlign: 'start', cursor: 'pointer' }}><span>{h.title}</span><span style={{ color: A.textFaint, fontSize: 12 }}>{SETTINGS_NAV.find(x => x.id === h.section).label}</span></button>)}
             </ACard>
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Safety</div>
-              <AToggleRow label="Take changes back that break something" sub="After a change to addresses, routes, ports or the firewall XploBox checks that the router and the internet still work. If not, the router takes the change back by itself after 5 minutes." on={safeUndo} onChange={setSafeUndo} />
-              <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, marginTop: 10 }}>Before every change XploBox also checks what can go wrong, without internet or AI. It asks you only when there is a risk.</div>
-              <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, margin: '14px 0 8px' }}>For work in WinBox you can start this by hand. XploBox saves a backup on the router first.</div>
-              <SafeUndoStart sessionId={sessionId} />
-            </ACard>
-          </>}
-
-          {activeSection === 'display' && <>
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Language</div>
-              <ChoiceList value={I18n.lang} onChange={v => { if (v !== I18n.lang) I18n.set(v); }} options={LANGUAGES} />
-              <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 10, lineHeight: 1.5 }}>Urdu covers the everyday (Simple) screens. Expert screens and messages from the router stay in English.</div>
-            </ACard>
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Theme</div>
-              <ChoiceList value={themePref} onChange={setTheme} options={[
-                { id: 'dark', label: 'Dark' }, { id: 'light', label: 'Light' }, { id: 'system', label: 'Same as this device', sub: 'Follows your phone or computer setting' },
-              ]} />
-            </ACard>
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Menu</div>
-              <ChoiceList value={simpleMode ? 'simple' : 'expert'} onChange={v => onToggleMode && onToggleMode(v === 'simple')} options={[
-                { id: 'simple', label: 'Simple', sub: 'Everyday tasks in plain language' },
-                { id: 'expert', label: 'Expert', sub: 'Every RouterOS feature XploBox supports' },
-              ]} />
-            </ACard>
-          </>}
-
-          {activeSection === 'ai' && <AiSettings sessionId={sessionId} />}
-
-          {activeSection === 'connection' && <>
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Current connection</div>
-              {[
-                { label: 'MikroTik', val: router?.host     || 'N/A', mono: true },
-                { label: 'Port',     val: router?.port     || 'N/A' },
-                { label: 'Username', val: router?.username || 'N/A' },
-                { label: 'Method',   val: { api: 'RouterOS API', 'api-ssl': 'API-SSL', mac: 'MAC address' }[router?.connectionType] || 'SSH' },
-              ].map(row => (
-                <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '7px 0', borderBottom: `1px solid ${A.border}` }}>
-                  <span style={{ fontSize: 11, color: A.textFaint }}>{row.label}</span>
-                  <span style={{ fontSize: 11, color: A.text, fontFamily: row.mono ? A.mono : A.ui }}>{row.val}</span>
-                </div>
-              ))}
-            </ACard>
-
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Reconnect to a MikroTik</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <ALabeledField label="Host / IP" value={host}     onChange={e => setHost(e.target.value)} mono />
-                <ALabeledField label="SSH Port"  value={port}     onChange={e => setPort(e.target.value)} type="number" />
-                <ALabeledField label="Username"  value={username} onChange={e => setUsername(e.target.value)} />
-                <ALabeledField label="Password"  value={password} onChange={e => setPassword(e.target.value)} type="password" />
-                {connMsg && <div style={{ fontSize: 11, color: msgTone(connMsg), fontFamily: A.mono }}>{connMsg}</div>}
-                <ABtn kind="primary" onClick={handleReconnect} full>Connect</ABtn>
-              </div>
-            </ACard>
-          </>}
-
-          {activeSection === 'updates' && <UpdatesPanel sessionId={sessionId} />}
-
-          {activeSection === 'notifications' && <NotificationsPanel sessionId={sessionId} />}
-
-          {activeSection === 'about' && (<>
-            <ACard pad={20}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-                <XploBoxLogo size={44} />
-                <div>
-                  <div style={{ fontSize: 16, fontWeight: 600 }}>XploBox {appVersion && <span style={{ fontSize: 12, color: A.textFaint, fontFamily: A.mono }}>v{appVersion}</span>}</div>
-                  <div style={{ fontSize: 12, color: A.textDim }}>Easy MikroTik Manager</div>
-                </div>
-              </div>
-              <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.6 }}>
-                XploBox is a management tool for MikroTik devices running RouterOS, like WinBox but easy. It talks to your MikroTik over SSH or the RouterOS API and changes its configuration for you. XploBox does not route any traffic itself; your MikroTik does.
-              </div>
-              <div style={{ fontSize: 12, color: A.textFaint, lineHeight: 1.6, marginTop: 12 }}>
-                Your router password is only used to open the connection and is never stored on disk. XploBox runs on your own computer and does not send data anywhere else.
-              </div>
-            </ACard>
-            <ProblemReport sessionId={sessionId} />
-            {canStop && <StopProgram sessionId={sessionId} />}
-          </>)}
+              : section === 'general' ? <GeneralSettings {...props} /> : section === 'display' ? <LookSettings {...props} /> : section === 'menu' ? <MenuSettings {...props} /> : section === 'security' ? <SecuritySettings {...props} />
+                : section === 'devices' ? <DeviceSettings {...props} /> : section === 'connection' ? <ConnectionSettings router={{ ...router, sessionId }} /> : section === 'updates' ? <UpdatesPanel sessionId={sessionId} />
+                  : section === 'notifications' ? <NotificationsPanel sessionId={sessionId} /> : section === 'ai' ? <AiSettings sessionId={sessionId} /> : <AboutSettings sessionId={sessionId} />}
+          </div>
         </div>
       </div>
     </div>
@@ -9004,7 +9277,7 @@ const DnsScreen = ({ sessionId }) => {
           </div>
 
           {showAdd && (
-            <div style={{ padding: '12px 16px', borderBottom: `1px solid ${A.border}`, background: 'rgba(59,130,246,0.04)' }}>
+            <div style={{ padding: '12px 16px', borderBottom: `1px solid ${A.border}`, background: 'rgba(var(--accent-rgb),0.04)' }}>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                 <input value={newName} onChange={e => setNewName(e.target.value)} aria-label="Name" placeholder="hostname or domain (e.g. youtube.com)"
                   style={{ flex: 2, padding: '6px 10px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 7, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }} />
@@ -9095,7 +9368,7 @@ const QS_STEPS = ['Welcome', 'Ports', 'Internet', 'Home network', 'Security', 'R
 const QS_LAN_PRESETS = ['192.168.88.1/24', '192.168.1.1/24', '192.168.0.1/24', '10.0.0.1/24'];
 const QS_ROLE = {
   wan:  { label: 'INTERNET',  color: '#F59E0B', bg: 'rgba(245,158,11,0.16)', text: 'Cable from your modem / ISP' },
-  lan:  { label: 'HOME',      color: '#3B82F6', bg: 'rgba(59,130,246,0.16)', text: 'Computers, Wi-Fi access points, switches' },
+  lan:  { label: 'HOME',      color: '#3B82F6', bg: 'rgba(var(--accent-rgb),0.16)', text: 'Computers, Wi-Fi access points, switches' },
   keep: { label: 'UNCHANGED', color: 'var(--text-faint)', bg: 'rgba(var(--ink),0.04)', text: 'Leave this port as it is' },
 };
 
@@ -9136,7 +9409,7 @@ const QsChoice = ({ active, title, desc, badge, onClick }) => (
   <div role="radio" aria-checked={active} tabIndex={0} onClick={onClick}
     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
     style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '14px 16px', borderRadius: 12, cursor: 'pointer',
-      border: `1.5px solid ${active ? A.accent : A.border}`, background: active ? 'rgba(59,130,246,0.10)' : A.surface, transition: 'all 0.15s' }}>
+      border: `1.5px solid ${active ? A.accent : A.border}`, background: active ? 'rgba(var(--accent-rgb),0.10)' : A.surface, transition: 'all 0.15s' }}>
     <div style={{ width: 18, height: 18, borderRadius: 999, border: `2px solid ${active ? A.accent : A.borderStrong}`, display: 'grid', placeItems: 'center', flexShrink: 0, marginTop: 1 }}>
       {active && <div style={{ width: 8, height: 8, borderRadius: 999, background: A.accent }} />}
     </div>
@@ -9151,7 +9424,7 @@ const QsChoice = ({ active, title, desc, badge, onClick }) => (
 );
 
 const QsHint = ({ children, tone = 'info' }) => {
-  const t = { info: ['rgba(59,130,246,0.08)', 'rgba(59,130,246,0.25)', 'var(--accent-text)'], warn: ['rgba(245,158,11,0.08)', 'rgba(245,158,11,0.3)', 'var(--warn-text)'], bad: ['rgba(239,68,68,0.08)', 'rgba(239,68,68,0.3)', 'var(--bad-text)'], good: ['rgba(34,197,94,0.08)', 'rgba(34,197,94,0.3)', 'var(--good-text)'] }[tone];
+  const t = { info: ['rgba(var(--accent-rgb),0.08)', 'rgba(var(--accent-rgb),0.25)', 'var(--accent-text)'], warn: ['rgba(245,158,11,0.08)', 'rgba(245,158,11,0.3)', 'var(--warn-text)'], bad: ['rgba(239,68,68,0.08)', 'rgba(239,68,68,0.3)', 'var(--bad-text)'], good: ['rgba(34,197,94,0.08)', 'rgba(34,197,94,0.3)', 'var(--good-text)'] }[tone];
   return <div style={{ padding: '10px 14px', borderRadius: 10, background: t[0], border: `1px solid ${t[1]}`, color: t[2], fontSize: 12.5, lineHeight: 1.55 }}>{children}</div>;
 };
 
@@ -9529,7 +9802,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {[...new Set([det.lan.address, ...QS_LAN_PRESETS])].map(c => (
                 <button key={c} onClick={() => pickLan(c)} style={{ padding: '8px 14px', borderRadius: 9, cursor: 'pointer', fontFamily: A.mono, fontSize: 13,
-                  border: `1.5px solid ${lanAddress === c ? A.accent : A.border}`, background: lanAddress === c ? 'rgba(59,130,246,0.12)' : A.surface, color: A.text }}>
+                  border: `1.5px solid ${lanAddress === c ? A.accent : A.border}`, background: lanAddress === c ? 'rgba(var(--accent-rgb),0.12)' : A.surface, color: A.text }}>
                   {c.split('/')[0]}{c === det.lan.address && <span style={{ fontFamily: A.ui, fontSize: 11, color: A.textFaint }}> (current)</span>}
                 </button>
               ))}
@@ -9656,6 +9929,53 @@ class ScreenGuard extends React.Component {
   }
 }
 
+// ========== WHAT THIS LOGIN MAY CHANGE, LOGGING OUT BY ITSELF ==========
+const SCREEN_AREA = {
+  Clients: 'devices', Bandwidth: 'devices', Usage: 'devices', Guest: 'devices', Hotspot: 'devices', Firewall: 'blocking', WAN: 'internet', Lines: 'internet', OfficeVpn: 'vpn', VPN: 'vpn', PortForward: 'security', NAT: 'security', AccessControl: 'security',
+  QuickSetup: 'network', Interfaces: 'network', 'IP Addresses': 'network', Routes: 'network', DNS: 'network', VLANs: 'network', Wireless: 'network', Backup: 'router', Automation: 'router', Scripts: 'router', Users: 'router', Terminal: 'terminal', AI: 'terminal',
+};
+// One line above a screen where buttons would be refused, before somebody tries them.
+const LockNote = ({ sessionId, page }) => {
+  const me = useRights(sessionId), area = SCREEN_AREA[page]; if (!me) return null;
+  const text = me.look ? 'Only looking is switched on: nothing can be changed.' : !area ? '' : me.deviceLook ? 'This device may only look. That is set on the computer XploBox runs on.' : me.write === false ? 'The router lets this login only look.' : me.areas && !me.areas.includes(area) ? (area === 'terminal' ? 'This login may not use commands.' : 'This login may look here, but not change anything.') : '';
+  if (!text) return null;
+  const off = async () => { try { await API.call(sessionId, '/api/logins/look', { method: 'POST', body: JSON.stringify({ on: false }) }); await Rights.load(sessionId); } catch (e) { UI.toast(e.message, 'bad'); } };
+  return (
+    <div role="status" className="xb-note" style={{ flex: '0 0 auto', padding: '7px 16px', borderBottom: `1px solid ${A.border}`, background: 'rgba(var(--ink),0.045)', color: A.textDim, fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}><path d="M4 7h8v7H4zM5.500 7V5a2.500 2.500 0 0 1 5 0v2" /></svg>
+      <span style={{ flex: '1 1 200px' }}>{text}</span>{me.look && <ABtn kind="secondary" onClick={off} style={{ padding: '4px 11px', fontSize: 12 }}>Switch off</ABtn>}
+    </div>
+  );
+};
+// Settings → Security. The time of the last click or key is shared by all windows of this browser.
+const ACTIVE_KEY = 'xplobox_active';
+const stillHere = () => { try { localStorage.setItem(ACTIVE_KEY, String(Date.now())); } catch {} };
+const AutoLogout = ({ onLogout }) => {
+  const [minutes] = usePref('autoLogout', 0), [left, setLeft] = React.useState(null), out = React.useRef(onLogout), ok = React.useRef(null); out.current = onLogout;
+  React.useEffect(() => {
+    if (!minutes) { setLeft(null); return undefined; }
+    const rest = () => { let at = 0; try { at = Number(localStorage.getItem(ACTIVE_KEY)) || 0; } catch {} if (!at) { stillHere(); at = Date.now(); } return at + minutes * 60000 - Date.now(); };
+    let done = false, wrote = 0;
+    const look = () => { if (done) return false; const ms = rest(); if (ms <= 0) { done = true; UI.toast('Logged out, because nobody used this page for a while.', 'info'); out.current(); return false; } setLeft(ms <= 60000 ? Math.ceil(ms / 1000) : null); return true; };
+    // A computer that slept: the first movement after it must not count as "still here".
+    const touch = () => { if (Date.now() - wrote < 2000 || !look()) return; wrote = Date.now(); stillHere(); setLeft(null); };
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart']; for (const e of events) window.addEventListener(e, touch, { passive: true, capture: true });
+    const t = setInterval(look, 1000); document.addEventListener('visibilitychange', look); look();
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); for (const e of events) window.removeEventListener(e, touch, { capture: true }); };
+  }, [minutes]);
+  React.useEffect(() => { if (left !== null && ok.current) ok.current.focus(); }, [left !== null]);
+  if (left === null) return null;
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'grid', placeItems: 'center', zIndex: 9900, padding: 16 }}>
+      <div role="alertdialog" aria-modal="true" aria-label="Are you still there?" style={{ width: 'min(380px, 100%)', background: 'var(--modal)', color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 14, padding: 22, boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
+        <div style={{ fontSize: 15, fontWeight: 600 }}>Are you still there?</div>
+        <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.55, margin: '8px 0 18px' }}>{`XploBox logs out in ${left} seconds.`}</div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}><ABtn kind="secondary" onClick={() => out.current()}>Log out now</ABtn><button ref={ok} type="button" onClick={() => { stillHere(); setLeft(null); }} style={{ padding: '7px 13px', borderRadius: 8, border: 'none', background: A.fill, color: '#fff', fontFamily: A.ui, fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>Stay logged in</button></div>
+      </div>
+    </div>
+  );
+};
+
 const App = () => {
   // Simple mode (plain-language, everyday features only) is the default for new users
   const [simpleMode, setSimpleMode] = React.useState(() => {
@@ -9728,6 +10048,7 @@ const App = () => {
   const navigate = (p) => { setPage(p); setDrawerOpen(false); };
   simpleNames = simpleMode;
   React.useEffect(() => { currentScreen = page === 'Login' ? '' : page; }, [page]);
+  const [pins, setPins] = usePref('pins', []);
   const cycleTheme = () => Theme.set(Theme.resolve(themePref) === 'dark' ? 'light' : 'dark');
 
   const [alerts, setAlerts] = React.useState([]);
@@ -9771,6 +10092,9 @@ const App = () => {
     showHistory,
     toggleHistory: () => setShowHistory(s => !s)
   };
+
+  // What this login may change, for the note above a screen and for the menu.
+  React.useEffect(() => { if (!sessionId) return undefined; const ask = () => Rights.load(sessionId).catch(() => {}); ask(); return every(60000, ask); }, [sessionId]);
 
   // Re-init WebSocket when session is restored from localStorage on page load
   React.useEffect(() => {
@@ -9829,6 +10153,9 @@ const App = () => {
     return id ? goodbye(id) : null;
   };
 
+  // Every router of this browser: nobody is here any more.
+  const leaveAll = () => { for (const s of Routers.list()) if (s.sessionId !== sessionId) { Routers.remove(s.sessionId); API.logout(s.sessionId).catch(() => {}); } return handleLogout(); };
+
   const renderScreen = () => {
     if (!sessionId && page !== 'Login') return null;
     switch (page) {
@@ -9868,7 +10195,7 @@ const App = () => {
       case 'AI':            return <AiScreen sessionId={sessionId} router={router} onNavigate={navigate} />;
       case 'Terminal':      return <TerminalScreen sessionId={sessionId} />;
       case 'VLANs':         return <VlanScreen sessionId={sessionId} />;
-      case 'Settings':      return <SettingsScreen sessionId={sessionId} router={router} simpleMode={simpleMode} onToggleMode={toggleMode} />;
+      case 'Settings':      return <SettingsScreen sessionId={sessionId} router={router} simpleMode={simpleMode} onToggleMode={toggleMode} onNavigate={navigate} />;
       default:            return null;
     }
   };
@@ -9885,7 +10212,7 @@ const App = () => {
   if (page === 'Login') return <>{renderScreen()}<HelpHost /><DialogHost /></>;
 
   const pageLabelMap = Object.fromEntries(NAV_ITEMS.map(i => [i.page, simpleMode && i.simple ? i.simple[0] : i.label]));
-  const pageLabel = pageLabelMap[page] || page;
+  const pageLabel = pageLabelMap[page] || page, pinned = pins.includes(page);
 
   return (
     <AuthCtx.Provider value={authCtxValue}><AlertCtx.Provider value={alertCtxValue}>
@@ -9904,6 +10231,9 @@ const App = () => {
             <span style={{ color: A.textFaint }}>·</span>
             <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pageLabel}</span>
           </div>
+          <button type="button" aria-pressed={pinned} aria-label="Keep this screen at the top of the menu" title={pinned ? 'Take this screen off the top of the menu' : 'Keep this screen at the top of the menu'} onClick={() => setPins(flip(pins, page))} style={{ background: 'none', border: 'none', color: pinned ? A.accentText : A.textFaint, cursor: 'pointer', width: isMobile ? 36 : 30, height: isMobile ? 36 : 26, display: 'grid', placeItems: 'center', borderRadius: 8, flexShrink: 0 }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true"><path d="M8 1.800l1.900 3.900 4.300.600-3.100 3 .700 4.300L8 11.600l-3.800 2 .700-4.300-3.100-3 4.300-.600z" /></svg>
+          </button>
           <div style={{ flex: 1 }} />
           {isMobile && <button aria-label="Search" onClick={Search.open} style={{ width: 36, height: 36, display: 'grid', placeItems: 'center', background: 'none', border: 'none', color: A.text, cursor: 'pointer', borderRadius: 8 }}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.500"/><path d="M10.500 10.500L14 14"/></svg></button>}
           <button aria-label={Theme.resolve(themePref) === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title="Light / dark theme" onClick={cycleTheme} style={{ background: 'none', border: 'none', color: A.textFaint, cursor: 'pointer', padding: isMobile ? 8 : '2px 8px', borderRadius: 6, display: 'grid', placeItems: 'center' }}>
@@ -9952,6 +10282,7 @@ const App = () => {
                 <ABtn kind="secondary" onClick={() => navigate('FixAccess')}>Fix access</ABtn>
               </div>
             )}
+            <LockNote sessionId={sessionId} page={page} />
             <UndoBanner key={`undo-${sessionId}`} sessionId={sessionId} />
             <CommandsPeek sessionId={sessionId} onOpen={() => navigate('Changes')} />
             <ScreenGuard key={`${sessionId}|${page}|${fresh}`}>{renderScreen()}</ScreenGuard>
@@ -9963,6 +10294,7 @@ const App = () => {
         <SearchHost sessionId={sessionId} onNavigate={navigate} mac={router?.connectionType === 'mac'} />
         <HelpHost onNavigate={navigate} />
         <DialogHost />
+        <AutoLogout onLogout={leaveAll} />
 
         {/* Alert History Panel */}
         {showHistory && (

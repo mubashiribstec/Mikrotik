@@ -32,8 +32,11 @@ test('help: a button named in the text is on a screen', () => {
 test('search: every entry leads to a screen or an article', () => {
   const tasks = [...block('TASKS').matchAll(/\{ title: '([^']+)', find: '([^']*)', (page|help): '([\w-]+)'/g)]; assert.ok(tasks.length > 25); assert.equal(tasks.length, block('TASKS').match(/title:/g).length);
   assert.deepEqual(tasks.filter(t => !(t[3] === 'page' ? nav.includes(t[4]) : ids.has(t[4]))).map(t => t[1]), []);
-  const find = createSearch(tasks.map(t => ({ title: t[1], find: t[2] })), t => [[8, t.title], [5, t.find]]), first = (q) => (find(q, 3)[0] || { item: {} }).item.title;
-  for (const [q, want] of [['block tiktok', 'Block a website or an app'], ['net nahi chal raha', 'Internet not working?'], ['wifi password', 'Change the Wi-Fi password'], ['reboot', 'Restart the router'], ['i want to pause my phone', 'Pause the internet of a device'], ['urdu', 'Language'], ['camera port', 'Open a port']]) assert.equal(first(q), want, q);
+  const settings = [...block('SETTINGS_FIND').matchAll(/\['(\w+)', '([^']+)', '([^']*)'\]/g)], parts = [...block('SETTINGS_NAV').matchAll(/id: '(\w+)'/g)].map(m => m[1]); assert.ok(settings.length > 18); assert.deepEqual([...new Set(settings.map(x => x[1]))].sort(), [...parts].sort(), 'every part of the settings is found');
+  const find = createSearch([...tasks.map(t => ({ title: t[1], find: t[2] })), ...settings.map(x => ({ title: x[2], find: x[3] }))], t => [[8, t.title], [5, t.find]]), first = (q) => (find(q, 3)[0] || { item: {} }).item.title;
+  for (const [q, want] of [['block tiktok', 'Block a website or an app'], ['net nahi chal raha', 'Internet not working?'], ['wifi password', 'Change the Wi-Fi password'], ['reboot', 'Restart the router'], ['i want to pause my phone', 'Pause the internet of a device'], ['urdu', 'Language'], ['camera port', 'Open a port'],
+    // with typing errors, or written as one word
+    ['blokc tikotk', 'Block a website or an app'], ['wifipassword', 'Change the Wi-Fi password'], ['portforward', 'Open a port'], ['intrnet not wrking', 'Internet not working?'], ['telegrm', 'Alerts by Telegram'], ['restrt router', 'Restart the router'], ['fnt size', 'Size of the text'], ['auto logout', 'Log out by itself']]) assert.equal(first(q), want, q);
   assert.equal(find('zzqx', 3).length, 0); assert.equal(find('', 3).length, 0);
 });
 

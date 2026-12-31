@@ -59,7 +59,7 @@ test('every request that changes something belongs to an area', () => {
 // A translation whose English text changed in the page would silently stop working.
 test('languages: every translated text still exists in the program, with the same numbers', () => {
   const root = path.join(__dirname, '../..'), plain = (t) => t.replace(/\\(['"`])/g, '$1').replace(/&amp;/g, '&');
-  const source = plain(['xplobox-api-integrated.html', 'server-enhanced.js', ...['ai-providers', 'internet-lines', 'monitor', 'vpn-backup', 'impact', 'opposites', 'safe-undo', 'internet-check', 'ollama', 'help/problems', 'help/howto', 'help/words', 'help/errors'].map(f => `lib/${f}.js`)].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'));
+  const source = plain(['xplobox-api-integrated.html', 'server-enhanced.js', ...['ai-providers', 'internet-lines', 'monitor', 'vpn-backup', 'impact', 'opposites', 'safe-undo', 'internet-check', 'ollama', 'rights', 'logins', 'network-access', 'users', 'find', 'help/problems', 'help/howto', 'help/words', 'help/errors'].map(f => `lib/${f}.js`)].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n'));
   const flat = source.replace(/\s+/g, ' ').replace(/\d+(?:[.,:]\d+)*/g, '#');
   const count = (t) => (t.match(/#/g) || []).length, bad = [];
   for (const file of fs.readdirSync(path.join(root, 'languages'))) {

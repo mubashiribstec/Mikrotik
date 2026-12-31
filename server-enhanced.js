@@ -33,10 +33,11 @@ const { covers, officePolicies, officeNets, natProblems } = require('./lib/ipsec
 const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
 const { openConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
-const { createSafeUndo } = require('./lib/safe-undo.js');
+const { createSafeUndo, minutesWanted, minutesOf } = require('./lib/safe-undo.js');
 const { createOpposites } = require('./lib/opposites.js');
 const { createImpact, cutsOff, stopsInternet } = require('./lib/impact.js');
 const help = require('./lib/help');
+const { createFind } = require('./lib/find.js');
 const { createInternetCheck } = require('./lib/internet-check.js');
 const { createBedtime } = require('./lib/bedtime.js');
 const { createSpeedTest } = require('./lib/speed-test.js');
@@ -2825,6 +2826,8 @@ async function rosRun(conn, cmd, step) {
 function sendError(res, err) {
   const msg = String(err && err.message || err);
   if (/Invalid or expired session/.test(msg)) return res.status(401).json({ error: msg });
+  const id = res.req && res.req.headers['x-session-id']; // logged out while this request was still running
+  if (id && !sessions.has(id) && !(err && err.status)) return res.status(401).json({ error: 'Invalid or expired session' });
   if (err && Number.isInteger(err.status) && ((err.status >= 400 && err.status < 500) || err.status === 502)) return res.status(err.status).json({ error: msg });
   if (lifecycle.isBug(err)) { lifecycle.logError('request', err); return res.status(500).json({ error: `Something went wrong inside XploBox (${msg}). Look at the router before you try again.` }); }
   return res.status(500).json({ error: msg });
@@ -3119,42 +3122,41 @@ async function ensureDnsFoundation(conn, steps) {
   steps.push({ ok: true, name: 'LAN devices that use other DNS servers are redirected to the router' });
 }
 
-// Returns which service IDs are currently blocked
+// Which services are blocked now, and how
+async function blockedServices(conn) {
+  const methods = {}; // svcId → 'dns'|'mangle'|'layer7'
+
+  const byTag = { match: { comment: `^${ROS_TAG}svc-` } };
+  const [dnsEntries, listed, layer7] = await Promise.all([
+    printRows(conn, '/ip dns static'), rosPrintSafe(conn, '/ip firewall address-list', byTag), rosPrintSafe(conn, '/ip firewall layer7-protocol', byTag),
+  ]);
+  const blockedDomains = new Set(dnsEntries.filter(e => isDnsBlock(e) && !truthy(e.disabled)).map(e => (e.name || '').toLowerCase()));
+
+  const blocked = [];
+  for (const [svcId, domains] of Object.entries(BLOCK_SERVICE_DOMAINS)) {
+    const comment = `xplobox-svc-${svcId}`;
+
+    // Check DNS
+    if (domains.some(d => blockedDomains.has(d.toLowerCase()))) {
+      blocked.push(svcId); methods[svcId] = 'dns'; continue;
+    }
+    // Check address-list (mangle method)
+    if (listed.some(x => x.comment === comment)) {
+      blocked.push(svcId); methods[svcId] = 'mangle'; continue;
+    }
+    // Check Layer-7
+    if (layer7.some(x => x.comment === comment)) {
+      blocked.push(svcId); methods[svcId] = 'layer7'; continue;
+    }
+  }
+
+  return { blocked, methods };
+}
 app.get('/api/firewall/service-status', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
-
-    const conn = getConnection(sessionId);
-
-    // Collect what's blocked via each method
-    const methods = {}; // svcId → 'dns'|'mangle'|'layer7'
-
-    const byTag = { match: { comment: `^${ROS_TAG}svc-` } };
-    const [dnsEntries, listed, layer7] = await Promise.all([
-      printRows(conn, '/ip dns static'), rosPrintSafe(conn, '/ip firewall address-list', byTag), rosPrintSafe(conn, '/ip firewall layer7-protocol', byTag),
-    ]);
-    const blockedDomains = new Set(dnsEntries.filter(e => isDnsBlock(e) && !truthy(e.disabled)).map(e => (e.name || '').toLowerCase()));
-
-    const blocked = [];
-    for (const [svcId, domains] of Object.entries(BLOCK_SERVICE_DOMAINS)) {
-      const comment = `xplobox-svc-${svcId}`;
-
-      // Check DNS
-      if (domains.some(d => blockedDomains.has(d.toLowerCase()))) {
-        blocked.push(svcId); methods[svcId] = 'dns'; continue;
-      }
-      // Check address-list (mangle method)
-      if (listed.some(x => x.comment === comment)) {
-        blocked.push(svcId); methods[svcId] = 'mangle'; continue;
-      }
-      // Check Layer-7
-      if (layer7.some(x => x.comment === comment)) {
-        blocked.push(svcId); methods[svcId] = 'layer7'; continue;
-      }
-    }
-
-    res.json({ blocked, methods });
+    res.json(await blockedServices(getConnection(sessionId)));
   } catch (err) { sendError(res, err); }
 });
 
@@ -4108,7 +4110,7 @@ const checker = createImpact({
 });
 impact = checker.middleware({
   loginOf: (req) => { const id = req.headers['x-session-id'], session = sessions.get(id); return session && !sessionExpired(session) ? { conn: getConnection(id), session, sessionId: id, browser: normalizeIp(req.socket.remoteAddress) } : null; },
-  wayBack: (req, risks) => safeUndo.wayBack(req.path, req.body, { safe: req.headers['x-safe-undo'] === '1', cuts: cutsOff(risks) }),
+  wayBack: (req, risks) => safeUndo.wayBack(req.path, req.body, { safe: !!minutesWanted(req), cuts: cutsOff(risks) }),
 });
 app.get('/api/undo', setupGuard(async (req, res, conn) => { res.json(await safeUndo.status(conn)); }));
 app.post('/api/undo/start', setupGuard(async (req, res, conn) => { res.json(await safeUndo.start(conn, req.body.minutes)); }));
@@ -4994,9 +4996,9 @@ app.post('/api/terminal/complete', setupGuard(async (req, res, conn, session) =>
 }));
 
 // A typed command that can cut you off gets the router's own way back too.
-async function terminalWayBack(conn, risks, page) {
+async function terminalWayBack(conn, risks, page, minutes) {
   if (!cutsOff(risks)) return null;
-  try { return await safeUndo.protect(conn, 'Typed command', { risks, page }); }
+  try { return await safeUndo.protect(conn, 'Typed command', { risks, page, minutes }); }
   catch (e) { throw conflict(`Nothing was sent, because safe undo could not be prepared: ${e.message}. You can switch safe undo off in Settings → General.`); }
 }
 
@@ -5005,7 +5007,7 @@ app.post('/api/terminal/exec', setupGuard(async (req, res, conn, session) => {
   const check = await checkTerminalCommand(session, conn, command, confirm, normalizeIp(req.socket.remoteAddress));
   const secret = rosSafety.redact(String(command)) !== String(command); // the browser must not store it
   if (check.refuse) { const { status, ...body } = check.refuse; return res.status(status).json({ ...body, secret }); }
-  const guard = req.headers['x-safe-undo'] === '1' ? await terminalWayBack(conn, check.risks, pageOf(req)) : null;
+  const guard = minutesWanted(req) ? await terminalWayBack(conn, check.risks, pageOf(req), minutesWanted(req)) : null;
   const run = runTerminalCommand(session, conn, command, check.ok, { timeoutMs: TERMINAL_LIMITS.httpMs });
   const r = await run.done; if (guard) guard.changed();
   if (r.reason === 'failed') return res.status(422).json({ error: r.error, output: r.output, reason: r.reason });
@@ -5042,7 +5044,7 @@ async function terminalSocketMessage(ws, sessionId, data) {
     const secret = rosSafety.redact(String(data.command)) !== String(data.command); // the browser must not store it
     if (check.refuse) return send({ event: 'refused', ...check.refuse, secret });
     const timeoutMs = check.ok.stream ? TERMINAL_LIMITS.streamMs : TERMINAL_LIMITS.commandMs;
-    const guard = data.safeUndo === true ? await terminalWayBack(conn, check.risks, isLoopback(ws.xbFrom) ? '' : sessionId) : null;
+    const guard = minutesOf(data.safeUndo) ? await terminalWayBack(conn, check.risks, isLoopback(ws.xbFrom) ? '' : sessionId, minutesOf(data.safeUndo)) : null;
     const run = runTerminalCommand(session, conn, data.command, check.ok, { timeoutMs, onData: text => send({ event: 'data', text }) });
     ws.terminalRun = { id, run };
     send({ event: 'start', stream: check.ok.stream, risk: check.ok.risk, secret });
@@ -5092,14 +5094,15 @@ app.post('/api/vlans/remove', setupGuard(async (req, res, conn) => {
 
 // ========== FIREWALL EXTRAS ==========
 
+const SERVICE_NAMES = { youtube: ['YouTube', 'Streaming'], facebook: ['Facebook', 'Social'], instagram: ['Instagram', 'Social'], whatsapp: ['WhatsApp', 'Messaging'], messenger: ['Messenger', 'Messaging'], discord: ['Discord', 'Chat'], twitter: ['Twitter / X', 'Social'], reddit: ['Reddit', 'Social'], twitch: ['Twitch', 'Streaming'], tiktok: ['TikTok', 'Social'], netflix: ['Netflix', 'Streaming'], adult: ['Adult Content', 'Adult'], torrents: ['Torrents', 'P2P'], gambling: ['Gambling', 'Gambling'], crypto: ['Crypto Mining', 'Mining'], snapchat: ['Snapchat', 'Social'] };
 app.get('/api/firewall/services', (req, res) => {
   if (!sessions.has(req.headers['x-session-id'])) return res.status(401).json({ error: 'Invalid session' });
-  const cats = { youtube:'Streaming',facebook:'Social',instagram:'Social',whatsapp:'Messaging',messenger:'Messaging',discord:'Chat',twitter:'Social',reddit:'Social',twitch:'Streaming',tiktok:'Social',netflix:'Streaming',adult:'Adult',torrents:'P2P',gambling:'Gambling',crypto:'Mining',snapchat:'Social' };
-  const labels = { youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',whatsapp:'WhatsApp',messenger:'Messenger',discord:'Discord',twitter:'Twitter / X',reddit:'Reddit',twitch:'Twitch',tiktok:'TikTok',netflix:'Netflix',adult:'Adult Content',torrents:'Torrents',gambling:'Gambling',crypto:'Crypto Mining',snapchat:'Snapchat' };
-  res.json(Object.keys(BLOCK_SERVICE_DOMAINS).map(id => ({
-    id, label: labels[id] || id, category: cats[id] || 'Other', domainCount: BLOCK_SERVICE_DOMAINS[id].length,
-  })));
+  res.json(Object.entries(BLOCK_SERVICE_DOMAINS).map(([id, domains]) => ({ id, label: (SERVICE_NAMES[id] || [id])[0], category: (SERVICE_NAMES[id] || [])[1] || 'Other', domainCount: domains.length })));
 });
+
+// Names on the router, for the search of the page
+const finder = createFind({ rosPrintSafe, blockedServices, services: () => Object.keys(BLOCK_SERVICE_DOMAINS).map(id => ({ id, name: (SERVICE_NAMES[id] || [id])[0] })) });
+app.get('/api/find', setupGuard(async (req, res, conn, session) => { res.json(await finder.names(conn, session)); }));
 
 // RouterOS 7.25 prints the port as its own property.
 const withPort = (address, port) => `${address || ''}${port && !String(address).includes(':') ? `:${port}` : ''}`;

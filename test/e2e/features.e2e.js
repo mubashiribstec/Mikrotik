@@ -158,9 +158,9 @@ test('every form does its job with the values it starts with', async () => {
   await button('Rename').first().click(); await rename.getByLabel('Name', { exact: true }).fill("Sara's laptop"); await rename.getByRole('button', { name: 'Save' }).click(); await main.getByText("Sara's laptop").first().waitFor(); await keep();
 
   // Users: add one, then give the own account a new password without losing the connection.
-  await go('Users'); await button('+ Add user').click(); await main.getByLabel(/^Username/).fill('ali'); await main.getByLabel(/^Password/).fill('Str0ng-pass-1'); await button('Add').click(); await gets('/user', { name: 'ali', group: 'read' }); await keep();
-  await main.getByText('(you)').waitFor(); await main.getByRole('button', { name: 'New password' }).first().click(); await main.getByLabel('New password', { exact: true }).fill('Str0ng-pass-2'); await main.getByText('The two passwords differ.').waitFor(); assert.ok(await button('Change password').isDisabled());
-  await main.getByLabel('New password again').fill('Str0ng-pass-2'); await main.getByText(/You use this account now/).waitFor(); await button('Change password').click(); await page.getByText('The password of admin is changed.').waitFor(); assert.equal(c['/user'].find(u => u.name === 'admin').password, 'Str0ng-pass-2');
+  await go('Users'); await button('+ Add login').click(); const box = page.getByRole('dialog'); await box.getByLabel('Name', { exact: true }).fill('ali'); await box.getByLabel(/^Password/).fill('Str0ng-pass-1'); await box.getByRole('button', { name: 'Add login' }).click(); await gets('/user', { name: 'ali', group: 'read' }); await keep();
+  await main.getByText('You', { exact: true }).waitFor(); await main.getByRole('button', { name: 'New password' }).first().click(); await box.getByLabel('New password', { exact: true }).fill('Str0ng-pass-2'); await box.getByText('The two passwords differ.').waitFor(); assert.ok(await box.getByRole('button', { name: 'Change password' }).isDisabled());
+  await box.getByLabel('New password again').fill('Str0ng-pass-2'); await box.getByText(/You use this account now/).waitFor(); await box.getByRole('button', { name: 'Change password' }).click(); await page.getByText('The password of admin is changed.').waitFor(); assert.equal(c['/user'].find(u => u.name === 'admin').password, 'Str0ng-pass-2');
   assert.deepEqual(errors.filter(e => !/status of 400 .*scheduler\/add/.test(e)), []); // refused on purpose, above
   await ctx.close();
 });
@@ -181,7 +181,7 @@ test('scripts, settings history and the problem report', async () => {
   await go('Backup'); await main.getByRole('button', { name: 'Settings history' }).click(); await main.getByLabel('Note (optional)').fill('before the change'); await main.getByRole('button', { name: 'Save a copy now' }).click(); await main.getByText('before the change').waitFor();
   c._answers['/export'] = '/ip dns\nset servers=9.9.9.9\n'; await main.getByRole('button', { name: 'Changed since then' }).first().click(); await main.getByText('set servers=9.9.9.9').waitFor(); await main.getByText('set servers=8.8.8.8').waitFor(); delete c._answers;
 
-  await go('Settings'); await main.getByText('About · Help').click(); await main.getByRole('button', { name: 'Make a report' }).click(); const report = main.getByLabel('Problem report'); await report.waitFor();
+  await go('Settings'); await main.getByRole('button', { name: 'About and help' }).click(); await main.getByRole('button', { name: 'Make a report' }).click(); const report = main.getByLabel('Problem report'); await report.waitFor();
   assert.match(await report.innerText(), /XploBox problem report[\s\S]*RouterOS 7/); assert.doesNotMatch(await report.innerText(), /127\.0\.0\.1/);
   const [file] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: 'Download' }).click()]); assert.equal(file.suggestedFilename(), 'xplobox-problem.txt');
 

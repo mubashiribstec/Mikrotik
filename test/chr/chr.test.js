@@ -285,6 +285,10 @@ async function recover() {
     await ok('/api/scripts/add', { name: 's1', source: ':log info "hello name=x"' }); const run = await ok('/api/scripts/execute', { scriptName: 's1' });
     await until('script done', async () => { const o = await ok(`/api/scripts/${run.executionId}/output`); assert.notEqual(o.status, 'error', JSON.stringify(o)); return o.status === 'done'; }); assert.match(await raw('/log print'), /hello name=x/);
     await ok('/api/scheduler/add', { name: 'j1', onEvent: 's1', startTime: '03:00:00', interval: '1d' }); const j = await items('/api/scheduler', 'j1'); assert.deepEqual([j.onEvent, j.interval, j.startTime], ['s1', '1d', '03:00:00']);
+    // The search finds things by name, and never sees a password.
+    const f = await ok('/api/find'), has = (page, name) => assert.ok(f.items.some(i => i.page === page && i.name === name), `${page}: ${name} is not found in ${JSON.stringify(f.items.map(i => `${i.page}: ${i.name}`)).slice(0, 1500)}`);
+    for (const [page, name] of [['Interfaces', 'ether1'], ['Interfaces', 'vlan20'], ['Bandwidth', 'q1'], ['Users', 'tester'], ['Scripts', 's1'], ['Automation', 'j1'], ['IP Addresses', '192.168.88.1/24']]) has(page, name);
+    assert.ok(f.items.some(i => i.page === 'Firewall'), 'firewall rules'); assert.ok(!/Str0ng-pass/.test(JSON.stringify(f))); assert.ok(f.services.length > 10);
     for (const recipeId of ['daily-backup', 'wan-health-check', 'log-rotation', 'block-office-hours', 'interface-watchdog', 'bandwidth-alert']) { await ok('/api/automation/deploy-recipe', { recipeId }); await ok('/api/automation/remove-recipe', { recipeId }); }
     const ping = await ok('/api/network/ping', { host: '10.0.2.2', count: 3 }); assert.match(JSON.stringify(ping), /10\.0\.2\.2/); await ok('/api/network/traceroute', { host: '10.0.2.2' });
     await ok('/api/netwatch/add', { host: '10.0.2.2', interval: '10s', upScript: ':log info "up name=x"' }); const nw = (await ok('/api/netwatch')).find(n => n.host === '10.0.2.2'); assert.equal(nw.upScript, ':log info "up name=x"');

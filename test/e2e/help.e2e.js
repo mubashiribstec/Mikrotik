@@ -36,7 +36,7 @@ for (const [label, options] of [['desktop', { viewport: { width: 1280, height: 8
     const trust = form.getByRole('button', { name: 'Trust and connect' }); await Promise.race([trust.waitFor(), main.waitFor()]); if (await trust.isVisible()) await trust.click(); await main.waitFor();
 
     // One search box: a task, a device, an error message, the keyboard.
-    await search('block tiktok'); await found.getByRole('option').first().getByText('Block a website or an app').waitFor(); await fits('search'); await shot('search');
+    await search('block tiktok'); await found.getByRole('option').first().getByText('Block for everybody:').waitFor(); await found.getByRole('option').nth(1).getByText('Block a website or an app').waitFor(); await fits('search'); await shot('search');
     await box.fill('192.168.88.2'); await found.getByRole('group', { name: 'Devices' }).getByRole('option').first().waitFor();
     await box.fill('failure: already have such address'); assert.equal(await found.getByRole('group').first().getAttribute('aria-label'), 'Help', 'the explanation comes first'); await page.keyboard.press('Enter'); await help.locator('article').waitFor(); await page.keyboard.press('Escape'); await help.waitFor({ state: 'detached' });
     await search('see who uses the most data'); await page.keyboard.press('ArrowDown'); assert.equal(await found.getByRole('option').nth(1).getAttribute('aria-selected'), 'true'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter'); await found.waitFor({ state: 'detached' }); await main.getByText('Data use', { exact: true }).first().waitFor();

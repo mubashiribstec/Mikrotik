@@ -472,7 +472,10 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
           else {
             for (const [k, v] of Object.entries(props)) {
               if (k === 'disabled') { r._flags = v === 'yes' ? 'X' + (r._flags || '').replace('X', '') : (r._flags || '').replace('X', ''); }
-              else r[k] = v;
+              else if (menu === '/user group' && k === 'policy') { // RouterOS 6: what is not named stays as it is
+                const all = config[menu].find(g => g.name === 'full').policy.split(','), named = v.split(','), was = String(r.policy || '').split(',');
+                r.policy = all.map(x => (named.includes(x) ? x : named.includes(`!${x}`) ? `!${x}` : was.includes(x) ? x : `!${x}`)).join(',');
+              } else r[k] = v;
             }
           }
         }
