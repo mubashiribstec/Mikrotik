@@ -8,8 +8,8 @@
     "start": "node server-enhanced.js",
     "dev": "node --watch server-enhanced.js",
     "build": "node build.js",
-    "test": "node --test test/unit/parse.test.js test/unit/terminal.test.js test/unit/contract.test.js test/unit/mac.test.js test/unit/impact.test.js test/unit/help.test.js test/api/api.test.js test/api/ai.test.js test/api/launcher.test.js test/api/fuzz.test.js test/api/lines.test.js test/api/vpn.test.js test/api/vpn-backup.test.js test/api/mac.test.js test/api/features.test.js test/api/production.test.js test/api/safety.test.js test/api/help.test.js",
-    "test:e2e": "node --test test/e2e/screens.e2e.js test/e2e/mac.e2e.js test/e2e/features.e2e.js test/e2e/office-vpn.e2e.js test/e2e/help.e2e.js test/e2e/looks.e2e.js",
+    "test": "node --test --test-timeout=300000 test/unit/parse.test.js test/unit/terminal.test.js test/unit/contract.test.js test/unit/mac.test.js test/unit/impact.test.js test/unit/help.test.js test/api/api.test.js test/api/ai.test.js test/api/launcher.test.js test/api/fuzz.test.js test/api/lines.test.js test/api/vpn.test.js test/api/vpn-backup.test.js test/api/mac.test.js test/api/features.test.js test/api/production.test.js test/api/safety.test.js test/api/help.test.js test/api/network.test.js test/api/rights.test.js",
+    "test:e2e": "node --test --test-timeout=300000 test/e2e/screens.e2e.js test/e2e/mac.e2e.js test/e2e/features.e2e.js test/e2e/office-vpn.e2e.js test/e2e/help.e2e.js test/e2e/looks.e2e.js",
     "lint": "node test/lint.js",
     "build:exe": "node packaging/build-exe.js",
     "mock-router": "node test/mock-router.js",
@@ -28,7 +28,7 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@babel/standalone": "^8.1.9",
+    "@babel/standalone": "^7.29.21",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
     "qrcode": "^1.5.4",

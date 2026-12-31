@@ -93,8 +93,8 @@ test('live updates: only what a page asked for, only when it changed', async () 
   const { createLive } = require('../../lib/live.js'), http = require('http');
   const server = http.createServer(); await new Promise(r => server.listen(0, '127.0.0.1', r));
   let value = 1, asked = { a: 0, b: 0 }, connected = true;
-  const live = createLive({ server, everyMs: 30, topics: { a: async () => { asked.a++; await sleep(5); return { value }; }, b: async () => { asked.b++; return 1; } }, getConnection: (id) => { if (id !== 's') throw new Error('no'); return { isConnected: connected }; }, isAllowedHostHeader: () => true, isSameOrigin: () => true, onTerminal() {} });
-  const got = [], ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws`); ws.on('message', m => got.push(JSON.parse(m)));
+  const live = createLive({ everyMs: 30, topics: { a: async () => { asked.a++; await sleep(5); return { value }; }, b: async () => { asked.b++; return 1; } }, getConnection: (id) => { if (id !== 's') throw new Error('no'); return { isConnected: connected }; }, isAllowedHostHeader: () => true, isSameOrigin: () => true, onTerminal() {} });
+  live.attach(server); const got = [], ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws`); ws.on('message', m => got.push(JSON.parse(m)));
   await new Promise(r => ws.on('open', r)); ws.send('{"action":"auth","sessionId":"s"}'); await until('in', () => got.some(m => m.type === 'auth-ok'));
   await sleep(150); assert.deepEqual(asked, { a: 0, b: 0 }, 'nobody looks: the router is left alone');
   ws.send('{"action":"subscribe","endpoint":"a"}'); ws.send('{"action":"subscribe","endpoint":"constructor"}'); ws.send('null'); ws.send('not json');

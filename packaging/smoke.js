@@ -43,7 +43,7 @@ const step = (t) => console.log(`ok  ${t}`);
     const me = JSON.parse(fs.readFileSync(path.join(data, 'running.json'), 'utf8'));
     step(`started in ${Date.now() - t0} ms on port ${me.port}; data in the per-user folder`);
     assert.notEqual(me.port, taken); assert.match(log, /used by another program/); step('used port: took the next free one');
-    assert.match(log, /Local-only mode/);
+    assert.match(log, /Other devices cannot open it/);
     const lan = Object.values(os.networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal);
     if (lan) {
       const open = await new Promise(r => { const s = net.connect({ host: lan.address, port: me.port, timeout: 2000 }, () => { s.destroy(); r(true); }); s.on('error', () => r(false)); s.on('timeout', () => { s.destroy(); r(false); }); });

@@ -145,10 +145,10 @@ test('item 1: started without HOST it listens on 127.0.0.1 only', async () => {
   try {
     await new Promise((res, rej) => {
       const t = setTimeout(() => rej(new Error('no start: ' + out)), 40000);
-      child.stdout.on('data', d => { out += d; if (/On this computer[\s\S]*(mode|network)/.test(out)) { clearTimeout(t); res(); } });
+      child.stdout.on('data', d => { out += d; if (/On this computer[\s\S]*Phones and other devices/.test(out)) { clearTimeout(t); res(); } });
       child.stderr.on('data', d => { out += d; });
     });
-    assert.match(out, /Local-only mode/);
+    assert.match(out, /Other devices cannot open it/);
     const tryConnect = (host) => new Promise(res => {
       const sock = net.connect(port, host, () => { sock.destroy(); res(true); });
       sock.on('error', () => res(false));

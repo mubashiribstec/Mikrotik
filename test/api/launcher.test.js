@@ -46,7 +46,7 @@ test('20b: two starts at the same moment give one server; --stop stops it; a cra
   await Promise.all(both.map(c => c.ready));
   const servers = both.filter(c => /To stop XploBox/.test(c.log)), others = both.filter(c => /already running/.test(c.log));
   assert.equal(servers.length, 1, both.map(c => c.log).join('\n---\n')); assert.equal(others.length, 1);
-  assert.match(servers[0].log, /Local-only mode/);
+  assert.match(servers[0].log, /Other devices cannot open it/);
   const stop = run(dir, '--stop'); await stop.done; assert.match(stop.log, /was stopped/); await servers[0].done;
 
   const crash = await run(dir).ready; assert.match(crash.log, new RegExp(`localhost:${port}`)); // remembered port

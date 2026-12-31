@@ -250,6 +250,32 @@ async function recover() {
     await until('the first line is used again', async () => /^10\.0\.2\./.test(await leaves(`104.16.136.${n++}`)), 90000); console.log(`     back after ${Math.round((Date.now() - t) / 1000)} s`);
     await ok('/api/wan/remove-lb', {}); assert.doesNotMatch(await raw('/export'), /xplobox-lb/); await until('internet', () => online());
   }, 330);
+  await step('logins: groups, addresses, off and on, and what a login may change', async () => {
+    const users = async (n) => (await ok('/api/users')).find(u => u.name === n), pass = 'Str0ng-pass-7';
+    // As somebody else: another login of XploBox on the same router.
+    const as = async (username, fn) => {
+      const boss = sid; sid = undefined;
+      try { const r = await call('/api/login', { host: '192.168.88.1', port: 22, username, password: pass, connectionType: 'ssh' }); if (r.status !== 200) return { refused: r.status, error: r.body.error }; sid = r.body.sessionId; const out = await fn(); await call('/api/logout', {}); return out; } finally { sid = boss; }
+    };
+    const g = await ok('/api/users/groups'); console.log('     rights:', g.all.join(' ')); for (const x of g.groups) console.log(`     ${x.name}: ${x.rights.join(' ')}`);
+    assert.deepEqual(g.groups.filter(x => x.builtIn).map(x => x.name).sort(), ['full', 'read', 'write']); assert.deepEqual(g.groups.filter(x => x.manages).map(x => x.name), ['full']);
+    await ok('/api/users/add', { name: 'desk', group: 'write', password: pass, comment: 'Front desk', areas: ['devices'] }); assert.match(await raw('/user print detail'), /Front desk \[xplobox devices\]/);
+    const me = await as('desk', async () => ({ me: (await ok('/api/logins')).me, dns: await call('/api/dns/static/add', { name: 'desk.lan', address: '192.168.88.9' }), rename: await call('/api/devices/rename', { mac: MAC, name: 'Desk PC' }) }));
+    console.log('     as desk:', JSON.stringify(me).slice(0, 600));
+    assert.deepEqual([me.me.group, me.me.areas, me.me.manages], ['write', ['devices'], false]); assert.equal(me.dns.status, 403); assert.equal(me.rename.status, 200); assert.doesNotMatch(await raw('/ip dns static print terse'), /desk\.lan/);
+    // allowed addresses: this PC, then somewhere else, then everywhere again
+    await ok('/api/users/set', { name: 'desk', address: '192.168.88.0/24, 192.168.77.5' }); assert.equal((await users('desk')).address, '192.168.88.0/24, 192.168.77.5/32'); assert.equal((await as('desk', async () => 1)), 1);
+    await ok('/api/users/set', { name: 'desk', address: '192.168.77.0/24' }); const far = await as('desk', async () => 1); assert.ok(far.refused, JSON.stringify(far)); console.log('     from another address:', far.refused, far.error);
+    await ok('/api/users/set', { name: 'desk', address: '' }); assert.equal((await users('desk')).address, ''); assert.equal(await as('desk', async () => 1), 1);
+    assert.equal((await call('/api/users/set', { name: 'admin', address: '192.168.77.0/24' })).status, 409, 'never lock out the login XploBox uses');
+    await ok('/api/users/set', { name: 'desk', disabled: true }); assert.equal((await users('desk')).disabled, true); assert.ok((await as('desk', async () => 1)).refused); await ok('/api/users/set', { name: 'desk', disabled: false });
+    // a group of our own
+    const rights = ['ssh', 'read', 'test', 'winbox', 'api']; await ok('/api/users/groups/save', { name: 'helpdesk', rights }); const own = (await ok('/api/users/groups')).groups.find(x => x.name === 'helpdesk'); assert.deepEqual([...own.rights].sort(), [...rights].sort());
+    await ok('/api/users/groups/save', { name: 'helpdesk', rights: ['ssh', 'read'] }); assert.deepEqual((await ok('/api/users/groups')).groups.find(x => x.name === 'helpdesk').rights.sort(), ['read', 'ssh']);
+    await ok('/api/users/set', { name: 'desk', group: 'helpdesk', areas: null }); const u = await users('desk'); assert.deepEqual([u.group, u.areas, u.comment], ['helpdesk', null, 'Front desk']);
+    const low = await as('desk', async () => ({ me: (await ok('/api/logins')).me, dns: await call('/api/dns/static/add', { name: 'low.lan', address: '192.168.88.9' }) })); console.log('     only read:', JSON.stringify(low).slice(0, 400)); assert.notEqual(low.dns.status, 200);
+    assert.equal((await call('/api/users/groups/remove', { name: 'helpdesk' })).status, 409); await ok('/api/users/remove', { name: 'desk' }); await ok('/api/users/groups/remove', { name: 'helpdesk' }); assert.doesNotMatch(await raw('/user print detail'), /desk/);
+  });
   await step('everything else that changes the router', async () => {
     const items = async (menu, name) => (await ok(menu)).find(x => x.name === name);
     await ok('/api/dns/static/add', { name: 'nas.lan', address: '192.168.88.9' }); await ok('/api/dns/static/remove', { id: (await items('/api/dns/static', 'nas.lan')).id, name: 'nas.lan' });

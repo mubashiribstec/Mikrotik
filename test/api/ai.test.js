@@ -102,12 +102,14 @@ test('21a: the key is encrypted on disk, masked in the UI and tied to its provid
 });
 
 test('21a: only a router user with full rights can change the AI settings', async () => {
-  const s = I.sessions.get(sid), was = s.isAdmin; s.isAdmin = false;
+  // A login in the group "write" that may change everything else: the router says so, not XploBox.
+  const s = I.sessions.get(sid), was = s.username; s.username = 'desk'; s.rights = undefined;
+  router.config['/user'].push({ name: 'desk', group: 'write', disabled: false });
   try {
     assert.equal((await post('/api/ai/settings', { provider: 'custom', baseUrl: ai.url, model: 'm' })).status, 403);
     assert.equal((await j('/api/ai/settings', { method: 'DELETE' })).status, 403);
     assert.equal((await j('/api/ai/settings')).body.canEdit, false);
-  } finally { s.isAdmin = was; }
+  } finally { s.username = was; s.rights = undefined; router.config['/user'] = router.config['/user'].filter(u => u.name !== 'desk'); }
 });
 
 test('21c: no secret is in anything sent to the provider', async () => {

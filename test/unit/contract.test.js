@@ -47,6 +47,15 @@ test('every request from the page matches a route and the fields it reads', () =
   assert.deepEqual(problems, []);
 });
 
+// A new address that changes something must say who may use it (lib/rights.js).
+test('every request that changes something belongs to an area', () => {
+  const { areaOf, AREAS } = require('../../lib/rights.js');
+  const src = fs.readFileSync(path.join(root, 'server-enhanced.js'), 'utf8') + fs.readdirSync(path.join(root, 'lib')).filter(f => f.endsWith('.js')).map(f => fs.readFileSync(path.join(root, 'lib', f), 'utf8')).join('\n');
+  const list = [...src.matchAll(/^\s*app\.(?:post|put|delete|patch)\('(\/api\/[^']+)'/gm)].map(m => m[1].replace(/:\w+/g, 'x')); assert.ok(list.length > 100, `${list.length} found`);
+  assert.deepEqual(list.filter(p => areaOf(p) === 'unknown'), []);
+  assert.deepEqual([...new Set(list.map(areaOf))].filter(Boolean).sort(), [...AREAS].sort(), 'no area without a use');
+});
+
 // A translation whose English text changed in the page would silently stop working.
 test('languages: every translated text still exists in the program, with the same numbers', () => {
   const root = path.join(__dirname, '../..'), plain = (t) => t.replace(/\\(['"`])/g, '$1').replace(/&amp;/g, '&');

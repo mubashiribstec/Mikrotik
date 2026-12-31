@@ -127,7 +127,9 @@ function defaultConfig() {
     '/user group': [
       { name: 'full', policy: 'local,telnet,ssh,ftp,reboot,read,write,policy,test,winbox,password,web,sniff,sensitive,api,romon,rest-api' },
       { name: 'read', policy: 'local,telnet,ssh,reboot,read,!write,!policy,test,winbox,password,web,sniff,!sensitive,api,romon,rest-api' },
+      { name: 'write', policy: 'local,telnet,ssh,reboot,read,write,!policy,test,winbox,password,web,sniff,!sensitive,api,romon,rest-api' },
     ],
+    '/user active': [],
     '/queue simple': [],
     '/system scheduler': [], '/system script': [], '/ip hotspot user': [],
     '/routing table': [{ name: 'main', _flags: 'D' }],
@@ -498,7 +500,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     clients.add(client); client.on('close', () => clients.delete(client));
     client.setNoDelay(true);
     client.on('authentication', (ctx) => {
-      if (ctx.method === 'password' && ctx.username === USER && ctx.password === password) ctx.accept();
+      if (ctx.method === 'password' && (ctx.username === USER || config['/user'].some(u => u.name === ctx.username && !/X/.test(u._flags || ''))) && ctx.password === password) ctx.accept();
       else ctx.reject(['password']);
     });
     client.on('ready', () => client.on('session', (accept) => {

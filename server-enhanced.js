@@ -45,6 +45,10 @@ const { createRouterStore } = require('./lib/router-store.js');
 const { createMonitor } = require('./lib/monitor.js');
 const { createSettingsHistory, compare: compareSettings } = require('./lib/settings-history.js');
 const { createLive } = require('./lib/live.js');
+const { createNetworkAccess } = require('./lib/network-access.js');
+const { createRights } = require('./lib/rights.js');
+const { createUsers } = require('./lib/users.js');
+const { createLogins, deviceName } = require('./lib/logins.js');
 const { createLifecycle } = require('./lib/lifecycle.js');
 const { problemReport } = require('./lib/problem-report.js');
 const auditLog = createAuditLog(DATA_DIR); // terminal and AI assistant actions, secrets removed
@@ -283,6 +287,7 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use((req, res, next) => network.redirect(req, res, next));
 app.use(lifecycle.middleware);
 app.use(express.json({ limit: '2mb' }));
 // Express 5 leaves req.body undefined when there is no body; handlers destructure it.
@@ -994,7 +999,7 @@ const isMac = (conn) => conn instanceof RouterMacConnection;
 // matter what (a dashboard left open polls forever, so idle alone never ends it).
 const SESSION_IDLE_MS = Math.max(5, parseInt(process.env.XPLOBOX_SESSION_IDLE_MIN, 10) || 120) * 60 * 1000;
 const SESSION_MAX_MS = Math.max(1, parseFloat(process.env.XPLOBOX_SESSION_MAX_HOURS) || 12) * 3600 * 1000;
-let monitor = null, live = null; // set further down, once everything they need exists
+let monitor = null, live = null, network = null; // set further down, once everything they need exists
 function sessionExpired(s, now = Date.now()) { return now - s.createdAt > SESSION_MAX_MS || now - s.lastActivity > SESSION_IDLE_MS; }
 
 // Ends a session everywhere: router connection closed, router password wiped from memory,
@@ -1849,7 +1854,8 @@ const discoverLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHead
 
 // Loopback = the browser runs on the same computer as XploBox.
 const isLoopback = (a) => /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(String(a || ''));
-function isLoopbackReq(req) { return isLoopback(req.socket && req.socket.remoteAddress); }
+// (Not when a proxy on this computer passes on what comes from elsewhere.)
+function isLoopbackReq(req) { return isLoopback(req.socket && req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && !req.headers.forwarded; }
 
 // Discovery lists every MikroTik on the network, so it needs a session — except from this
 // computer itself, where "Find my MikroTik" on the login page has no session yet.
@@ -1990,6 +1996,7 @@ app.post('/api/login', connectLimiter, loginLimiter, async (req, res) => {
     sessions.set(sessionId, {
       sessionId, host, port: connPort, username, connectionType, emptyPassword: password === '',
       createdAt: Date.now(), lastActivity: Date.now(), expiresAt: Date.now() + SESSION_MAX_MS,
+      from: normalizeIp(req.socket.remoteAddress), device: deviceName(req.headers['user-agent']), browser: /^[\w-]{8,64}$/.test(String(req.headers['x-browser'])) ? String(req.headers['x-browser']) : '',
     });
     connections.set(sessionId, conn);
     if (safeUndo) safeUndo.recheck(conn);
@@ -2025,6 +2032,10 @@ app.post('/api/logout', async (req, res) => {
 let safeUndo = null, impact = null; // set further down
 
 app.use('/api/', apiLimiter);
+// May this login change this? (lib/rights.js)
+const liveSession = (req) => { const s = sessions.get(req.headers['x-session-id']); return s && !sessionExpired(s) ? s : null; };
+const rights = createRights({ rosPrint: (...a) => rosPrint(...a), sessionOf: liveSession, connectionOf: (req) => getConnection(req.headers['x-session-id']), isHere: isLoopbackReq, network: () => network || {} });
+app.use(rights.middleware);
 // What can go wrong with this change? Asked first, answered with 428 when there is a risk (lib/impact.js).
 app.use((req, res, next) => impact(req, res, next));
 // Keeps the RouterOS commands behind every button (lib/change-log.js). Before safe undo, to see its timer too.
@@ -2778,50 +2789,7 @@ app.post('/api/scripts/remove', setupGuard(async (req, res, conn) => {
 
 // ========== USERS — /user management (RouterOS top-level, NOT /ip user) ==========
 
-app.get('/api/users', setupGuard(async (req, res, conn) => {
-  const users = await rosPrintWithIds(conn, '/user');
-  res.json(users.map(u => ({
-    id: u.id || '', name: u.name || '', group: u.group || 'read', address: u.address || '',
-    disabled: !!u.disabled, comment: u.comment || '', lastLogin: u.last_logged_in || '',
-  })));
-}));
-
-app.post('/api/users/add', setupGuard(async (req, res, conn) => {
-  const { name, password, group = 'read', comment } = req.body;
-  const n = V.name(name, 'Username');
-  const g = V.name(group, 'Group');
-  let cmd = `/user add name="${n}" password=${V.secret(password, 'Password', { min: 8, max: 128 })} group="${g}"`;
-  if (comment) cmd += ` comment=${V.text(comment, 'Comment')}`;
-  await rosRun(conn, cmd, 'Add user');
-  res.json({ success: true, message: `User "${n}" added` });
-}));
-
-// Lockout guards: never remove the account XploBox is logged in with, or the last
-// enabled user with full rights.
-app.post('/api/users/remove', setupGuard(async (req, res, conn, session) => {
-  const n = V.name(req.body.name, 'Username');
-  if (session && n === session.username) throw conflict(`"${n}" is the account XploBox is logged in with. Log in as another full user to remove it.`);
-  const users = await rosPrint(conn, '/user');
-  const target = users.find(u => u.name === n);
-  if (!target) throw conflict(`User "${n}" no longer exists. Reload the list.`);
-  const fullLeft = users.filter(u => u.name !== n && u.group === 'full' && !u.disabled);
-  if (target.group === 'full' && fullLeft.length === 0) throw conflict(`"${n}" is the last enabled user with full rights. Removing it would lock everyone out.`);
-  await rosRun(conn, `/user remove [find name="${n}"]`, 'Remove user');
-  res.json({ success: true, message: `User "${n}" removed` });
-}));
-
-app.post('/api/users/set-password', setupGuard(async (req, res, conn, session) => {
-  const { name, password } = req.body;
-  const n = V.name(name, 'Username');
-  const pw = V.secret(password, 'Password', { min: 8, max: 128 });
-  const count = await conn.execute(`:put [:len [/user find name="${n}"]]`);
-  if (!(parseInt(count, 10) > 0)) throw badInput(`No user named "${n}"`);
-  await rosRun(conn, `/user set [find name="${n}"] password=${pw}`, 'Set password');
-  // Logins of XploBox with this account: keep them in step, so that they can reconnect.
-  const watched = monitor && monitor.of(req.headers['x-session-id']);
-  for (const c of [...connections.values(), watched && watched.own]) if (c && c.config && c.config.password !== null && c.config.host === conn.config.host && c.config.username === n) c.config.password = String(password);
-  res.json({ success: true, message: `Password updated for ${n}` });
-}));
+// The routes are added further down, when everything they need exists: lib/users.js, lib/logins.js.
 
 // ========== FIREWALL — SERVICE BLOCK/UNBLOCK ==========
 
@@ -5069,6 +5037,7 @@ async function terminalSocketMessage(ws, sessionId, data) {
     const conn = getConnection(sessionId);
     const session = sessions.get(sessionId);
     session.lastActivity = Date.now();
+    const no = await rights.refusal(conn, session, 'terminal', ws.xbReq); if (no) return send({ event: 'refused', status: 403, error: no.error, secret: rosSafety.redact(String(data.command)) !== String(data.command) });
     const check = await checkTerminalCommand(session, conn, data.command, data.confirm, ws.xbFrom);
     const secret = rosSafety.redact(String(data.command)) !== String(data.command); // the browser must not store it
     if (check.refuse) return send({ event: 'refused', ...check.refuse, secret });
@@ -5307,15 +5276,7 @@ app.get('/api/config/compare', setupGuard(async (req, res, conn) => {
 // Notification settings are shared by everyone using this XploBox, so only a router user
 // with full rights ("policy" + "write") may change them or send a test.
 async function requireRouterAdmin(conn, session, what = 'change notification settings') {
-  if (session.isAdmin === undefined) {
-    const users = await rosPrintSafe(conn, '/user');
-    const me = users.find(u => u.name === session.username);
-    const groups = await rosPrintSafe(conn, '/user group');
-    const g = me && groups.find(x => x.name === me.group);
-    const pol = String((g && g.policy) || '').split(',').map(x => x.trim());
-    session.isAdmin = !!me && (me.group === 'full' || (pol.includes('policy') && pol.includes('write')));
-  }
-  if (!session.isAdmin) { const e = new Error(`Only a router user with full rights can ${what}`); e.status = 403; throw e; }
+  if (!(await rights.of(conn, session)).manages) { const e = new Error(`Only a router user with full rights can ${what}`); e.status = 403; throw e; }
 }
 
 const maskWebhook = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}/…`; } catch { return ''; } };
@@ -6239,6 +6200,20 @@ app.get('/fonts/:file', (req, res) => {
   sendAppFile(req, res, path.join(__dirname, 'assets', 'fonts', req.params.file));
 });
 
+const sameRouter = (conn) => [...sessions.values()].filter(s => { const c = connections.get(s.sessionId); return c && c.config && c.config.host === conn.config.host; });
+createUsers({
+  app, setupGuard, rosPrint, rosPrintWithIds, rosPrintSafe, rosRun, rosEscape, V, badInput, conflict, covers: addressListCovers, rightsChanged: (conn) => rights.forget(sameRouter(conn)),
+  // Logins of XploBox with this account: keep them in step, so that they can reconnect.
+  passwordChanged: (conn, name, password, sessionId) => {
+    const watched = monitor && monitor.of(sessionId);
+    for (const c of [...connections.values(), watched && watched.own]) if (c && c.config && c.config.password !== null && c.config.host === conn.config.host && c.config.username === name) c.config.password = password;
+  },
+});
+createLogins({
+  app, setupGuard, sessions, endSession, rights, badInput, isHere: isLoopbackReq, audit: (e) => auditLog.note(e), forbidden: (m) => { const e = new Error(m); e.status = 403; return e; },
+  leave: async (id) => { if (connections.has(id)) await safeUndo.leave(connections.get(id)); }, network: { status: () => network.status(), share: (on) => network.share(on), set: (o) => network.set(o), get lookOnly() { return !!network && network.lookOnly; } },
+});
+
 const APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -6283,13 +6258,10 @@ app.use((err, req, res, next) => {
 
 const PORT = parseInt(process.env.PORT, 10) || 4444;
 // Default: only this computer can open XploBox. The router password travels from the
-// browser to XploBox on every login, so LAN access over plain HTTP is an explicit opt-in.
+// browser to XploBox on every login, so access from the network is an explicit choice.
 const HOST = process.env.HOST || '127.0.0.1';
-const LAN_WARNING = 'Anyone on this network can see the router password while you log in over HTTP.';
-
-// Optional HTTPS with your own certificate: XPLOBOX_TLS_CERT and XPLOBOX_TLS_KEY (PEM files).
-// Never required for localhost. Create a self-signed pair with:
-//   openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=xplobox" -keyout key.pem -out cert.pem
+// Your own certificate: XPLOBOX_TLS_CERT and XPLOBOX_TLS_KEY (PEM files). Without one XploBox makes
+// a certificate itself as soon as other devices may open it (lib/network-access.js).
 function createServer() {
   const certFile = process.env.XPLOBOX_TLS_CERT, keyFile = process.env.XPLOBOX_TLS_KEY;
   if (certFile && keyFile) {
@@ -6300,48 +6272,42 @@ function createServer() {
 const server = createServer();
 const USING_TLS = server instanceof https.Server;
 live = createLive({
-  server, getConnection, isAllowedHostHeader, isSameOrigin, onTerminal: terminalSocketMessage,
+  getConnection, isAllowedHostHeader, isSameOrigin, onTerminal: terminalSocketMessage, isPlainAllowed: (req) => network.mayStayPlain(req),
   // What a page can ask to be kept up to date about.
   topics: {
     '/api/system-stats': (conn, sessionId) => fetchSystemStats(conn, sessionId), '/api/interfaces': fetchInterfaces, '/api/wan-status': fetchWanStatus, '/api/firewall': fetchFirewall,
     '/api/bandwidth': fetchBandwidth, '/api/dhcp-clients': fetchDhcpClients, '/api/wireless': fetchWireless, '/api/vpn': fetchVpn, '/api/logs': fetchLogs,
   },
 });
-
-function lanAddresses() {
-  const out = [];
-  for (const list of Object.values(require('os').networkInterfaces())) {
-    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
-  }
-  return out;
-}
+live.attach(server);
+const ENCRYPT = !USING_TLS && !/^(off|no|0|false)$/i.test(process.env.XPLOBOX_HTTPS || '');
+network = createNetworkAccess({ app, main: server, attach: (s) => live.attach(s), dataDir: DATA_DIR, hostnameOf, encrypt: ENCRYPT });
+lifecycle.atStop(() => network.stop());
 
 function isLoopbackHost(h) { return h === '127.0.0.1' || h === 'localhost' || h === '::1'; }
 
 function announce(host, port) {
-  const scheme = USING_TLS ? 'https' : 'http';
   console.log(`XploBox is running.`);
-  console.log(`  On this computer:  ${scheme}://localhost:${port}`);
-  if (isLoopbackHost(host)) {
-    console.log(`  Local-only mode: other devices cannot open it. (${packaged ? 'Start it with --lan' : 'Use HOST=0.0.0.0 or install --lan'} for phones/tablets.)`);
-  } else {
-    const ips = (host === '0.0.0.0' || host === '::') ? lanAddresses() : [host];
-    for (const ip of ips) console.log(`  On your network:   ${scheme}://${ip}:${port}`);
-    if (!USING_TLS) console.warn(`  WARNING: LAN mode over HTTP. ${LAN_WARNING}`);
-  }
+  console.log(`  On this computer:  ${USING_TLS ? 'https' : 'http'}://localhost:${port}`);
+  const net = network.status();
+  if (!net.on) return console.log('  Other devices cannot open it. For phones and tablets: Settings → Phones and other devices.');
+  for (const u of net.urls) console.log(`  On your network:   ${u}`);
+  if (net.problem) console.warn(`  WARNING: other devices cannot open it: ${net.problem}`);
+  if (!net.encrypted) console.warn('  WARNING: not encrypted (XPLOBOX_HTTPS=off). Anyone on this network can see the router password while you log in.');
+  else if (net.fingerprint) console.log(`  Each device warns once, because XploBox made its certificate itself. Fingerprint:\n    ${net.fingerprint}`);
+  return undefined;
 }
 
 function start(port = PORT, host = HOST, { quiet = false } = {}) {
   return new Promise((resolve, reject) => {
-    const failed = (err) => { server.off('listening', ready); reject(err); };
-    const ready = () => {
-      server.off('error', failed);
-      if (!quiet) announce(host, server.address().port);
-      resolve(server);
-    };
-    server.once('error', failed);
-    server.once('listening', ready);
-    server.listen(port, host);
+    const onNetwork = !isLoopbackHost(host), l = onNetwork && !USING_TLS ? network.createListener() : server;
+    l.once('error', reject);
+    l.listen(port, host, async () => {
+      l.off('error', reject);
+      try { await network.started(l.address().port, onNetwork); } catch (e) { l.close(); return reject(e); }
+      if (!quiet) announce(host, l.address().port);
+      return resolve(l);
+    });
   });
 }
 
@@ -6350,7 +6316,7 @@ module.exports = { app, server, start, announce, install: lifecycle.install, sto
   rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, uptimeSeconds, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,
   validateWebhookUrl, blockedTargetAddress, httpPost, addressListCovers,
-  TERMINAL_LIMITS, auditLog, get monitor() { return monitor; },
+  TERMINAL_LIMITS, auditLog, network, get monitor() { return monitor; },
 } };
 
 if (require.main === module) {
