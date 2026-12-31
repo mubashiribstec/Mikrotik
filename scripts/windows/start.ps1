@@ -8,7 +8,7 @@ $url = "http://localhost:$($s.PORT)"
 if (Get-XploProcess) {
   Write-Host "XploBox is already running: $url"
 } else {
-  if ((Get-NodeMajor) -lt 20) { throw 'Node.js 20 or newer is missing. Run install.bat first.' }
+  if ((Get-NodeVersion) -lt $NodeMin) { throw "Node.js $NodeMin or newer is missing. Run install.bat first." }
   if (-not (Test-Path (Join-Path $AppDir 'node_modules'))) { throw "XploBox isn't installed yet. Run install.bat first." }
   New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
   $server = Join-Path $AppDir 'server-enhanced.js'

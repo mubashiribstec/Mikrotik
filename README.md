@@ -60,7 +60,7 @@ Settings are kept in `%APPDATA%\XploBox`, see [what is stored](#what-xplobox-sto
 
 ### Windows: from source
 
-This needs Node.js 20 or newer, which the installer sets up if it's missing or too old.
+This needs Node.js 22.18 or newer, which the installer sets up if it's missing or too old.
 
 1. Download XploBox: on GitHub click **Code → Download ZIP**, then extract it (for example to `C:\XploBox`).
 2. Double-click **`install.bat`**.
@@ -70,7 +70,7 @@ Options (run from a Command Prompt in the folder): `install.bat -Autostart` star
 
 ### Linux and macOS
 
-This needs Node.js 20 or newer; the installer sets it up if it's missing or too old.
+This needs Node.js 22.18 or newer; the installer sets it up if it's missing or too old.
 
 ```bash
 git clone https://github.com/mubashiribstec/Mikrotik.git XploBox
@@ -312,8 +312,8 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 
 ## How it is built
 
-- **Server**: Node.js 20+ with Express 5 (`server-enhanced.js`). It talks to the MikroTik with `ssh2` (SSH) or its own RouterOS API client (port 8728, or 8729 over TLS), and pushes live data to the page over WebSocket (`ws`).
-- **Web page**: React 18, written as one JSX file (`xplobox-api-integrated.html`). `npm run build` (`build.js`) compiles it once with Babel into `dist/` (`index.html` + `app.js`); the server serves that with React from `node_modules`, so the page needs no internet connection. If `dist/` is missing or older than the source, the server rebuilds it at start.
+- **Server**: Node.js 22.18+ with Express 5 (`server-enhanced.js`). It talks to the MikroTik with `ssh2` (SSH) or its own RouterOS API client (port 8728, or 8729 over TLS), and pushes live data to the page over WebSocket (`ws`).
+- **Web page**: React 18, written as one JSX file (`xplobox-api-integrated.html`). `npm run build` (`build.js`) compiles it once with Babel into `dist/` (`index.html`, `boot.js`, `app.js` and one file per language); the server serves that with React from `node_modules`, so the page needs no internet connection. If `dist/` is missing or older than the source, the server rebuilds it at start.
 - **No database**: router settings live on the router; XploBox keeps only notification settings in its data folder.
 
 ## For developers

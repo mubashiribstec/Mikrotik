@@ -120,7 +120,7 @@ RouterOS 6 uses `routing-mark=` and `type=blackhole` instead of routing tables. 
 
 ## The web page
 
-`build.js` extracts the `<script type="text/babel">` block, compiles it with `@babel/standalone` and writes `dist/index.html` and `dist/app.js`. React comes from `node_modules` and is served at `/vendor/`. The server rebuilds automatically when the HTML is newer than `dist/`. Only `dist/` and `/vendor/` are served; everything else returns the app page, so files like `notif-config.json` are never exposed.
+`build.js` extracts the `<script type="text/babel">` block, compiles it with `@babel/standalone` and writes `dist/`: `index.html`, `boot.js` (sets theme, accent and text size before anything is drawn, then loads the language and the program), `app.js` and one `lang-<id>.js` per language, which only people who use it download. The page names them with a number that follows their text (`?v=…`), so browsers keep them until they change; they are sent with brotli or gzip. React comes from `node_modules` and is served at `/vendor/`. The server rebuilds automatically when the HTML is newer than `dist/`. Only `dist/` and `/vendor/` are served; everything else returns the app page, so files like `notif-config.json` are never exposed.
 
 Inside the page: `API.call` adds the session header, asks once when the server answers with a risk (428) or the endpoint destroys something (`CONFIRM_RULES`) and raises the "server unreachable" banner. `UI.toast` / `UI.confirm` replace browser dialogs. Colours are CSS variables, so light and dark themes switch without re-rendering. Below 860px the sidebar becomes a drawer.
 

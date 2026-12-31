@@ -15,20 +15,20 @@ Write-Host "Installing in $AppDir"
 
 # ------------------------------------------------------------ Node.js
 Write-Step 'Checking Node.js'
-if ((Get-NodeMajor) -ge 20) {
+if ((Get-NodeVersion) -ge $NodeMin) {
   Write-Ok "Node.js $(node -v)"
 } else {
-  if ((Get-NodeMajor) -gt 0) { Write-Warn "Node.js $(node -v) is too old (need 20 or newer)." } else { Write-Warn 'Node.js is not installed.' }
+  if ((Get-NodeVersion) -gt [version]'0.0') { Write-Warn "Node.js $(node -v) is too old (need $NodeMin or newer)." } else { Write-Warn 'Node.js is not installed.' }
   if (-not $Yes) {
     $a = Read-Host 'Install Node.js LTS now? [Y/n]'
-    if ($a -match '^[nN]') { throw 'XploBox needs Node.js 20 or newer: https://nodejs.org' }
+    if ($a -match '^[nN]') { throw "XploBox needs Node.js $NodeMin or newer: https://nodejs.org" }
   }
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     throw 'winget is not available. Install Node.js LTS from https://nodejs.org, then run install.bat again.'
   }
   winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
   Update-PathFromRegistry
-  if ((Get-NodeMajor) -lt 20) { throw 'Node.js was installed but is not found yet. Close this window, open a new one and run install.bat again.' }
+  if ((Get-NodeVersion) -lt $NodeMin) { throw 'Node.js was installed but is not found yet. Close this window, open a new one and run install.bat again.' }
   Write-Ok "Node.js $(node -v)"
 }
 

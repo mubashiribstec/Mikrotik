@@ -28,11 +28,14 @@ function Update-PathFromRegistry {
   $env:Path = "$machine;$user"
 }
 
-function Get-NodeMajor {
+$NodeMin = [version]'22.18'
+
+function Get-NodeVersion {
   $node = Get-Command node -ErrorAction SilentlyContinue
-  if (-not $node) { return 0 }
-  $v = (& node -v) -replace '^v', ''
-  return [int]($v.Split('.')[0])
+  if (-not $node) { return [version]'0.0' }
+  $v = [version]'0.0'
+  if ([version]::TryParse((((& node -v) -replace '^v', '') -replace '-.*$', ''), [ref]$v)) { return $v }
+  return [version]'0.0'
 }
 
 function Test-XploHealth($port) {

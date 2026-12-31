@@ -1,6 +1,6 @@
 # Developing XploBox
 
-Requires Node.js 20 or newer.
+Requires Node.js 22.18 or newer.
 
 ```bash
 npm install          # includes dev tools (ESLint, Playwright)
@@ -43,7 +43,7 @@ The workflow runs the newest stable RouterOS, 7.16.2 and 6.49.18 on every push t
 ```bash
 npm run build:exe                          # single program for this system, in build/
 node packaging/smoke.js build/xplobox      # starts it, logs in to the mock router, stops it
-node packaging/build-exe.js --node node.exe   # XploBox.exe, from any system. node.exe: https://nodejs.org/dist/v26.15.0/win-x64/node.exe
+node packaging/build-exe.js --node node.exe   # XploBox.exe, from any system. node.exe: https://nodejs.org/dist/v26.15.1/win-x64/node.exe
 iscc /DAppVersion=2.0.0 packaging\xplobox.iss # XploBox-Setup.exe, on Windows with Inno Setup 6.3+
 ```
 
@@ -57,7 +57,7 @@ iscc /DAppVersion=2.0.0 packaging\xplobox.iss # XploBox-Setup.exe, on Windows wi
 
 ## CI
 
-CI (`.github/workflows/ci.yml`) runs the tests on Node 20, 22 and 24, the browser test, both installers (Linux and Windows) and a Docker build.
+CI (`.github/workflows/ci.yml`) runs the tests on Node 22, 24 and 26, the browser test, both installers (Linux and Windows) and a Docker build.
 
 ## The mock router
 

@@ -23,7 +23,7 @@ const APP_VERSION = require('./package.json').version;
 
 // XPLOBOX_DATA_DIR keeps settings outside the app folder (Docker volume, service installs).
 // Router passwords are never stored; this file only holds notification settings.
-const { packaged, asset, userDataDir } = require('./lib/runtime.js');
+const { packaged, asset, hasAsset, userDataDir } = require('./lib/runtime.js');
 const DATA_DIR = process.env.XPLOBOX_DATA_DIR || (packaged ? userDataDir() : __dirname);
 const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
@@ -6198,10 +6198,16 @@ function sendAppFile(req, res, file) {
   let f = appFiles.get(file);
   if (!f || f.at !== at) {
     const raw = packaged ? Buffer.from(asset(path.relative(__dirname, file).split(path.sep).join('/'))) : fs.readFileSync(file);
-    f = { at, raw, gz: /\.(js|html)$/.test(file) ? zlib.gzipSync(raw, { level: 9 }) : null }; appFiles.set(file, f);
+    f = { at, raw, gz: /\.(js|html)$/.test(file) ? zlib.gzipSync(raw, { level: 9 }) : null, br: null }; appFiles.set(file, f);
+    // A quarter smaller, but it takes a second: made aside, for the next one who asks.
+    if (f.gz) zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, (e, br) => { if (!e) f.br = br; });
   }
   res.type(path.extname(file));
-  if (f.gz) { res.vary('Accept-Encoding'); if (req.acceptsEncodings('gzip')) { res.setHeader('Content-Encoding', 'gzip'); return res.send(f.gz); } }
+  if (f.gz) {
+    res.vary('Accept-Encoding');
+    const how = f.br && req.acceptsEncodings('br') ? 'br' : req.acceptsEncodings('gzip') ? 'gzip' : '';
+    if (how) { res.setHeader('Content-Encoding', how); return res.send(how === 'br' ? f.br : f.gz); }
+  }
   return res.send(f.raw);
 }
 
@@ -6245,7 +6251,13 @@ const APP_CSP = [
   "form-action 'self'",
 ].join('; ');
 
-if (builtOk) app.get('/app.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); sendAppFile(req, res, path.join(DIST_DIR, 'app.js')); });
+// index.html names them with a number that changes with their text, so a browser may keep them.
+app.get(/^\/((?:app|boot|lang-[a-z]{2})\.js)$/, (req, res, next) => {
+  const name = req.params[0], file = path.join(DIST_DIR, name);
+  if (!builtOk || !(packaged ? hasAsset(`dist/${name}`) : fs.existsSync(file))) return next();
+  res.setHeader('Cache-Control', /^[0-9a-f]{12}$/.test(String(req.query.v)) ? 'public, max-age=31536000, immutable' : 'no-cache');
+  sendAppFile(req, res, file);
+});
 
 app.get('/{*splat}', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Unknown API endpoint' });

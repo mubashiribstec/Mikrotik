@@ -148,6 +148,14 @@ test('the page is sent compressed, once per version, and never the project folde
   const page = await fetch(`${base}/`), html = await page.text(); assert.equal(page.headers.get('content-encoding'), 'gzip'); assert.match(page.headers.get('content-security-policy'), /default-src 'self'/); assert.match(html, /react-dom\.production\.min\.js\?v=\d/);
   const app = await fetch(`${base}/app.js`), etag = app.headers.get('etag'), text = await app.text(); assert.ok(text.length > 500000); assert.ok(Number(app.headers.get('content-length')) < text.length / 4);
   assert.equal((await fetch(`${base}/app.js`, { headers: { 'if-none-match': etag, 'cache-control': 'max-age=0' } })).status, 304);
+  // The page names its scripts with a number that follows their text: those a browser keeps for good.
+  const boot = html.match(/\/boot\.js\?v=[0-9a-f]{12}/)[0], kept = await fetch(base + boot), first = await kept.text();
+  assert.match(kept.headers.get('cache-control'), /immutable/); assert.equal((await fetch(`${base}/boot.js`)).headers.get('cache-control'), 'no-cache'); assert.equal((await fetch(`${base}/boot.js?v=1`)).headers.get('cache-control'), 'no-cache');
+  const urdu = first.match(/lang-|\/app\.js\?v=[0-9a-f]{12}/g); assert.ok(urdu.length >= 1); assert.ok(!text.includes('\u0632\u0628\u0627\u0646 \u0645\u06cc\u06ba'), 'languages are not in the program');
+  assert.ok((await (await fetch(`${base}/lang-ur.js`)).text()).length > 50000); assert.match(await (await fetch(`${base}/lang-xx.js`)).text(), /<!DOCTYPE html>/i);
+  const raw = (enc) => new Promise(r => require('http').get(`${base}/app.js`, { headers: { 'accept-encoding': enc } }, x => { let n = 0; x.on('data', d => { n += d.length; }); x.on('end', () => r({ enc: x.headers['content-encoding'], n })); }));
+  let br; for (let i = 0; i < 100; i++) { br = await raw('gzip, br'); if (br.enc === 'br') break; await new Promise(r => setTimeout(r, 100)); }
+  const gz = await raw('gzip'); assert.equal(br.enc, 'br'); assert.equal(gz.enc, 'gzip'); assert.ok(br.n < gz.n, `${br.n} < ${gz.n}`);
   const plain = await new Promise(r => require('http').get(`${base}/vendor/react.production.min.js`, x => { x.resume(); r(x); })); assert.equal(plain.headers['content-encoding'], undefined); assert.match(plain.headers['content-type'], /javascript/);
   for (const p of ['/server-enhanced.js', '/errors.log', '/known-routers.json', '/index.html', '/dist/app.js']) assert.match((await (await fetch(base + p)).text()).slice(0, 200), /<!DOCTYPE html>/i, p);
 });

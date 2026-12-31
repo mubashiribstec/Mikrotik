@@ -53,7 +53,7 @@ const step = (t) => console.log(`ok  ${t}`);
     const base = `http://127.0.0.1:${me.port}`;
     const get = async (p, h) => { const r = await fetch(base + p, { headers: h }); return { status: r.status, type: r.headers.get('content-type') || '', body: Buffer.from(await r.arrayBuffer()) }; };
     const health = await get('/api/health'); assert.equal(health.status, 200); assert.ok(!('instance' in JSON.parse(health.body))); step('/api/health');
-    for (const [p, type, min] of [['/', /html/, 500], ['/app.js', /javascript/, 100000], ['/vendor/react.production.min.js', /javascript/, 5000], ['/vendor/react-dom.production.min.js', /javascript/, 50000], ['/favicon.ico', /icon/, 1000], ['/brand/xplobox-favicon-32.png', /png/, 300], ['/brand/xplobox-logo-transparent-1024.png', /png/, 1000]]) {
+    for (const [p, type, min] of [['/', /html/, 500], ['/app.js', /javascript/, 100000], ['/boot.js', /javascript/, 500], ['/lang-ur.js', /javascript/, 50000], ['/vendor/react.production.min.js', /javascript/, 5000], ['/vendor/react-dom.production.min.js', /javascript/, 50000], ['/favicon.ico', /icon/, 1000], ['/brand/xplobox-favicon-32.png', /png/, 300], ['/brand/xplobox-logo-transparent-1024.png', /png/, 1000]]) {
       const r = await get(p); assert.equal(r.status, 200, p); assert.match(r.type, type, p); assert.ok(r.body.length >= min, p);
     }
     step('page, scripts and logo come out of the program file');

@@ -1556,7 +1556,7 @@ const Toast = ({ alert, onDismiss }) => {
       <span style={{ fontSize: 16 }}>{iconMap[alert.metric]}</span>
       <div style={{ flex: 1 }}>
         <div>{alert.metric.toUpperCase()}</div>
-        <div style={{ fontSize: 11, opacity: 0.8 }}>{alert.value}% (>{alert.threshold}%)</div>
+        <div style={{ fontSize: 11, opacity: 0.8 }}>{`${alert.value}% (>${alert.threshold}%)`}</div>
       </div>
       <button onClick={onDismiss} style={{
         background: 'none', border: 'none', color: toneColors[alert.severity],
@@ -1612,7 +1612,7 @@ const AlertHistoryPanel = ({ history, onClose, onClear }) => (
               </div>
             </div>
             <div style={{ fontSize: 10.5, color: A.textDim, marginBottom: 4 }}>
-              {alert.value}% (>{alert.threshold}%)
+              {`${alert.value}% (>${alert.threshold}%)`}
             </div>
             <div style={{ fontSize: 10.5, color: A.textFaint }}>
               {new Date(alert.timestamp).toLocaleTimeString()}

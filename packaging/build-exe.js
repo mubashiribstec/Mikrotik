@@ -22,7 +22,7 @@ const PKG = require('../package.json');
 const at = (...p) => path.join(ROOT, ...p);
 
 const ASSETS = [
-  'dist/index.html', 'dist/app.js',
+  ...require('../build.js').builtFiles().map(f => `dist/${f}`),
   'node_modules/react/umd/react.production.min.js', 'node_modules/react-dom/umd/react-dom.production.min.js',
   'assets/brand/favicon.ico', 'assets/brand/xplobox-favicon-32.png', 'assets/brand/xplobox-apple-touch-icon-180.png',
   'assets/brand/xplobox-logo-transparent-1024.png', 'assets/brand/xplobox-icon-512.png',

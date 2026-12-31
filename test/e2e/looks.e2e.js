@@ -50,3 +50,16 @@ test('every screen is easy to read and to use', { concurrency: 3 }, async (t) =>
     t.test('tablet, light, simple, Urdu', () => look({ router: home, view: tablet, theme: 'light', mode: 'simple', lang: 'ur' })),
   ]);
 });
+
+test('the page also appears when its text arrives slowly', async () => {
+  const slow = require('http').createServer(async (req, res) => {
+    const r = await fetch(base + req.url), body = Buffer.from(await r.arrayBuffer()); res.writeHead(r.status, { 'content-type': r.headers.get('content-type') });
+    if (req.url !== '/') return res.end(body);
+    const at = body.indexOf('</head>'); assert.ok(at > 0); res.write(body.subarray(0, at)); setTimeout(() => res.end(body.subarray(at)), 700); return undefined;
+  });
+  await new Promise(r => slow.listen(0, '127.0.0.1', r));
+  const page = await browser.newPage(), wrong = []; page.on('pageerror', e => wrong.push(e.message));
+  await page.goto(`http://127.0.0.1:${slow.address().port}/`); await page.locator('.xb-login-form').waitFor({ timeout: 8000 }).catch(() => {});
+  assert.deepEqual(wrong, []); assert.ok(await page.locator('.xb-login-form').isVisible());
+  await page.close(); slow.close(); slow.closeAllConnections();
+});

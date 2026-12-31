@@ -15,7 +15,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_DIR="${XPLOBOX_HOME:-$HOME/.xplobox}"
 ENV_FILE="$CONFIG_DIR/xplobox.env"
-NODE_MIN=20
+NODE_MIN=22.18
 NODE_WANT=24
 
 PORT=4444; HOST=127.0.0.1; SERVICE=0; START=1; YES=0
@@ -49,7 +49,7 @@ die()  { echo "${R}✗ $*${N}" >&2; exit 1; }
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then command -v sudo >/dev/null 2>&1 && SUDO="sudo"; fi
 
-node_major() { node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/'; }
+node_ok() { command -v node >/dev/null && node -e 'const [a, b] = process.versions.node.split(".").map(Number), [x, y] = process.argv[1].split(".").map(Number); process.exit(a > x || (a === x && b >= y) ? 0 : 1)' "$NODE_MIN" 2>/dev/null; }
 
 install_node() {
   local os; os="$(uname -s)"
@@ -79,7 +79,7 @@ echo "Installing in $APP_DIR"
 
 # ---------------------------------------------------------------- Node.js
 step "Checking Node.js"
-if command -v node >/dev/null && [ "$(node_major)" -ge "$NODE_MIN" ]; then
+if node_ok; then
   ok "Node.js $(node -v)"
 else
   if command -v node >/dev/null; then warn "Node.js $(node -v) is too old (need $NODE_MIN or newer)."; else warn "Node.js is not installed."; fi
@@ -89,7 +89,7 @@ else
   fi
   install_node
   hash -r
-  [ "$(node_major)" -ge "$NODE_MIN" ] || die "Node.js is still older than $NODE_MIN. Install it from https://nodejs.org."
+  node_ok || die "Node.js is still older than $NODE_MIN. Install it from https://nodejs.org."
   ok "Node.js $(node -v)"
 fi
 
