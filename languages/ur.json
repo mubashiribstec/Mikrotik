@@ -1524,5 +1524,17 @@
  "Hotspot login": "ہاٹ اسپاٹ لاگ ان",
  "Script": "اسکرپٹ",
  "Timer": "ٹائمر",
- "Version of XploBox": "XploBox کا ورژن"
+ "Version of XploBox": "XploBox کا ورژن",
+ "Look for a new version": "نیا ورژن دیکھیں",
+ "No version is published yet.": "ابھی کوئی ورژن شائع نہیں ہوا۔",
+ "Asks GitHub for the newest version. Nothing about you or your router is sent, and nothing is installed by itself.": "GitHub سے صرف نیا ورژن نمبر پوچھتا ہے۔ آپ کے یا آپ کے راؤٹر کے بارے میں کچھ نہیں بھیجا جاتا، اور کچھ خود انسٹال نہیں ہوتا۔",
+ "This page is not encrypted.": "یہ صفحہ انکرپٹ نہیں ہے۔",
+ "Anyone on this network can see the router password while you log in. Use XploBox on the computer it runs on, or let it encrypt again (it was started with XPLOBOX_HTTPS=off).": "لاگ اِن کے وقت اس نیٹ ورک پر کوئی بھی راؤٹر کا پاس ورڈ دیکھ سکتا ہے۔ XploBox اسی کمپیوٹر پر استعمال کریں جس پر یہ چل رہا ہے، یا انکرپشن دوبارہ چالو کریں (اسے XPLOBOX_HTTPS=off کے ساتھ چلایا گیا تھا)۔",
+ "Download XploBox-Setup.exe from this page and double-click it. It finds this one, closes it and keeps your settings.": "اس صفحے سے XploBox-Setup.exe ڈاؤن لوڈ کریں اور اس پر ڈبل کلک کریں۔ یہ موجودہ پروگرام کو ڈھونڈ کر بند کرتا ہے اور آپ کی سیٹنگز رکھتا ہے۔",
+ "Download the new version, extract it and double-click install.bat. It finds this one, stops it and keeps your settings.": "نیا ورژن ڈاؤن لوڈ کریں، اسے کھولیں اور install.bat پر ڈبل کلک کریں۔ یہ موجودہ پروگرام کو ڈھونڈ کر بند کرتا ہے اور آپ کی سیٹنگز رکھتا ہے۔",
+ "Get the new files, then run: docker compose up -d --build": "نئی فائلیں لیں، پھر چلائیں: docker compose up -d --build",
+ "Run this line in a terminal on the computer where XploBox runs. It finds this one and keeps your settings.": "یہ لائن اس کمپیوٹر کے ٹرمینل میں چلائیں جس پر XploBox چل رہا ہے۔ یہ موجودہ پروگرام کو ڈھونڈ لیتی ہے اور آپ کی سیٹنگز رکھتی ہے۔",
+ "What is new, and the download": "نیا کیا ہے، اور ڈاؤن لوڈ",
+ "You have the newest version (#).": "آپ کے پاس سب سے نیا ورژن ہے (#)۔",
+ "XploBox # is ready. You have #.": "XploBox # تیار ہے۔ آپ کے پاس # ہے۔"
 }

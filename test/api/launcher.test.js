@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const net = require('net');
 const path = require('path');
-const { parseArgs } = require('../../lib/launcher.js');
+const { parseArgs, adopt } = require('../../lib/launcher.js');
 const { userDataDir } = require('../../lib/runtime.js');
 const { createAiStore } = require('../../lib/ai-store.js');
 const { findBrowser, windowArgs, lockHeld } = require('../../lib/app-window.js');
@@ -38,6 +38,16 @@ test('20b: options', () => {
 test('20d: settings live in the per-user folder, never beside the program', () => {
   assert.equal(userDataDir({ APPDATA: 'C:\\Users\\a\\AppData\\Roaming' }, 'win32'), 'C:\\Users\\a\\AppData\\Roaming\\XploBox');
   assert.equal(userDataDir({ XDG_CONFIG_HOME: '/x' }, 'linux'), path.join('/x', 'xplobox'));
+});
+
+test('the first start of the program takes over the settings of an installation from source, once', () => {
+  const from = path.join(tmp, 'source'), to = path.join(tmp, 'program'); fs.mkdirSync(path.join(from, 'routers'), { recursive: true }); fs.mkdirSync(to);
+  for (const f of ['known-routers.json', 'ai-secret.key', 'routers/a.json', 'network.json', 'xplobox.log']) fs.writeFileSync(path.join(from, f), f);
+  assert.deepEqual(adopt(to, from), ['known-routers.json', 'ai-secret.key', 'routers']);
+  assert.deepEqual(fs.readdirSync(to).sort(), ['ai-secret.key', 'known-routers.json', 'routers']); // never: open to the network
+  assert.equal(fs.readFileSync(path.join(to, 'routers/a.json'), 'utf8'), 'routers/a.json');
+  fs.writeFileSync(path.join(to, 'known-routers.json'), 'mine'); assert.deepEqual(adopt(to, from), []); assert.equal(fs.readFileSync(path.join(to, 'known-routers.json'), 'utf8'), 'mine');
+  assert.deepEqual(adopt(to, path.join(tmp, 'nothing here')), []);
 });
 
 test('20b: two starts at the same moment give one server; --stop stops it; a crash leaves no lock', async () => {

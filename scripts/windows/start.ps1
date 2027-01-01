@@ -3,12 +3,17 @@ param([switch]$NoBrowser, [switch]$Foreground)
 . (Join-Path $PSScriptRoot 'common.ps1')
 $s = Read-XploSettings
 foreach ($k in $s.Keys) { Set-Item -Path "Env:$k" -Value $s[$k] }
-$url = "http://localhost:$($s.PORT)"
+$url = "$(if ($s.XPLOBOX_TLS_CERT) { 'https' } else { 'http' })://localhost:$($s.PORT)"
 
 if (Get-XploProcess) {
   Write-Host "XploBox is already running: $url"
 } else {
   if ((Get-NodeVersion) -lt $NodeMin) { throw "Node.js $NodeMin or newer is missing. Run install.bat first." }
+  if (Test-XploHealth $s.PORT) {   # another copy of it, started in another way
+    Write-Host "XploBox is already running: $url"
+    if (-not $NoBrowser) { Start-Process $url }
+    return
+  }
   if (-not (Test-Path (Join-Path $AppDir 'node_modules'))) { throw "XploBox isn't installed yet. Run install.bat first." }
   New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
   $server = Join-Path $AppDir 'server-enhanced.js'

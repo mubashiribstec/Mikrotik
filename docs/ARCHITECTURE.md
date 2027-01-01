@@ -27,11 +27,16 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `lib/settings-history.js` | Daily and "before a change" copies of `/export` in `history/`, and what differs between two of them |
 | `lib/live.js` | WebSocket: pushes what an open page shows when it changes |
 | `lib/lifecycle.js`, `lib/safe-file.js` | Stopping in order, `errors.log`; files written completely or not at all |
+| `lib/network-access.js`, `lib/self-cert.js` | Open XploBox to the network: plain and encrypted on one port, plain sent on to encrypted; the certificate |
+| `lib/logins.js` | Who is logged in, ending a login, "only look" |
+| `lib/users.js`, `lib/rights.js` | Logins and groups on the router; what a login may change with XploBox |
+| `lib/find.js` | Names on the router for the search |
+| `lib/app-update.js` | "Look for a new version", only when pressed |
 | `lib/problem-report.js` | Text for a helper, without addresses, names and passwords |
 | `languages/*.json` | English text → other language. Numbers are written `#` |
 | `build.js` | Compiles the JSX ahead of time into `dist/` (no CDN, no in-browser Babel) |
 | `test/mock-router.js` | A fake RB5009 over SSH used by all tests |
-| `install.sh`, `start.sh`, `stop.sh`, `uninstall.sh` | Linux/macOS install and run |
+| `install.sh`, `start.sh`, `stop.sh`, `uninstall.sh` | Linux/macOS install and run. `~/.xplobox/installed` says which version is installed and where; through a pipe the script downloads the program, prepares it beside the old one and only then swaps the two |
 | `*.bat`, `scripts/windows/*.ps1` | Windows install and run |
 
 ## Connections

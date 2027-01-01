@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
-# Remove XploBox's service and settings. Your MikroTik is not changed.
+# Remove XploBox's service, menu entry and settings (it asks first). Your MikroTik is not changed.
 set -euo pipefail
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG_DIR="${XPLOBOX_HOME:-$HOME/.xplobox}"
-SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null && SUDO="sudo"
+main() {
+  local app config sudo='' entry a=n
+  app="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  config="${XPLOBOX_HOME:-$HOME/.xplobox}"
+  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null; then sudo=sudo; fi
 
-"$APP_DIR/stop.sh" || true
-if [ -f /etc/systemd/system/xplobox.service ]; then
-  $SUDO systemctl disable --now xplobox.service || true
-  $SUDO rm -f /etc/systemd/system/xplobox.service
-  $SUDO systemctl daemon-reload || true
-  echo "Removed the xplobox service."
-fi
-if [ -d "$CONFIG_DIR" ]; then
-  a=n
-  if [ -t 0 ]; then read -r -p "Delete settings in $CONFIG_DIR (notification settings, log)? [y/N] " a; fi
-  case "$a" in [yY]*) rm -rf "$CONFIG_DIR"; echo "Deleted $CONFIG_DIR." ;; *) echo "Kept $CONFIG_DIR." ;; esac
-fi
-rm -rf "$APP_DIR/node_modules" "$APP_DIR/dist"
-echo "Done. You can now delete the folder $APP_DIR."
+  if [ -f /etc/systemd/system/xplobox.service ] && grep -qxF "WorkingDirectory=$app" /etc/systemd/system/xplobox.service; then
+    $sudo systemctl disable --now xplobox.service || true
+    $sudo rm -f /etc/systemd/system/xplobox.service
+    $sudo systemctl daemon-reload || true
+    echo "Removed the xplobox service."
+  fi
+  "$app/stop.sh" || true
+  entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/xplobox.desktop"
+  if [ -f "$entry" ] && grep -qF "$app/" "$entry"; then rm -f "$entry"; echo "Removed XploBox from the menu of programs."; fi
+  if [ -d "$config" ]; then
+    if [ -t 0 ]; then read -r -p "Also delete your settings in $config (alerts, AI key, known routers, saved copies of router settings)? [y/N] " a; fi
+    case "$a" in [yY]*) rm -rf "$config"; echo "Deleted $config." ;; *) rm -f "$config/installed"; echo "Kept $config." ;; esac
+  fi
+  if [ -f "$app/.xplobox-installed" ]; then # the folder that install.sh made itself
+    cd /; rm -rf "$app" "$app.old" "$app.new"; echo "Done. XploBox is removed."
+  else
+    rm -rf "$app/node_modules" "$app/dist"; echo "Done. You can now delete the folder $app."
+  fi
+}
+main "$@"

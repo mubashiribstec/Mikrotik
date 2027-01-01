@@ -245,12 +245,15 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
   function printRows(menu, rows, rest) {
     // A real router refuses this for its log and for menus with settings instead of a list.
     if (rest.includes('terse') && (menu === '/log' || SETTINGS.has(menu))) return /^6/.test(config._version || '7') ? 'expected end of command (line 1 column 12)\n' : 'bad parameter terse (line 1 column 12)\n';
+    const only = rest.find(t => t.startsWith('proplist=')), v6 = /^6/.test(config._version || '7');
+    if (only && v6) return 'expected end of command (line 1 column 24)\n'; // seen on 6.49.18
     let list = rows.map((r, i) => ({ r, i }));
     const w = rest.indexOf('where');
     if (w !== -1) {
       const cond = kv(rest.slice(w + 1).filter(t => t !== 'and'));
       list = list.filter(({ r }) => matches(r, cond));
     }
+    if (only) { const keys = only.slice(9).split(','); list = list.map(({ r, i }) => ({ i, r: Object.fromEntries(Object.entries(r).filter(([k]) => k.startsWith('_') || keys.includes(k))) })); }
     if (rest.includes('count-only')) return `${list.length}\n`;
     if (rest.includes('terse') || rest.includes('detail')) {
       return list.map(({ r, i }) => {

@@ -6,8 +6,8 @@ foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetF
 }
 try { Remove-NetFirewallRule -DisplayName 'XploBox' -ErrorAction Stop; Write-Ok 'Removed the firewall rule' } catch {}
 if (Test-Path $ConfigDir) {
-  $a = Read-Host "Delete settings in $ConfigDir (notification settings, log)? [y/N]"
-  if ($a -match '^[yY]') { Remove-Item $ConfigDir -Recurse -Force; Write-Ok "Deleted $ConfigDir" } else { Write-Host "Kept $ConfigDir" }
+  $a = Read-Host "Also delete your settings in $ConfigDir (alerts, AI key, known routers, saved copies of router settings)? [y/N]"
+  if ($a -match '^[yY]') { Remove-Item $ConfigDir -Recurse -Force; Write-Ok "Deleted $ConfigDir" } else { Remove-Item $Record -ErrorAction SilentlyContinue; Write-Host "Kept $ConfigDir" }
 }
 Remove-Item (Join-Path $AppDir 'node_modules'), (Join-Path $AppDir 'dist') -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "Done. You can now delete the folder $AppDir"

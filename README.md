@@ -42,21 +42,23 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 
 You need a computer on the same network as your MikroTik: Windows, Linux, macOS, or a Raspberry Pi.
 
+Every installer **looks for an earlier XploBox first**. If there is one, it says which version it found, keeps your settings, port and automatic start, closes the running copy, and updates it. It asks before it puts an older version over a newer one.
+
 ### Windows: the ready-made program
 
 > **Not published yet.** These files are built and tested automatically but there is no public release. Until there is one, use *Windows: from source* below, or, signed in to GitHub, open **Actions → Windows build**, choose the latest run and download the file under *Artifacts*.
 
-1. Download **`XploBox-Setup.exe`** (about 28 MB) and double-click it. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**, about 99 MB: the same program as one portable file, without installing.)
+1. Download **`XploBox-Setup.exe`** (about 28 MB), double-click it, and press the one button: **Install**, or **Update** when an earlier version is there. It needs no administrator rights and nothing else to be installed. (Or use **`XploBox.exe`**, about 99 MB: the same program as one portable file, without installing.)
 2. Windows shows **"Windows protected your PC"**, because XploBox is not code-signed. Click **More info → Run anyway**. To be sure the file is the real one, compare it with `SHA256SUMS.txt` from the same place: `certutil -hashfile XploBox-Setup.exe SHA256`.
 3. XploBox opens in **its own window**, like WinBox. **Close the window to stop XploBox.**
 
 The window is drawn by Microsoft Edge, which is part of Windows 10 and 11 (or by Chrome, if Edge is missing), with a profile of its own: your normal browser, its history and its add-ons are not touched. Without either, XploBox opens in your normal browser. Double-clicking again opens one more window of the same program, for example for a second router.
 
-XploBox goes on without a window while **Keep watching after I log out** is on, while a page is open in another browser or on a phone, or when Windows started it at sign-in (the installer offers that; off unless you tick it). To see it, open XploBox again; to end it, press **Settings → About · Help → Stop XploBox**.
+XploBox goes on without a window while **Keep watching after I log out** is on, while a page is open in another browser or on a phone, or when Windows started it at sign-in (the installer offers that; off unless you tick it). To see it, open XploBox again; to end it, press **Settings → About and help → Stop XploBox**.
 
-If port 4444 is used by another program, XploBox takes the next free one. Only this computer can open it. `XploBox.exe --help` lists the options, for example `--browser` (use your normal browser), `--port 5000`, `--stop` and `--lan` (for that run only; read *LAN mode* first).
+If port 4444 is used by another program, XploBox takes the next free one. Only this computer can open it. `XploBox.exe --help` lists the options, for example `--browser` (use your normal browser), `--port 5000`, `--stop` and `--lan` (for that run only; better: **Settings → Phones and other devices**).
 
-Settings are kept in `%APPDATA%\XploBox`, see [what is stored](#what-xplobox-stores). Installing a newer version keeps them. Uninstall from Windows **Settings → Apps**; it asks before deleting your settings.
+Settings are kept in `%APPDATA%\XploBox`, see [what is stored](#what-xplobox-stores). Installing a newer version keeps them. If you used XploBox *from source* on this PC before, the program takes over those settings at its first start. Another folder: `XploBox-Setup.exe /DIR="D:\XploBox"`. Uninstall from Windows **Settings → Apps**; it asks before deleting your settings.
 
 ### Windows: from source
 
@@ -66,20 +68,27 @@ This needs Node.js 22.18 or newer, which the installer sets up if it's missing o
 2. Double-click **`install.bat`**.
 3. XploBox opens in your browser. Next time, use the **XploBox** shortcut on the desktop or in the Start menu.
 
-Options (run from a Command Prompt in the folder): `install.bat -Autostart` starts XploBox when you sign in, `install.bat -Lan` lets phones and other computers open it (see *LAN mode* below), `install.bat -Port 8080` changes the port. Stop it with `stop.bat`; remove it with `uninstall.bat`.
+Options (run from a Command Prompt in the folder): `install.bat -Autostart` starts XploBox when you sign in, `install.bat -Lan` lets phones and other computers open it (see *Phones and other computers* below), `install.bat -Port 8080` changes the port, `install.bat -Yes` asks nothing. Stop it with `stop.bat`; remove it with `uninstall.bat`.
 
 ### Linux and macOS
 
-This needs Node.js 22.18 or newer; the installer sets it up if it's missing or too old.
+One line in a terminal installs it. The same line updates it later:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mubashiribstec/Mikrotik/main/install.sh | bash
+```
+
+With options: `… | bash -s -- --service` (start automatically at boot, with systemd), `--lan` (see *Phones and other computers*), `--port 8080`, `--no-start`, `--yes` (ask nothing).
+
+It needs Node.js 22.18 or newer and offers to install it when it is missing or too old. XploBox goes into `~/.local/share/xplobox`, and into the menu of programs on a computer with a desktop. The old version keeps running until the new one is ready; if the new one does not start, the old one comes back. If you prefer to read a script before you run it: download [`install.sh`](install.sh) first, or work from your own copy:
 
 ```bash
 git clone https://github.com/mubashiribstec/Mikrotik.git XploBox
 cd XploBox
-./install.sh             # install and start
-./install.sh --service   # or: also start automatically at boot (systemd)
+./install.sh
 ```
 
-Other options: `--lan` (see *LAN mode*), `--port 8080`, `--no-start`. Day to day: `./start.sh`, `./stop.sh`. To remove: `./uninstall.sh`.
+Day to day: `start.sh` and `stop.sh` in that folder. To remove: `uninstall.sh`.
 
 ### Docker
 
@@ -87,11 +96,16 @@ Other options: `--lan` (see *LAN mode*), `--port 8080`, `--no-start`. Day to day
 docker compose up -d
 ```
 
-Then open `http://localhost:4444` on the same computer. The container publishes the port on `127.0.0.1` only; see *LAN mode* before changing that. Notification settings are kept in the `xplobox-data` volume. "Find my MikroTik" can't see MikroTik broadcasts from inside a container; type the address instead, or use `network_mode: host` (see `docker-compose.yml`).
+Then open `http://localhost:4444` on the same computer. The container publishes the port on `127.0.0.1` only; see *Phones and other computers* before changing that. Notification settings are kept in the `xplobox-data` volume. "Find my MikroTik" can't see MikroTik broadcasts from inside a container; type the address instead, or use `network_mode: host` (see `docker-compose.yml`).
 
 ### Update XploBox
 
-Windows program: run the new `XploBox-Setup.exe`. From source: download the new version (or `git pull`) and run the installer again. Your settings are kept.
+**Settings → About and help → Look for a new version** tells you whether there is one, and how to get it on this computer. It only looks when you press it, and XploBox never installs anything by itself.
+
+- Windows program: run the new `XploBox-Setup.exe` and press **Update**.
+- Linux and macOS: run the one line above again.
+- From source on Windows: download the new version, extract it, double-click `install.bat`. Any folder will do.
+- Docker: get the new files, then `docker compose up -d --build`.
 
 ## First use
 
@@ -115,23 +129,21 @@ Good to know:
 - Your password is not sent, but **everything after the login is unencrypted**: others on the same network could read it. Use it to repair access, then switch to SSH.
 - All screens work, a bit slower. Downloading backups, exporting the settings and changes by the AI assistant need SSH.
 - XploBox must run on that computer itself: Docker and most virtual machines can't send these packets.
-- Checked against a simulated router only so far, not yet against a real one.
+- Checked automatically against MikroTik's virtual router (RouterOS 6.49, 7.16 and the newest 7), not yet against every model.
 
-### LAN mode (phones and other computers)
+### Phones and other computers
 
-By default only the computer running XploBox can open it. To use it from a phone, install with `./install.sh --lan` or `install.bat -Lan` (or set `HOST=0.0.0.0`; Windows program: start it with `XploBox.exe --lan` each time, and allow it when Windows Firewall asks), then open the "On your network" address the installer prints, for example `http://192.168.88.10:4444`.
+By default only the computer running XploBox can open it. To use it from a phone:
 
-**Warning: anyone on this network can see the router password while you log in over HTTP.** XploBox shows this warning on the login page whenever it is opened over plain HTTP from another device. Only use LAN mode on a network where you trust every device, or turn on HTTPS:
+1. On that computer, open **Settings → Phones and other devices** and switch on **Open XploBox on a phone or another computer**. (Windows asks once whether to allow it: choose private networks.)
+2. Scan the QR code with the phone, or type the address shown there, for example `https://192.168.88.10:4444`.
+3. The phone **warns once**, because XploBox made its certificate itself. Compare the fingerprint with the one in Settings if you want to be sure, then continue.
 
-```bash
-# one-time: make a self-signed certificate (your browser will ask you to accept it once)
-openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=xplobox" -keyout ~/.xplobox/key.pem -out ~/.xplobox/cert.pem
-# then add to ~/.xplobox/xplobox.env and restart XploBox:
-XPLOBOX_TLS_CERT=/home/you/.xplobox/cert.pem
-XPLOBOX_TLS_KEY=/home/you/.xplobox/key.pem
-```
+The connection is **encrypted**, so nobody on the network can read the router password while you log in. Plain `http://` addresses are sent on to the encrypted one. In the same place you can let other devices *only look*, and see and end the logins that are open.
 
-HTTPS is never required on the same computer (`localhost`). On Windows, LAN mode adds a firewall rule for private networks; run `install.bat -Lan` once as administrator if the phone can't connect.
+The installers can switch it on, too: `./install.sh --lan`, `install.bat -Lan`, or `HOST=0.0.0.0`. To use a certificate of your own, set `XPLOBOX_TLS_CERT` and `XPLOBOX_TLS_KEY` (PEM files). Behind a proxy that does the encryption (nginx, Caddy), let it send `X-Forwarded-Proto: https`. `XPLOBOX_HTTPS=off` switches the encryption off; then **anyone on this network can see the router password while you log in**.
+
+If the phone can't connect on Windows, run `install.bat -Lan` once as administrator: it adds a firewall rule for private networks.
 
 ### Prepare the MikroTik
 
@@ -203,7 +215,7 @@ It is on unless you switch it off in **Settings → General**.
 - Some lines are first only checked up to the provider's box. **Turn on full checks** adds one small route per line, so a failure behind the box is seen too.
 - A speed test downloads up to 50 MB from Cloudflare's public speed test over the chosen line. It only runs when you press the button.
 - Data use is added up from the router's list of open connections. Very short connections are missed, and only the time XploBox runs is counted, so your provider's number is higher. A device paused by its limit stays paused until XploBox runs in the next month, or you press **Resume**.
-- Set up messages in **Settings → Notifications**.
+- Set up messages in **Settings → Alerts**.
 
 ## Settings
 
@@ -212,9 +224,10 @@ For an install from source: the installers write these to `~/.xplobox/xplobox.en
 | Setting | Default | Meaning |
 |---|---|---|
 | `PORT` | `4444` | Port of the web page |
-| `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer. `0.0.0.0`: LAN mode (see the warning above) |
+| `HOST` | `127.0.0.1` | `127.0.0.1`: only this computer, unless you switch on **Phones and other devices**. `0.0.0.0`: always open to the network, encrypted |
 | `XPLOBOX_DATA_DIR` | `~/.xplobox` | Folder for everything XploBox saves ([list](#what-xplobox-stores)). Windows program: `%APPDATA%\XploBox` |
-| `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | PEM certificate and key: serve XploBox over HTTPS |
+| `XPLOBOX_TLS_CERT`, `XPLOBOX_TLS_KEY` | (none) | Your own PEM certificate and key instead of the one XploBox makes |
+| `XPLOBOX_HTTPS` | (on) | `off`: do not encrypt the page for other devices. Only behind a proxy that encrypts |
 | `XPLOBOX_SESSION_IDLE_MIN` | `120` | Log out after this many minutes without activity |
 | `XPLOBOX_SESSION_MAX_HOURS` | `12` | Log out this many hours after login, even if XploBox is in use |
 | `XPLOBOX_TERMINAL_MAX_S` | `300` | Stop a live terminal command (ping, torch, log follow) after this many seconds |
@@ -223,7 +236,7 @@ For an install from source: the installers write these to `~/.xplobox/xplobox.en
 ## Security
 
 - XploBox never stores your router password. You type it on the login page; it is kept in memory for that session only and never written to disk. What it does store is listed [below](#what-xplobox-stores).
-- By default XploBox only listens on this computer (`127.0.0.1`). LAN mode is your choice; over plain HTTP the router password can be seen by others on the network (see *LAN mode*).
+- By default XploBox only listens on this computer (`127.0.0.1`). Opening it to phones and other computers is your choice, and is encrypted (see *Phones and other computers*).
 - The first time you connect to a router, XploBox shows its SSH host-key (or API-SSL certificate) fingerprint and asks you to trust it. It remembers it in `known-routers.json` in the data folder. If the key ever changes, login stops with a warning until you confirm you know why (router reset or reinstalled). This protects the password against someone pretending to be your router.
 - Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
 - A login by MAC address proves the password without sending it, but the session after it is not encrypted. XploBox says so on every screen, never sends your router password over it, and refuses the old login of RouterOS before 6.43 unless you turn on compatibility.
@@ -258,8 +271,9 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 - **To your MikroTik**: the commands you ask for, over SSH or API-SSL (both encrypted), or the plain RouterOS API (port 8728) or a MAC connection (UDP port 20561, local network only), both not encrypted.
 - **To Telegram or your webhook**, only if you turn on notifications: alert texts (restarts, processor, memory, internet lines, names and addresses of new devices, data limits). The Telegram bot token is saved in `notif-config.json` in the data folder, readable only by your user.
 - **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. **Explain with AI** in a warning sends only the text of the warning. [Details](docs/AI.md#what-is-sent-and-what-is-not).
+- **To GitHub**, only when you press **Look for a new version**: the question for the newest version, without anything about you or your router.
 - **Your MikroTik to Cloudflare** (`speed.cloudflare.com`), only when you press **Test speed**.
-- Nothing else: the page loads nothing from the internet, and there are no analytics, no telemetry, no update checks to an XploBox server. RouterOS update checks are done by your MikroTik itself.
+- Nothing else: the page loads nothing from the internet, and there are no analytics, no telemetry. RouterOS update checks are done by your MikroTik itself.
 
 ## Troubleshooting
 
@@ -273,14 +287,14 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 | "First connection to …" with a fingerprint | Normal the first time. If you are plugged into the router (or on its Wi-Fi), choose **Trust and connect**. |
 | "… has CHANGED since you last trusted it" | Expected after a reset or RouterOS reinstall. If nobody did that, don't continue: someone may be intercepting the connection. |
 | "only offers old SSH encryption" | Turn on **Old RouterOS (6.x) compatibility**, or update RouterOS and run `/ip ssh set strong-crypto=yes`. |
-| Phone can't open XploBox | XploBox is local-only by default: install with `--lan` / `-Lan` (read the warning first), then use the "On your network" address. On Windows, run `install.bat -Lan` once as administrator. |
+| Phone can't open XploBox | Switch it on in **Settings → Phones and other devices**, then use the address or QR code shown there. Phone and computer must be on the same network. On Windows, allow XploBox on private networks when Windows asks. |
 | "XploBox does not answer to the host name …" | You opened it by a name XploBox doesn't know. Use the IP address, or add the name to `XPLOBOX_ALLOWED_HOSTS` in the settings file. |
 | "Port 4444 is already in use" | The Windows program takes the next free port by itself. From source: install again with another port: `./install.sh --port 8080` or `install.bat -Port 8080`. |
 | The Windows program stops answering | If you clicked inside its window, Windows pauses it while text is selected: click the window and press **Esc**. |
 | XploBox doesn't start | Windows program: read the message in its window. Linux/macOS: see `~/.xplobox/xplobox.log` (service: `journalctl -u xplobox`). Windows from source: `%USERPROFILE%\.xplobox\xplobox.log.err`. |
 | The internet doesn't work | **Internet not working?** in the menu, then **Find the problem**. |
 | An error message you don't understand | Press **What does this mean?** below it, or paste it into the search box. |
-| Something else doesn't work | **Settings → About · Help → Make a report**. It has no addresses or passwords in it. Read it, then send it to whoever helps you. |
+| Something else doesn't work | **Settings → About and help → Make a report**. It has no addresses or passwords in it. Read it, then send it to whoever helps you. |
 
 ## Screens
 

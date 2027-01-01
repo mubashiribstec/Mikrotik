@@ -52,9 +52,49 @@ function Start-Xplo {
   Show-State; throw 'FAILED: installed program did not start'
 }
 
+
+# Setup's own window, used like a person does it: read what it says, press its button.
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class SetupPage {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, StringBuilder s);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  static string Text(IntPtr h) { var s = new StringBuilder(2000); SendMessage(h, 0x000D, (IntPtr)s.Capacity, s); return s.ToString(); }
+  static string Kind(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, s.Capacity); return s.ToString(); }
+  static IntPtr Window() { var found = IntPtr.Zero; EnumWindows((h, l) => { if (IsWindowVisible(h) && Kind(h) == "TWizardForm") { found = h; return false; } return true; }, IntPtr.Zero); return found; }
+  static List<IntPtr> Parts() { var all = new List<IntPtr>(); var w = Window(); if (w != IntPtr.Zero) EnumChildWindows(w, (h, l) => { if (IsWindowVisible(h)) all.Add(h); return true; }, IntPtr.Zero); return all; }
+  public static string Read() { var t = new StringBuilder(); foreach (var h in Parts()) { var s = Text(h); if (s != "") t.Append(s).Append("\n"); } return t.ToString(); }
+  public static bool Press(string button) {
+    foreach (var h in Parts()) if (Kind(h).EndsWith("Button") && Text(h).Replace("&", "") == button) return PostMessage(GetParent(h), 0x0111, IntPtr.Zero, h);
+    return false;
+  }
+}
+'@
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F3B52-6D0B-4C1E-9E39-2B6C1D6E7A41}_is1'
+$now = (Get-Content "$PSScriptRoot\..\package.json" -Raw | ConvertFrom-Json).version
+function Use-Setup($title, $button, $end) {
+  $p = Start-Process $setup -PassThru
+  Wait-For "Setup says: $title" 60 { [SetupPage]::Read() -match [regex]::Escape($title) }
+  Write-Host (([SetupPage]::Read().Trim() -split "`n" | ForEach-Object { "    | $_" }) -join "`n")
+  Need ([SetupPage]::Press($button)) "one click on '$button'"
+  Wait-For "and it is done: $end" 90 { [SetupPage]::Read() -match [regex]::Escape($end) }
+  Need ([SetupPage]::Press('Finish')) 'Finish'
+  Wait-For 'XploBox opens by itself' 40 { Get-OwnWindow | Where-Object { $_.ProcessName -match '^(msedge|chrome)$' } } # not Setup's own window, which is just closing
+  $mine = Get-Running
+  Wait-For 'and closes again' 30 { Close-OwnWindow; -not (Get-OwnWindow) }
+  Wait-For 'XploBox has stopped' 30 { -not (Get-Process -Id $mine.pid -ErrorAction SilentlyContinue) }
+  if (-not $p.WaitForExit(20000)) { throw 'FAILED: Setup did not end' }
+}
+
 foreach ($round in 1..$Rounds) {
 Write-Host "`nRound $round of $Rounds"; $clock = [Diagnostics.Stopwatch]::StartNew()
-Run-Setup @()
+if ($round -eq 1) { Use-Setup "Install XploBox $now" 'Install' 'Completing' } else { Run-Setup @() }
 Need (Test-Path $exe) "installed in $dir without administrator rights"
 Need (Test-Path $startMenu) 'Start menu shortcut'
 Need (Test-Path $desktop) 'desktop shortcut'
@@ -81,6 +121,18 @@ if ($round -eq 1) {
   Start-Process $exe -ArgumentList '--nonsense'
   Wait-For 'a mistake is shown in a window, as there is no console' 30 { Get-OwnWindow }
   Wait-For 'the message closes' 20 { Close-OwnWindow; -not (Get-OwnWindow) }
+}
+
+if ($round -eq 1) {
+  # An earlier version is found and updated; a newer one is not replaced by accident.
+  Set-ItemProperty $key DisplayVersion '1.9.0'
+  Use-Setup "Update XploBox 1.9.0 to $now" 'Update' "XploBox is updated to $now"
+  Need ((Get-ItemProperty $key).DisplayVersion -eq $now) 'Windows shows the new version'
+  Set-ItemProperty $key DisplayVersion '99.0.0'
+  $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru; $null = $p.Handle
+  Need ($p.WaitForExit(60000) -and $p.ExitCode -ne 0) "a newer version is not replaced without a question (exit code $($p.ExitCode))"
+  Need ((Get-ItemProperty $key).DisplayVersion -eq '99.0.0') 'and stays as it was'
+  Set-ItemProperty $key DisplayVersion $now
 }
 
 $first = Start-Xplo

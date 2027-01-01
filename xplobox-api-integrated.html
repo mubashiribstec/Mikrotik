@@ -2132,7 +2132,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
 
           {IS_PLAIN_LAN && (
             <div role="alert" style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, fontSize: 12, background: 'rgba(245,158,11,0.1)', color: 'var(--warn-text)', border: '1px solid rgba(245,158,11,0.3)' }}>
-              <b>LAN mode over HTTP.</b> Anyone on this network can see the router password while you log in over HTTP. Use XploBox on the computer it runs on, or set up HTTPS (see README).
+              <b>This page is not encrypted.</b> Anyone on this network can see the router password while you log in. Use XploBox on the computer it runs on, or let it encrypt again (it was started with XPLOBOX_HTTPS=off).
             </div>
           )}
 
@@ -8716,7 +8716,7 @@ const SETTINGS_FIND = [
   ['devices', 'Open XploBox on a phone or another computer', 'network lan qr code share wifi mobile tablet https certificate'], ['devices', 'Other devices may only look', 'guest read only phone'],
   ['connection', 'Reconnect to a MikroTik', 'ip address port password other router'], ['updates', 'Update RouterOS', 'upgrade version firmware new'],
   ['notifications', 'Alerts by Telegram', 'notification message webhook new device down processor memory'], ['ai', 'Set up the AI helper', 'chatgpt gemini ollama key assistant'],
-  ['about', 'Something does not work?', 'problem report help bug'], ['about', 'Version of XploBox', 'about update number'],
+  ['about', 'Something does not work?', 'problem report help bug'], ['about', 'Version of XploBox', 'about update number new version upgrade newest'],
 ];
 const findSettings = (words) => HelpSearch.createSearch(SETTINGS_FIND.map(([section, title, find]) => ({ section, title, find })), i => [[8, `${i.title} ${I18n.lang === 'en' ? '' : I18n.t(i.title)}`], [5, i.find]])(words, 8).map(r => r.item);
 
@@ -8972,6 +8972,29 @@ const ConnectionSettings = ({ router }) => {
   </>;
 };
 
+// A newer XploBox? Only asked when the button is pressed.
+const UPDATE_LINE = 'curl -fsSL https://raw.githubusercontent.com/mubashiribstec/Mikrotik/main/install.sh | bash';
+const NewVersion = ({ sessionId, kind }) => {
+  const [r, setR] = React.useState(null), [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
+  const look = async () => { setBusy(true); setError(''); try { setR(await API.call(sessionId, '/api/app-update')); } catch (e) { setError(e.message); } setBusy(false); };
+  const say = { fontSize: 12.5, color: A.textDim, lineHeight: 1.6 };
+  return <SetCard title="Version of XploBox" sub="Asks GitHub for the newest version. Nothing about you or your router is sent, and nothing is installed by itself.">
+    <ABtn kind={r && r.newer ? 'ghost' : 'primary'} onClick={look} disabled={busy}>{busy ? 'Looking…' : 'Look for a new version'}</ABtn>
+    {error && <div style={{ marginTop: 12 }}><AAlert tone="warn">{error}</AAlert></div>}
+    {r && !error && !r.newer && <div style={{ marginTop: 12 }}><AAlert tone="success">{r.latest ? `You have the newest version (${r.current}).` : 'No version is published yet.'}</AAlert></div>}
+    {r && !error && r.newer && <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
+      <AAlert tone="info">{`XploBox ${r.latest} is ready. You have ${r.current}.`}</AAlert>
+      {kind === 'program' && <div style={say}>Download XploBox-Setup.exe from this page and double-click it. It finds this one, closes it and keeps your settings.</div>}
+      {kind === 'windows' && <div style={say}>Download the new version, extract it and double-click install.bat. It finds this one, stops it and keeps your settings.</div>}
+      {kind === 'docker' && <div style={say}>Get the new files, then run: docker compose up -d --build</div>}
+      {kind === 'unix' && <div style={say}>Run this line in a terminal on the computer where XploBox runs. It finds this one and keeps your settings.
+        <div translate="no" style={{ marginTop: 6, padding: '8px 10px', borderRadius: 8, background: A.surfaceStrong, border: `1px solid ${A.border}`, fontFamily: A.mono, fontSize: 11.5, overflowWrap: 'anywhere', userSelect: 'all' }}>{UPDATE_LINE}</div>
+      </div>}
+      <div><a href={r.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-text)', fontSize: 12.5 }}>What is new, and the download</a></div>
+    </div>}
+  </SetCard>;
+};
+
 const AboutSettings = ({ sessionId }) => {
   const [info, setInfo] = React.useState({});
   React.useEffect(() => { API.call(sessionId, '/api/app-info').then(setInfo).catch(() => {}); }, [sessionId]);
@@ -8991,6 +9014,7 @@ const AboutSettings = ({ sessionId }) => {
         Your router password is only used to open the connection and is never stored on disk. XploBox runs on your own computer and does not send data anywhere else.
       </div>
     </ACard>
+    <NewVersion sessionId={sessionId} kind={info.kind} />
     <ProblemReport sessionId={sessionId} />
     {info.canStop && <StopProgram sessionId={sessionId} />}
   </>;

@@ -84,6 +84,9 @@ test('the search knows names on the router, asks once, and never sees a password
   const asked = router.log.slice(n); assert.ok(asked.length > 5); assert.ok(!asked.some(c => /password|secret=|private-key/.test(c)), 'only names are asked for'); assert.ok(r.body.services.some(s => s.name === 'TikTok' && s.blocked === false));
   const m = router.log.length; await go(boss, 'GET', '/api/find'); assert.equal(router.log.length, m, 'kept for half a minute');
   assert.equal((await go('nobody', 'GET', '/api/find')).status, 401);
+  // The command line of RouterOS 6 can't be asked for some properties only: the same names, and no password either.
+  router.config._version = '6.49.18';
+  try { const old = (await go(await login('boss'), 'GET', '/api/find')).body; assert.deepEqual(old.items, r.body.items); assert.ok(!JSON.stringify(old).includes('geheim')); } finally { delete router.config._version; }
 });
 
 test('open logins: seen, ended from elsewhere, never with their number; only look', async () => {

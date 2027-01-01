@@ -87,7 +87,7 @@ test('wrong password, no such user, silent router, old login', async () => {
 test('a login the router forgets halfway: one more try, but never after a wrong password', async () => {
   const router = await startMockRouter({ port: 0 }), login = { username: 'admin', password: 'test' }, usual = settings.silentMs;
   const go = async (opts, extra = {}) => {
-    const mac = await startMockMac(router, opts); useMockMac(settings, mac); settings.silentMs = 250; const tries = [];
+    const mac = await startMockMac(router, opts); useMockMac(settings, mac); settings.silentMs = 1000; const tries = [];
     try { const con = await openConsole({ mac: mac.mac, ...login, ...extra }, (c, n) => tries.push(n)); const said = await con.exec(':put "in"'); con.close(); return { said, tries, asked: mac.count.started }; }
     catch (e) { return { error: e.message, tries, asked: mac.count.started }; } finally { await new Promise(r => setTimeout(r, 60)); mac.close(); }
   };

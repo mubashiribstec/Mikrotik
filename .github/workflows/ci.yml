@@ -51,6 +51,28 @@ jobs:
       - run: ./install.sh -y --port 4455
       - run: curl -fsS http://127.0.0.1:4455/api/health
       - run: ./stop.sh && ./start.sh && ./stop.sh
+      - name: again in the same folder (finds it, fetches nothing)
+        run: |
+          ./install.sh -y | tee out.txt
+          grep -q 'Found version' out.txt && grep -q 'did not change' out.txt
+      - name: the one line finds it, stops it, and keeps the port and the settings
+        run: |
+          echo 'XPLOBOX_SESSION_IDLE_MIN=30' >> ~/.xplobox/xplobox.env
+          git archive --prefix=xplobox/ HEAD | gzip > /tmp/xplobox.tar.gz
+          XPLOBOX_FROM=file:///tmp/xplobox.tar.gz bash < install.sh | tee out.txt
+          grep -q 'Found version' out.txt && grep -q 'is not used any more' out.txt
+          curl -fsS http://127.0.0.1:4455/api/health
+          grep -q '^XPLOBOX_SESSION_IDLE_MIN=30' ~/.xplobox/xplobox.env
+      - name: as a service, updated as a service, removed
+        run: |
+          ~/.local/share/xplobox/stop.sh
+          XPLOBOX_FROM=file:///tmp/xplobox.tar.gz bash -s -- -y --service < install.sh
+          systemctl is-active xplobox && curl -fsS http://127.0.0.1:4455/api/health
+          XPLOBOX_FROM=file:///tmp/xplobox.tar.gz bash -s -- -y < install.sh
+          systemctl is-active xplobox && curl -fsS http://127.0.0.1:4455/api/health
+          ~/.local/share/xplobox/uninstall.sh < /dev/null
+          test ! -e ~/.local/share/xplobox && test ! -e /etc/systemd/system/xplobox.service && test -e ~/.xplobox/xplobox.env
+          ! curl -fsS --max-time 3 http://127.0.0.1:4455/api/health
 
   install-windows:
     name: Installer (Windows)
@@ -71,6 +93,32 @@ jobs:
           if ($r.StatusCode -ne 200) { throw "health check failed" }
           ./stop.bat
           if (Test-Path "$env:USERPROFILE\.xplobox\xplobox.pid") { throw "pid file left behind" }
+      - name: a copy in another folder finds the first one, stops it and keeps the settings
+        shell: pwsh
+        run: |
+          function Need($cond, $m) { if (-not $cond) { throw "FAILED: $m" }; Write-Host "ok  $m" }
+          $conf = "$env:USERPROFILE\.xplobox"
+          Add-Content "$conf\xplobox.env" 'XPLOBOX_SESSION_IDLE_MIN=30'
+          ./start.bat -NoBrowser
+          $first = (Get-Content "$conf\xplobox.pid")[0]
+          $again = ./install.bat -Yes -NoStart | Out-String; Write-Host $again
+          Need ($LASTEXITCODE -eq 0) 'installed again'; Need ($again -match 'Found version') 'finds itself'; Need ($again -match 'did not change') 'fetches nothing'
+          Need (-not (Get-Process -Id $first -ErrorAction SilentlyContinue)) 'stopped the running copy'
+          git archive --format=zip -o "$env:RUNNER_TEMP\x.zip" HEAD
+          $dir = "$env:RUNNER_TEMP\second one"; Expand-Archive "$env:RUNNER_TEMP\x.zip" $dir
+          $json = Get-Content "$dir\package.json" -Raw
+          $json -replace '"version": "[^"]+"', '"version": "9.9.9"' | Set-Content "$dir\package.json"
+          $new = & "$dir\install.bat" -Yes | Out-String; Write-Host $new
+          Need ($LASTEXITCODE -eq 0) 'the second one is installed'; Need ($new -match 'Updating XploBox .* to 9\.9\.9') 'as an update'; Need ($new -match 'is not used any more') 'names the old folder'
+          Need ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4455/api/health).StatusCode -eq 200) 'runs on the same port'
+          Need (@(Select-String -Path "$conf\xplobox.env" -Pattern '^XPLOBOX_SESSION_IDLE_MIN=30').Count -eq 1) 'kept what was added to the settings'
+          Need (Test-Path "$conf\before-update\xplobox.env") 'and a copy of the settings from before'
+          # The older one again, without a yes: refused, and the newer one goes on.
+          $old = 'n' | ./install.bat -NoStart 2>&1 | Out-String; Write-Host $old
+          Need ($LASTEXITCODE -ne 0) 'an older version is refused'
+          Need ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4455/api/health).StatusCode -eq 200) 'the newer one still runs'
+          & "$dir\stop.bat"
+          exit 0
 
   docker:
     name: Docker image

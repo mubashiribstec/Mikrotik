@@ -38,6 +38,7 @@ const { createOpposites } = require('./lib/opposites.js');
 const { createImpact, cutsOff, stopsInternet } = require('./lib/impact.js');
 const help = require('./lib/help');
 const { createFind } = require('./lib/find.js');
+const { createAppUpdate } = require('./lib/app-update.js');
 const { createInternetCheck } = require('./lib/internet-check.js');
 const { createBedtime } = require('./lib/bedtime.js');
 const { createSpeedTest } = require('./lib/speed-test.js');
@@ -348,7 +349,7 @@ class RouterConnection {
     // If a connect is already in progress, wait for it instead of spawning another
     if (this._connectPromise) return this._connectPromise;
 
-    this.noMenu = new Map(); // after a restart the router can have new packages
+    this.noMenu = new Map(); this.noProplist = false; // after a restart the router can have new packages or another version
     this._connectPromise = new Promise((resolve, reject) => {
       const client = new ssh2.Client();
       let settled = false;
@@ -1172,7 +1173,8 @@ function rosWhere({ where = null, match = null, staticOnly = false } = {}, prefi
 // Throws an Error carrying the router's message if the command fails.
 //   match: { comment: '^xplobox-' }  → regular expression on a property
 //   staticOnly: true                 → without the rows the router made itself
-//   props: 'name,address'        → only these properties (RouterOS 7 and the API; throws on 6)
+//   props: 'name,address'        → only these properties (the command line of RouterOS 6 has no `proplist`:
+//                                  there everything is read and the rest is dropped here)
 async function rosPrint(conn, menu, { where = null, match = null, staticOnly = false, stats = false, props = null } = {}) {
   const pathStr = menu.trim().replace(/\s+/g, ' ');
   if (conn instanceof RouterAPIConnection) {
@@ -1187,9 +1189,14 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
   }
   // A router without Wi-Fi writes an error in its own log for every question about Wi-Fi: ask once.
   if (conn.noMenu && conn.noMenu.has(pathStr)) throw Object.assign(new Error(conn.noMenu.get(pathStr)), { fromRouter: true });
-  let cmd = `${pathStr} print${stats ? ' stats' : ''} terse${props ? ` proplist=${props}` : ''}`;
-  cmd += rosWhere({ where, match, staticOnly }, ' where ');
-  const out = await conn.execute(cmd);
+  const ask = (p) => conn.execute(`${pathStr} print${stats ? ' stats' : ''} terse${p ? ` proplist=${p}` : ''}${rosWhere({ where, match, staticOnly }, ' where ')}`);
+  const only = (rows) => { const keys = props.split(',').map(_normKey); return rows.map(r => Object.fromEntries(keys.filter(k => k in r).map(k => [k, r[k]]))); };
+  let out = await ask(conn.noProplist ? null : props);
+  if (props && conn.noProplist && !rosError(out)) return only(parseTerse(out));
+  if (props && !conn.noProplist && /^expected end of command/.test(String(out).trim())) {
+    out = await ask(null);
+    if (!rosError(out)) { conn.noProplist = true; return only(parseTerse(out)); }
+  }
   if (rosError(out)) {
     const e = new Error(out.trim().split('\n')[0]); e.fromRouter = true;
     if (/^bad command name/.test(e.message)) (conn.noMenu ||= new Map()).set(pathStr, e.message);
@@ -2627,7 +2634,14 @@ const neededBy = () => (live && live.wss.clients.size ? 'page' : monitor && moni
 app.get('/api/app-info', (req, res) => {
   const sid = req.headers['x-session-id'];
   if (!sid || !sessions.has(sid)) return res.status(401).json({ error: 'Invalid session' });
-  res.json({ app: 'XploBox', version: APP_VERSION, canStop: !!program && isLoopbackReq(req) });
+  res.json({ app: 'XploBox', version: APP_VERSION, kind: appUpdate.kind, canStop: !!program && isLoopbackReq(req) });
+});
+const appUpdate = createAppUpdate({ current: APP_VERSION, packaged });
+// Only when somebody presses "Look for a new version". See lib/app-update.js.
+app.get('/api/app-update', async (req, res) => {
+  const sid = req.headers['x-session-id'];
+  if (!sid || !sessions.has(sid)) return res.status(401).json({ error: 'Invalid session' });
+  try { return res.json(await appUpdate.look()); } catch (err) { return sendError(res, err); }
 });
 
 // What to send when something doesn't work: see lib/problem-report.js. Shown to the user, sent nowhere.

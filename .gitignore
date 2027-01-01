@@ -8,3 +8,4 @@ ai-secret.key
 snapshots/
 build/
 changes.log*
+.xplobox-new/

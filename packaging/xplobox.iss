@@ -1,6 +1,8 @@
 ; XploBox-Setup.exe (Inno Setup 6.3+):  iscc /DAppVersion=2.0.0 packaging\xplobox.iss
 ; Installs for the current Windows user only, so it needs no administrator rights.
 ; The program and this installer are not code-signed.
+; One page, one click: it looks for an installed XploBox first and says what it will do ("Install",
+; "Update 2.7.0 to 2.8.0", "Install again"). Another folder: XploBox-Setup.exe /DIR="D:\XploBox"
 #ifndef AppVersion
   #error Pass the version: iscc /DAppVersion=x.y.z
 #endif
@@ -16,7 +18,8 @@ VersionInfoDescription=XploBox Setup
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\XploBox
 DisableProgramGroupPage=yes
-DisableDirPage=auto
+DisableDirPage=yes
+DisableReadyPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -53,6 +56,76 @@ Name: "{userstartup}\XploBox"; Filename: "{app}\XploBox.exe"; Parameters: "--no-
 Filename: "{app}\XploBox.exe"; Description: "Open XploBox now"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  Earlier: String; // the installed version, '' when there is none
+
+function InstalledVersion(): String;
+var
+  Key: String;
+begin
+  Result := '';
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F3B52-6D0B-4C1E-9E39-2B6C1D6E7A41}_is1';
+  if not RegQueryStringValue(HKCU, Key, 'DisplayVersion', Result) then
+    Result := '';
+end;
+
+// Below zero: version A is older than version B.
+function Compare(const A, B: String): Integer;
+var
+  X, Y: Int64;
+begin
+  Result := 0;
+  if StrToVersion(A, X) and StrToVersion(B, Y) then
+    Result := ComparePackedVersion(X, Y);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  Earlier := InstalledVersion();
+  if Earlier = '' then
+    Log('XploBox: no earlier installation')
+  else
+    Log('XploBox: found version ' + Earlier + ', this is {#AppVersion}');
+  if (Earlier <> '') and (Compare('{#AppVersion}', Earlier) < 0) then
+    // A silent run can't ask: it keeps the newer one.
+    Result := SuppressibleMsgBox('XploBox ' + Earlier + ' is installed on this PC. This is an OLDER version ({#AppVersion}).' + #13#10#13#10 +
+      'Go back to the older version? Your settings are kept.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Title, Text, Button: String;
+begin
+  if CurPageID = wpSelectTasks then
+  begin
+    if Earlier = '' then
+    begin
+      Title := 'Install XploBox {#AppVersion}';
+      Text := 'For your Windows user, in ' + WizardDirValue() + '. No administrator rights are needed.';
+      Button := '&Install';
+    end
+    else if Compare('{#AppVersion}', Earlier) = 0 then
+    begin
+      Title := 'XploBox {#AppVersion} is installed already';
+      Text := 'You can install it again, for example to repair it. Your settings are kept.';
+      Button := '&Install again';
+    end
+    else
+    begin
+      Title := 'Update XploBox ' + Earlier + ' to {#AppVersion}';
+      Text := 'Your settings and known routers are kept. If XploBox is open, it is closed first.';
+      Button := '&Update';
+    end;
+    WizardForm.PageNameLabel.Caption := Title;
+    WizardForm.PageDescriptionLabel.Caption := Text;
+    WizardForm.SelectTasksLabel.Caption := 'One click is enough. Change these only if you want to:';
+    WizardForm.NextButton.Caption := Button;
+  end;
+  if (CurPageID = wpFinished) and (Earlier <> '') and (Compare('{#AppVersion}', Earlier) > 0) then
+    WizardForm.FinishedHeadingLabel.Caption := 'XploBox is updated to {#AppVersion}';
+end;
+
 procedure StopXploBox();
 var
   Code: Integer;
