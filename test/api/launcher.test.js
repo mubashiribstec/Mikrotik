@@ -128,7 +128,9 @@ test('own window: closing it ends XploBox, unless somebody still needs it', { sk
   const first = await start('--window', '--port', port).ready; assert.match(first.log, /close its window/);
   assert.ok(await until(() => lockHeld(win))); assert.deepEqual(opened(), [`http://localhost:${port}`]);
   const hasty = start('--window'); await hasty.done; assert.match(hasty.log, /just opening/); await later(3000); assert.equal(opened().length, 1);
-  const second = start('--window'); await second.done; assert.match(second.log, /already running/); assert.ok(await until(() => opened().length === 2)); assert.equal(first.exitCode, null);
+  // "Just opening" lasts 3 seconds from the moment the window was started, which is later on a slow machine.
+  let second; for (let i = 0; i < 5; i++) { second = start('--window'); await second.done; if (!/just opening/.test(second.log)) break; assert.equal(opened().length, 1); await later(500); }
+  assert.match(second.log, /already running/); assert.ok(await until(() => opened().length === 2)); assert.equal(first.exitCode, null);
   // The second double-click was a moment ago: a window that is still on its way must find the program.
   await close(); assert.ok(await until(() => !lockHeld(win))); await later(1000); assert.equal(first.exitCode, null);
   await start('--stop').done; await first.done;
