@@ -193,6 +193,7 @@ Not tested: real Wi-Fi, a phone from outside, and the fixed name of MikroTik's c
 | A limit with the name "PC limit" (virtual router) | Refused: no spaces allowed, so a device called "Ali's PC" could not get a limit with its own name. Every name works now |
 | Passed data of a limit on a real RouterOS (virtual router) | Always 0: RouterOS writes it on several lines, and only the first was read. Each item is asked by itself now; the imitation router answers like the real one |
 | Two limits for one device (virtual router) | The second did nothing and nobody said so. Refused now; narrow limits stand before wide ones |
+| A router that no longer answered in the middle of the tests (virtual router 6.49.18, seen once; the cause is not proven) | While searching, a hole was found: an old entry that names a wrong port for this PC switched the whole "you lose the connection" check off. Such a port counts as not known now, and XploBox warns |
 | Which ports are offered for customers | The port below a PPPoE internet line was among them. It is left out now |
 
 ## What this audit can't show

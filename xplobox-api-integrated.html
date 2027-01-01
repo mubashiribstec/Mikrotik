@@ -3529,8 +3529,8 @@ const BandwidthScreen = ({ sessionId }) => {
   const [form, setForm] = React.useState(null), [fair, setFair] = React.useState(false), d = live.data;
   if (!d) return <Waiting live={live} page="Bandwidth" />;
   const fairQ = d.queues.find(q => q.fair), rows = d.queues.filter(q => !q.fair), idle = rows.filter(q => q.behind && !q.dynamic), nameOf = (t) => { const x = devices.find(v => `${v.ip}/32` === t || v.ip === t); return x && x.hostname; };
-  // The speed now: what passed since the last look.
-  const speed = (q, k) => { const o = live.last && live.last.queues.find(x => (x.id ? x.id === q.id : x.name === q.name)), s = o ? (d.at - live.last.at) / 1000 : 0, b = o ? q[k] - o[k] : -1; return s > 0 && b >= 0 ? `${((b * 8) / s / 1e6).toFixed(1)}` : '—'; };
+  // The speed now: what passed since the last look. RouterOS says 0 the first time it is asked: that is no start.
+  const speed = (q, k) => { const o = live.last && live.last.queues.find(x => (x.id ? x.id === q.id : x.name === q.name)), s = o && o.upBytes + o.downBytes > 0 ? (d.at - live.last.at) / 1000 : 0, b = o ? q[k] - o[k] : -1; return s > 0 && b >= 0 ? `${((b * 8) / s / 1e6).toFixed(1)}` : '—'; };
   const edit = (q) => setForm({ id: q.id, name: q.name, target: q.target.replace(/\/32$/, ''), down: q.down, up: q.up, priority: q.priority, burst: q.burst, pcq: q.share });
   return (
     <Screen head={<AHead page="Bandwidth" sub={<>{rows.length} queues · /queue simple</>} plain="How fast one device or the whole network may be." right={<ABtn kind="primary" onClick={() => setForm({ name: '', target: '', down: '10M', up: '5M', priority: 'normal', burst: false, pcq: false })}>{simpleNames ? 'New limit' : 'New queue'}</ABtn>} />}>

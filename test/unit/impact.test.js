@@ -59,6 +59,9 @@ test('ports: only those that matter ask a question', async () => {
   // the phone the page is open on
   const v = router(home(), { browser: '192.168.88.21' }); v.t['/ip arp'].push({ id: '*99', address: '192.168.88.21', mac_address: 'AA:BB:CC:00:00:02', interface: 'bridge' });
   assert.deepEqual(await v.press('/api/interfaces/toggle', { name: 'ether3', disable: true }), ['cut-port']);
+  // An old entry names a port that is not in the bridge (any more): that is "not known", and not "nothing to lose".
+  const o = home(); for (const h of o['/interface bridge host']) if (h.mac_address === MY_MAC) h.on_interface = 'ether9'; const w = router(o);
+  for (const [p, b] of [['/api/interfaces/toggle', { name: 'ether2', disable: true }], ['/api/guest/apply', { port: 'ether2' }], ['/api/pppoe/setup', { place: 'ether2' }]]) assert.deepEqual(await w.press(p, b), ['cut-maybe'], p);
 });
 
 test('two lines: the other one takes over', async () => {

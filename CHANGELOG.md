@@ -14,6 +14,7 @@
 - **Speed limits did nothing on routers with FastTrack.** FastTrack is switched on in MikroTik's standard settings, and its traffic goes around every limit. XploBox keeps the limited devices out of it now; all others stay fast. For limits made earlier, the screen shows a warning and a button.
 - The old screen had download and upload of the passed data the wrong way round, and on a real router it showed no passed data at all. The number of blocked packets had the same fault.
 - **A second limit for the same device did nothing**, because the router uses only the first one that fits. XploBox says so now and refuses it. A limit for one device goes in front of a limit for the whole network by itself, and the screen shows limits without effect that were made elsewhere.
+- **The warning before you cut yourself off could be missing** when the router still had an old entry about the port of your computer. XploBox now says that it is not sure, for ports, the guest network and the PPPoE server.
 - A limit can have any name, also with spaces, like "Ali's PC".
 - A secret that stands twice in a command (the code of a voucher is its name and its password) is hidden in both places in **What changed**.
 
