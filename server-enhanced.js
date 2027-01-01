@@ -2983,8 +2983,10 @@ async function rosPrintWithIds(conn, menu, opts = {}) {
 async function rosCounters(conn, menu, props) {
   const pathStr = menu.trim().replace(/\s+/g, ' ');
   if (conn instanceof RouterAPIConnection) return new Map((await rosPrintSafe(conn, menu, { stats: true })).map(r => [r.id, Object.fromEntries(props.map(p => [p, r[_normKey(p)]]))]));
-  const out = await conn.execute(`:foreach i in=[${pathStr} find] do={:do {:put ([:tostr $i]${props.map(p => ` . " " . [${pathStr} get $i ${p}]`).join('')})} on-error={}}`).catch(() => '');
-  return new Map(String(out).split('\n').map(l => l.trim().split(' ')).filter(w => /^\*[0-9A-Fa-f]+$/.test(w[0]) && w.length === props.length + 1).map(w => [w[0], Object.fromEntries(props.map((p, i) => [p, w[i + 1]]))]));
+  const out = await conn.execute(`:put [${pathStr} find]; :foreach i in=[${pathStr} find] do={${props.map(p => `:put [${pathStr} get $i ${p}]`).join('; ')}}`).catch(() => '');
+  // First the ids, then one line for each value. An item that went away meanwhile: no numbers this time.
+  const lines = String(out).replace(/\r/g, '').replace(/\n$/, '').split('\n'), ids = lines.filter(l => l.includes('*')).join(';').split(/[;,\s]+/).filter(x => /^\*[0-9A-Fa-f]+$/.test(x)), values = lines.filter(l => l.trim() && !l.includes('*')).map(l => l.trim());
+  return new Map(values.length === ids.length * props.length ? ids.map((id, i) => [id, Object.fromEntries(props.map((p, k) => [p, values[i * props.length + k]]))]) : []);
 }
 
 // Remove (or set/enable/disable) one item by internal id, after checking it is still the

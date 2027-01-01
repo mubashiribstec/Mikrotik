@@ -425,8 +425,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       return '*1\n';
     }
     // Counters: one line for each item.
-    const loop = c.match(/^:foreach i in=\[(\/[a-z0-9 /-]+?) find\] do=\{:do \{:put \(\[:tostr \$i\]((?: \. " " \. \[[^\]]+ get \$i [a-z-]+\])+)\)\} on-error=\{\}\}$/);
-    if (loop) return (config[loop[1]] || []).map(r => `${[idOf(r), ...[...loop[2].matchAll(/get \$i ([a-z-]+)\]/g)].map(m => r[m[1]] ?? (loop[1] === '/queue simple' ? '0/0' : '0'))].join(' ')}\n`).join('');
+    const loop = c.match(/^:put \[(\/[a-z0-9 /-]+?) find\]; :foreach i in=\[\1 find\] do=\{((?:(?:; )?:put \[\1 get \$i [a-z-]+\])+)\}$/);
+    if (loop) { const all = config[loop[1]] || [], props = [...loop[2].matchAll(/get \$i ([a-z-]+)\]/g)].map(m => m[1]); return [all.map(idOf).join(';'), ...all.flatMap(r => props.map(p => r[p] ?? (loop[1] === '/queue simple' ? '0/0' : '0')))].join('\n') + '\n'; }
     if (c.startsWith(':')) return '';
 
     const tokens = tokenize(c);
