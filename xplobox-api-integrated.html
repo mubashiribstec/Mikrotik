@@ -3629,8 +3629,8 @@ const PppoeScreen = ({ sessionId }) => {
       {d.possible && !has && <ACard pad={18}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>Set up the PPPoE server</div>
         <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.55, margin: '6px 0 14px', maxWidth: 640 }}>Choose the port where your customers are. They get addresses, internet and nothing else: not your own devices and not the login of this router.</div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ flex: '0 1 260px' }}><APick label="Port of the customers" value={place} onChange={setPlace}><option value="">Choose…</option>{d.places.map(p => <option key={p.name} value={p.name}>{p.name}{p.type === 'bridge' ? ' (whole network)' : ''}{p.up ? '' : ' (no cable)'}</option>)}</APick></div>
+        <div style={{ display: 'flex', gap: '24px 10px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div style={{ flex: '0 1 260px', marginBottom: -12 }}><APick label="Port of the customers" value={place} onChange={setPlace}><option value="">Choose…</option>{d.places.map(p => <option key={p.name} value={p.name}>{p.name}{p.type === 'bridge' ? ' (whole network)' : ''}{p.up ? '' : ' (no cable)'}</option>)}</APick></div>
           <ABtn kind="primary" disabled={!place || live.busy || !d.net} onClick={() => live.act('/api/pppoe/setup', { place })}>{live.busy ? 'Setting up…' : 'Set it up'}</ABtn>
         </div>
         {at && at.from && <div style={{ fontSize: 12, color: A.textDim, marginTop: 10, maxWidth: 640 }}>This port leaves your home network, so that customers can't reach your devices. Something of yours that is plugged in there has to move to another port. “Remove server” gives the port back.</div>}
