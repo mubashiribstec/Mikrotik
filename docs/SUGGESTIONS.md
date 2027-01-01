@@ -78,6 +78,8 @@ Since 2.3.0 GitHub runs XploBox against MikroTik's virtual router (CHR) with a P
 
 Since 2.4.0 a second lab has **two** routers with three lines and a real IPsec tunnel (IKEv1 with a shared key) between them. Proven there, on the same three versions: every other feature leaves the tunnel working; the router moves the VPN to the next line when a line is cut, when the other office can't be reached and when all lines were gone; switching by hand and in WinBox; the return at night; the test of all tunnels; taking over from a hand-made script; and removal without a trace.
 
+Since 2.9.0 a second "PC" in the lab is a guest or an internet customer. Proven there, on the same three versions: a speed limit counts the traffic of its device although FastTrack is on, and stands before a wider limit; a visitor gets no internet before the login page, a voucher opens it, and a paused voucher closes it; a PPPoE customer dials in, gets internet, reaches neither the router's login nor the home network, and can be paused and let in again; afterwards the router is as it was. Not proven: how exactly the speed is held under full load, many customers at the same time, and the page a phone opens by itself on a Wi-Fi with a login page.
+
 A virtual router has no Wi-Fi, no LTE and no MikroTik hardware. Not proven yet:
 
 ### UNVERIFIED-NEEDS-ROUTER
