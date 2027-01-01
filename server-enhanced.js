@@ -6410,7 +6410,7 @@ function start(port = PORT, host = HOST, { quiet = false } = {}) {
   });
 }
 
-module.exports = { app, server, start, announce, install: lifecycle.install, stop: lifecycle.stop, neededBy, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, setProgram: (p) => { program = p; }, _internals: { serviceAt,
+module.exports = { app, server, start, announce, install: lifecycle.install, stop: lifecycle.stop, neededBy, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, setProgram: (p) => { program = p; }, _internals: { serviceAt, wifi,
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
   rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, uptimeSeconds, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,

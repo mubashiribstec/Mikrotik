@@ -353,11 +353,9 @@ async function recover() {
       const v = await ok('/api/wifi'); assert.deepEqual(v.networks.map(n => [n.name, n.protection]), [['Lab one', 'password']]); assert.equal((await ok('/api/wifi/password', { network: 'Lab one' })).password, 'first pass');
       await ok('/api/wifi/change', { network: 'Lab one', name, password: pass }); assert.equal((await ok('/api/wifi')).networks[0].name, name); assert.equal((await ok('/api/wifi/password', { network: name })).password, pass);
       // What runs when the person is on this Wi-Fi: the router does it a second later, by itself.
-      await raw(require('../../lib/wifi.js').inBackground(['/interface wifi configuration set [find name="xbc"] ssid="Lab; \\"3\\" \\$x"', '/interface wifi security set [find name="xbs"] passphrase="third pass"'], mod._internals.rosEscape));
-      await until('the script of the router', async () => (await ok('/api/wifi')).networks[0].name === 'Lab; "3" $x', 10000);
-      const got = async () => (await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password; await new Promise(r => setTimeout(r, 1500));
-      console.log('     password now:', JSON.stringify(await got()), '| on the router:', JSON.stringify(await raw(':put [/interface wifi security get [find name=xbs] passphrase]')), '|', JSON.stringify((await raw('/interface wifi security print terse')).trim().slice(0, 300)), '|', JSON.stringify((await raw('/interface wifi security export show-sensitive')).trim().slice(-300)));
-      await until('and the command after it', async () => (await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password === 'third pass', 5000);
+      console.log('     the router shows:', (await raw('/interface wifi configuration print terse')).trim().slice(0, 300));
+      const now = async (n) => { const r = await call('/api/wifi/password', { network: n }); return r.status === 200 && r.body.password; };
+      await mod._internals.wifi.change(conn, { network: name, name: 'Lab; "3" $x', password: 'third $pass "3"' }, { mine: true }); await until('the script of the router', async () => await now('Lab; "3" $x') === 'third $pass "3"', 10000);
       await raw('/interface wifi configuration remove [find name=xbc]'); await raw('/interface wifi security remove [find name=xbs]');
     }
     if (/bad command name|expected end/i.test(await raw('/interface wireless security-profiles print terse'))) return console.log('     no menu for the older Wi-Fi here');
