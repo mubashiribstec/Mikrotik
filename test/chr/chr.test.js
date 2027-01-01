@@ -53,7 +53,8 @@ async function recover() {
 }
 
 (async () => {
-  const srv = await mod.start(0, '127.0.0.1', { quiet: true }); base = `http://127.0.0.1:${srv.address().port}`;
+  // Some steps wait for a command without giving XploBox (same program) a turn: an open connection must survive that.
+  const srv = await mod.start(0, '127.0.0.1', { quiet: true }); srv.keepAliveTimeout = 600000; base = `http://127.0.0.1:${srv.address().port}`;
   for (const p of PROBES) { try { host('ip', 'addr', 'add', `${p}/32`, 'dev', 'lo'); } catch { /* there already */ } } // answers pings instead of the internet
   // Some GitHub machines let pings out, others don't. Here nobody but the lab answers one, so that "no internet" is the same everywhere.
   try { host('iptables', '-I', 'OUTPUT', '-p', 'icmp', '-d', '8.8.8.8', '-j', 'DROP'); } catch (e) { console.log('     iptables:', e.message.slice(0, 200)); }

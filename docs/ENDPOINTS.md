@@ -64,7 +64,7 @@ Status codes on every row: 428 with the risks when the request has `X-Check: 1` 
 | `POST /api/users/groups/save`, `/remove` | name → name, rights → only rights this router knows | not the groups of RouterOS; not one in use; read back afterwards |
 | `POST /api/users/remove` | name → name | not your own account; not the last enabled full user |
 | `POST /api/users/set-password` | name → name, password → secret (8+) | own account: every login of XploBox with it keeps working |
-| `POST /api/bandwidth/queue/add` | name → name, target → cidr/name list, down/up → rate, priority → oneOf, burst/pcq → bool | max-limit in RouterOS order (upload/download) |
+| `POST /api/bandwidth/queue/add` | name → text, target → cidr/name list, down/up → rate, priority → oneOf, burst/pcq → bool | max-limit in RouterOS order (upload/download) |
 | `POST /api/bandwidth/queue/remove` | name → name | existence check |
 | `POST /api/bandwidth/queue/set`, `/queue/toggle` | id + name, then as for add; disabled → bool | id+name check; not a limit the router made by itself; put back when the FastTrack exception fails |
 | `POST /api/bandwidth/repair`, `/fair` | – ; on → bool, down/up → rate | exceptions only for limits that exist |

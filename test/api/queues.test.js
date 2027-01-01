@@ -51,6 +51,15 @@ test('limits made in WinBox: the page says that they leak, and one button repair
   router.config['/ip firewall filter'] = menu('/ip firewall filter').filter(x => x.action !== 'fasttrack-connection'); assert.equal((await limits()).escapes, false, 'without FastTrack every limit holds');
 });
 
+test('a limit may have any name, also the address itself', async () => {
+  const { go, menu, router } = await open(), post = (url, body) => go('POST', url, body, { 'x-check': '1' });
+  for (const name of ['Ali\'s "big" PC $x', '192.168.88.0/24', 'علی', 'x"; /system reboot', 'a [/system reboot] $[/system reboot]']) {
+    const at = router.log.length, r = await post('/api/bandwidth/queue/add', { name: ` ${name} `, target: '192.168.88.20', down: '5M', up: '1M' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(menu('/queue simple').at(-1).name, name);
+    for (const c of router.log.slice(at)) assert.doesNotMatch(String(c).replace(/"(?:[^"\\]|\\.)*"/g, '""'), /reboot/, 'only inside quotes'); assert.doesNotMatch(router.log.slice(at).join('\n'), /(^|[^\\])\$[x[]/, 'no variable and no command in the text');
+  }
+  assert.equal((await post('/api/bandwidth/queue/add', { name: ' ', target: '192.168.88.20', down: '5M', up: '1M' })).status, 400); assert.equal((await post('/api/bandwidth/queue/add', { name: 'a\nb', target: '192.168.88.20', down: '5M', up: '1M' })).status, 400);
+});
+
 test('a refused exception takes the limit back instead of saying "created"', async () => {
   const { router, go, menu } = await open(); router.failOn.push(/^\/ip firewall filter add .*xplobox-nofast/);
   const r = await go('POST', '/api/bandwidth/queue/add', { name: 'tv', target: '192.168.88.21', down: '20M', up: '5M' }); assert.equal(r.status, 500); assert.match(r.body.error, /FastTrack/); assert.deepEqual(menu('/queue simple'), []);
@@ -70,5 +79,5 @@ test('wrong input, and limits the router made itself', async () => {
   const q = (await limits()).queues[0]; assert.equal(q.dynamic, true);
   for (const u of ['toggle', 'remove']) { const r = await go('POST', `/api/bandwidth/queue/${u}`, { id: q.id, name: q.name, disabled: true }); assert.equal(r.status, 400, u); assert.match(r.body.error, /package/); }
   assert.equal((await go('POST', '/api/bandwidth/queue/set', { id: '*FFF', name: 'x', target: '1.1.1.1', down: '1M', up: '1M' })).status, 409);
-  for (const b of [{ name: 'x', target: '', down: '1M', up: '1M' }, { name: 'x', target: '192.168.88.9', down: '0', up: '1M' }, { name: 'x"; /system reboot', target: '192.168.88.9', down: '1M', up: '1M' }]) assert.equal((await go('POST', '/api/bandwidth/queue/add', b)).status, 400);
+  for (const b of [{ name: 'x', target: '', down: '1M', up: '1M' }, { name: 'x', target: '192.168.88.9', down: '0', up: '1M' }, { name: 'x', target: 'ether1"; /system reboot', down: '1M', up: '1M' }]) assert.equal((await go('POST', '/api/bandwidth/queue/add', b)).status, 400);
 });

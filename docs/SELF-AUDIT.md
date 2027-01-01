@@ -190,6 +190,7 @@ Not tested: real Wi-Fi, a phone from outside, and the fixed name of MikroTik's c
 | Who can read a voucher code | It stood readable in the list of commands, because a voucher's name and password are the same text. Hidden in both places now, also in Undo |
 | An AI plan with a speed limit | The plan showed one command and would have sent two; the guard stopped it. The plan shows all commands now |
 | The PPPoE server on a normal router, where all ports are in one bridge (virtual router) | Only the whole home network was offered. Customers would have shared the cables with the owner's devices, although the page said they can't reach them. The chosen port leaves the home network now and comes back later; the whole network can still be chosen, with a warning |
+| A limit with the name "PC limit" (virtual router) | Refused: no spaces allowed, so a device called "Ali's PC" could not get a limit with its own name. Every name works now |
 | Which ports are offered for customers | The port below a PPPoE internet line was among them. It is left out now |
 
 ## What this audit can't show

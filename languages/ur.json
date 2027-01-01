@@ -1886,5 +1886,6 @@
  "Choose the port where your customers are. They get addresses, internet and nothing else: not your own devices and not the login of this router.": "وہ پورٹ چنیں جہاں آپ کے گاہک ہیں۔ انہیں ایڈریس اور انٹرنیٹ ملتا ہے، اور کچھ نہیں: نہ آپ کی ڈیوائسز اور نہ اس راؤٹر کا لاگ اِن۔",
  "(whole network)": "(پورا نیٹ ورک)",
  "This port leaves your home network, so that customers can't reach your devices. Something of yours that is plugged in there has to move to another port. “Remove server” gives the port back.": "یہ پورٹ آپ کے گھر کے نیٹ ورک سے نکل جاتی ہے، تاکہ گاہک آپ کی ڈیوائسز تک نہ پہنچ سکیں۔ آپ کی جو چیز وہاں لگی ہے اسے دوسری پورٹ پر لگائیں۔ “سرور ہٹائیں” سے پورٹ واپس مل جاتی ہے۔",
- "Here customers use the same cables as your own devices, so they can reach them without the login. Better choose a port only for customers.": "یہاں گاہک وہی تاریں استعمال کرتے ہیں جو آپ کی ڈیوائسز کرتی ہیں، اس لیے وہ لاگ اِن کے بغیر بھی ان تک پہنچ سکتے ہیں۔ بہتر ہے کہ صرف گاہکوں کے لیے الگ پورٹ چنیں۔"
+ "Here customers use the same cables as your own devices, so they can reach them without the login. Better choose a port only for customers.": "یہاں گاہک وہی تاریں استعمال کرتے ہیں جو آپ کی ڈیوائسز کرتی ہیں، اس لیے وہ لاگ اِن کے بغیر بھی ان تک پہنچ سکتے ہیں۔ بہتر ہے کہ صرف گاہکوں کے لیے الگ پورٹ چنیں۔",
+ "Give the limit a name": "حد کو ایک نام دیں"
 }
