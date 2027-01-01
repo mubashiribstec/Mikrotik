@@ -1291,3 +1291,12 @@ test('traffic total counts a packet once: only the internet line', async () => {
   assert.ok(t.perIface.ether1.rx.at(-1) > 1000); assert.equal(t.rx.at(-1), t.perIface.ether1.rx.at(-1));
   ifs.forEach((i, k) => { [i['rx-byte'], i['tx-byte']] = old[k]; if (old[k][0] === undefined) { delete i['rx-byte']; delete i['tx-byte']; } });
 });
+
+test('services: switched off although the router lists open connections under the same name', async () => {
+  const list = router.config['/ip service'], was = structuredClone(list);
+  try {
+    const telnet = list.find(x => x.name === 'telnet'); delete telnet._flags; list.push({ name: 'telnet', port: '23', _flags: 'Dc', remote: '192.168.88.50:40000' });
+    const r = await j('/api/health-check/fix', { method: 'POST', body: { id: 'services' } }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(telnet._flags || '', /X/); assert.equal(list.at(-1)._flags, 'Dc', 'the connection itself is left alone');
+  } finally { router.config['/ip service'] = was; }
+});

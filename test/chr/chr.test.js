@@ -345,7 +345,7 @@ async function recover() {
     await raw('/ip service set [find name=api] disabled=yes');
     // "Fix access" does this over the MAC address, also while somebody is connected by SSH: newer versions may list open connections as services.
     console.log('     services named ssh while SSH is used:', (await raw('/ip service print terse where name=ssh')).trim().split('\n').map(l => l.trim().slice(0, 120)).join(' | '));
-    assert.equal((await raw('/ip service set [find name="ssh"] disabled=no')).trim(), '');
+    assert.equal((await raw(`/ip service set ${await mod._internals.serviceAt(conn, 'ssh')} disabled=no`)).trim(), '');
     const pass = 'Lab$word "1"; x\\y', name = 'Lab; "two" $x';
     if (/bad command name|expected end/i.test(await raw('/interface wifi configuration print terse'))) console.log('     no menu for the newer Wi-Fi here');
     else {
@@ -355,6 +355,8 @@ async function recover() {
       // What runs when the person is on this Wi-Fi: the router does it a second later, by itself.
       await raw(require('../../lib/wifi.js').inBackground(['/interface wifi configuration set [find name="xbc"] ssid="Lab; \\"3\\" \\$x"', '/interface wifi security set [find name="xbs"] passphrase="third pass"'], mod._internals.rosEscape));
       await until('the script of the router', async () => (await ok('/api/wifi')).networks[0].name === 'Lab; "3" $x', 10000);
+      const got = async () => (await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password; await new Promise(r => setTimeout(r, 1500));
+      console.log('     password now:', JSON.stringify(await got()), '| on the router:', JSON.stringify(await raw(':put [/interface wifi security get [find name=xbs] passphrase]')), '|', JSON.stringify((await raw('/interface wifi security print terse')).trim().slice(0, 300)), '|', JSON.stringify((await raw('/interface wifi security export show-sensitive')).trim().slice(-300)));
       await until('and the command after it', async () => (await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password === 'third pass', 5000);
       await raw('/interface wifi configuration remove [find name=xbc]'); await raw('/interface wifi security remove [find name=xbs]');
     }

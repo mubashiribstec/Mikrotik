@@ -2971,6 +2971,16 @@ async function rosById(conn, menu, action, id, { check = null, params = '', step
   return rosRun(conn, `${pathStr} ${action} ${safeId}${params ? ' ' + params : ''}`, step);
 }
 
+// The newest RouterOS 7 lists open connections in /ip service too, under the same name, and refuses to change
+// those. So the service itself is changed, by its internal id.
+async function serviceAt(conn, name) {
+  for (let i = 0; i < 3; i++) { // no ids when a connection came or went between the two questions
+    const row = (await rosPrintWithIds(conn, '/ip service')).find(s => s.name === name && !truthy(s.dynamic));
+    if (!row || row.id) return row ? row.id : `[find name="${rosEscape(name)}"]`;
+  }
+  throw new Error('The list of services changes all the time. Try again.');
+}
+
 // Wraps a handler that needs a logged-in router: (req, res, conn, session, sessionId).
 // Errors become honest status codes via sendError (401 / 400 / 500).
 function setupGuard(handler) {
@@ -4357,7 +4367,7 @@ app.get('/api/summary', setupGuard(async (req, res, conn, session, sessionId) =>
   });
 }));
 
-const accessRepair = createAccessRepair({ rosPrint, rosPrintSafe, rosRun, rosEscape, placeBefore, ipToInt, intToIp, parseCidr, isPrivateIp, addressListCovers, V, badInput, conflict, localLinks });
+const accessRepair = createAccessRepair({ serviceAt, rosPrint, rosPrintSafe, rosRun, rosEscape, placeBefore, ipToInt, intToIp, parseCidr, isPrivateIp, addressListCovers, V, badInput, conflict, localLinks });
 app.get('/api/access-repair', setupGuard(async (req, res, conn) => { res.json(await accessRepair.status(conn)); }));
 app.post('/api/access-repair/preview', setupGuard(async (req, res, conn) => {
   const { addAddress, address, interface: iface, ssh, allow } = req.body;
@@ -5565,8 +5575,8 @@ function protectCmds(det) {
     c(`/ip firewall filter add chain=forward connection-state=established,related,untracked action=accept comment="${T}"`),
     c(`/ip firewall filter add chain=forward connection-state=invalid action=drop comment="${T}"`),
     c(`/ip firewall filter add chain=forward connection-state=new connection-nat-state=!dstnat in-interface-list=WAN action=drop comment="${T}"`),
-    c('/ip service disable [find name="telnet"]', { optional: true }),
-    c('/ip service disable [find name="ftp"]', { optional: true }),
+    c('/ip service disable telnet', { optional: true, service: 'telnet' }),
+    c('/ip service disable ftp', { optional: true, service: 'ftp' }),
     c('/tool mac-server set allowed-interface-list=LAN', { optional: true }),
     c('/tool mac-server mac-winbox set allowed-interface-list=LAN', { optional: true }),
     c('/ip neighbor discovery-settings set discover-interface-list=LAN', { optional: true }),
@@ -5744,7 +5754,7 @@ async function runSetupCmd(conn, item) {
     return { show: item.show, ok: b.ok, optional: !!item.optional, out: b.out, backup: b };
   }
   let out = '';
-  try { out = await conn.execute(item.cmd); } catch (e) { out = `failure: ${e.message}`; }
+  try { out = await conn.execute(item.service ? `/ip service disable ${await serviceAt(conn, item.service)}` : item.cmd); } catch (e) { out = `failure: ${e.message}`; }
   let failed = rosError(out) && !(item.okIf && item.okIf.test(out));
   if (failed && item.fallback) {
     try { out = await conn.execute(item.fallback); } catch (e) { out = `failure: ${e.message}`; }
@@ -5971,7 +5981,7 @@ async function runHealthChecks(conn, session) {
 
   // 3. Services that send passwords unencrypted
   const usingApi = session && session.connectionType === 'api';
-  const risky = services.filter(s => !truthy(s.disabled) && (['telnet', 'ftp'].includes(s.name) || (s.name === 'api' && !usingApi)));
+  const risky = services.filter(s => !truthy(s.disabled) && !truthy(s.dynamic) && (['telnet', 'ftp'].includes(s.name) || (s.name === 'api' && !usingApi)));
   if (!risky.length) add({ id: 'services', status: 'ok', title: 'No unsafe login methods are turned on', detail: 'Telnet and FTP are off.' });
   else add({
     id: 'services', status: risky.some(s => s.name !== 'api') ? 'bad' : 'warn',
@@ -6014,7 +6024,7 @@ app.post('/api/health-check/fix', setupGuard(async (req, res, conn, session, ses
     cmds = protectCmds(det);
   } else if (id === 'services') {
     const usingApi = session.connectionType === 'api';
-    cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ cmd: `/ip service disable [find name="${n}"]`, show: `/ip service disable ${n}` }));
+    cmds = ['telnet', 'ftp', ...(usingApi ? [] : ['api'])].map(n => ({ service: n, show: `/ip service disable ${n}` }));
   } else if (id === 'vpn-nat') {
     const [wan, nat, policies] = await Promise.all([fetchWanStatus(conn), rosPrintWithIds(conn, '/ip firewall nat'), rosPrintSafe(conn, '/ip ipsec policy')]);
     const bad = natProblems(nat, officePolicies(policies), new Set(wan.map(w => w.name)));
@@ -6400,7 +6410,7 @@ function start(port = PORT, host = HOST, { quiet = false } = {}) {
   });
 }
 
-module.exports = { app, server, start, announce, install: lifecycle.install, stop: lifecycle.stop, neededBy, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, setProgram: (p) => { program = p; }, _internals: {
+module.exports = { app, server, start, announce, install: lifecycle.install, stop: lifecycle.stop, neededBy, usingTls: USING_TLS, setInstanceId: (id) => { instanceId = id; }, setProgram: (p) => { program = p; }, _internals: { serviceAt,
   sessions, connections, endSession, SESSION_MAX_MS, SESSION_IDLE_MS,
   rosEscape, rosToken, normMac, discoverRouters, isValidRouterHost, buildL7Regexp, _cliTokenize, buildMultiWanPlan, buildMultiWanRemoval, noteTargetFailure, isAllowedHostHeader, isSameOrigin, V, parseTerse, parseLog, parseRouterOSKeyValue, uptimeSeconds, parseRouterOSOutput, buildSetupPlan, buildGuestPlan, protectCmds,
   parseCidr, ipToInt, intToIp, isPrivateIp, parseVersion, versionNewer, parseSize, legacyRenameText, legacyRenameRow,

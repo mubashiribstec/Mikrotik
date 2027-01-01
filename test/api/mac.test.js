@@ -102,8 +102,8 @@ test('Fix access: address, SSH and firewall; only adds, and proves that SSH answ
   const pc = (address, netmask) => useMockMac(settings, mac, { address, netmask });
   const relogin = async () => { const r = await macLogin(); assert.equal(r.status, 200, JSON.stringify(r.body)); sid = r.body.sessionId; };
   try {
-    // No address, SSH off.
-    router.config['/ip address'] = [];
+    // No address, SSH off. Somebody else's open connection has the same name in the list (RouterOS 7.25).
+    router.config['/ip address'] = []; rows('/ip service').push({ name: 'ssh', port: '22', _flags: 'Dc', local: '192.168.88.1', remote: '192.168.88.50:41516' });
     Object.assign(rows('/ip service').find(s => s.name === 'ssh'), { _flags: 'X', port: String(router.port) });
     pc('127.0.0.9', '255.255.255.0'); await relogin();
     let s = (await call('/api/access-repair')).body;

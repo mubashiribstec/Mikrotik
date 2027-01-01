@@ -478,6 +478,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       }
       case 'set': case 'enable': case 'disable': case 'unset': {
         const targets = selectRows(rows, rest);
+        if (menu === '/ip service' && targets.some(r => /D/.test(r._flags || ''))) return 'failure: this is configured elsewhere (/ip/service/set *0 = telnet) (/ip/service/set; line 1)\n'; // RouterOS 7.25: an open connection
         const props = kv(rest.filter(t => !t.startsWith('[') && !t.startsWith('numbers=')));
         for (const r of targets) {
           if (action === 'enable') r._flags = (r._flags || '').replace('X', '');
