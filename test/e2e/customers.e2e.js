@@ -88,7 +88,7 @@ test('two routers in one window: every screen shows and changes only its own', a
   b.config._answers = { '/system identity print': '  name: Branch office\n', '/system routerboard print': '  routerboard: yes\n  model: hAP\n  serial-number: SECOND\n' };
   await go('Pppoe'); await main.getByText('Customer A').waitFor();
   await go('Routers'); await button('Add a router').click(); await login(b); await go('Pppoe'); await main.getByText('Customer B').waitFor(); assert.equal(await main.getByText('Customer A').count(), 0);
-  await button('Pause').click(); await main.getByText('Paused').last().waitFor(); assert.match(b.config['/ppp secret'].at(-1)._flags || '', /X/); assert.ok(!/X/.test(a.config['/ppp secret'].at(-1)._flags || ''), 'the other router is not touched');
+  await button('Pause').click(); await button('Resume').waitFor(); assert.match(b.config['/ppp secret'].at(-1)._flags || '', /X/); assert.ok(!/X/.test(a.config['/ppp secret'].at(-1)._flags || ''), 'the other router is not touched');
   await go('Bandwidth'); await button('New limit').click(); await form.getByLabel('Device', { exact: true }).selectOption({ index: 1 }); await form.getByRole('button', { name: 'Set the limit' }).click(); await form.waitFor({ state: 'detached' });
   assert.equal(b.config['/queue simple'].length, 1); assert.equal(a.config['/queue simple'].length, 0); assert.deepEqual(errors, []); await ctx.close();
 });
