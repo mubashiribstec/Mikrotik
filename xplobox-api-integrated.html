@@ -3528,7 +3528,7 @@ const BandwidthScreen = ({ sessionId }) => {
   const live = useLive(sessionId, '/api/bandwidth/limits', 'speed limits', 5000), devices = useDevices(sessionId);
   const [form, setForm] = React.useState(null), [fair, setFair] = React.useState(false), d = live.data;
   if (!d) return <Waiting live={live} page="Bandwidth" />;
-  const fairQ = d.queues.find(q => q.fair), rows = d.queues.filter(q => !q.fair), nameOf = (t) => { const x = devices.find(v => `${v.ip}/32` === t || v.ip === t); return x && x.hostname; };
+  const fairQ = d.queues.find(q => q.fair), rows = d.queues.filter(q => !q.fair), idle = rows.filter(q => q.behind && !q.dynamic), nameOf = (t) => { const x = devices.find(v => `${v.ip}/32` === t || v.ip === t); return x && x.hostname; };
   // The speed now: what passed since the last look.
   const speed = (q, k) => { const o = live.last && live.last.queues.find(x => (x.id ? x.id === q.id : x.name === q.name)), s = o ? (d.at - live.last.at) / 1000 : 0, b = o ? q[k] - o[k] : -1; return s > 0 && b >= 0 ? `${((b * 8) / s / 1e6).toFixed(1)}` : '—'; };
   const edit = (q) => setForm({ id: q.id, name: q.name, target: q.target.replace(/\/32$/, ''), down: q.down, up: q.up, priority: q.priority, burst: q.burst, pcq: q.share });
@@ -3537,6 +3537,11 @@ const BandwidthScreen = ({ sessionId }) => {
       {d.escapes && <AAlert tone="warning" title="Some limits do not hold">
         <div style={{ marginBottom: 8 }}>The router has a fast lane (FastTrack) that goes around all speed limits. XploBox can keep only the limited devices out of it. All others stay fast.</div>
         <ABtn kind="primary" disabled={live.busy} onClick={() => live.act('/api/bandwidth/repair')}>Make the limits hold</ABtn>
+      </AAlert>}
+      {idle.length > 0 && <AAlert tone="warning" title="Some limits do nothing">
+        <div style={{ marginBottom: 8 }}>The router uses only the first limit that fits a device.</div>
+        {idle.map(q => <div key={q.id || q.name} style={{ marginBottom: 8 }}><b translate="no">{q.name}</b>: <span translate="no">{q.behind}</span> stands before it. {q.twin && 'Remove one of the two.'}</div>)}
+        {idle.some(q => !q.twin) && <ABtn kind="primary" disabled={live.busy} onClick={() => live.act('/api/bandwidth/repair')}>Put them in the right order</ABtn>}
       </AAlert>}
       <ACard pad={16} style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ flex: '1 1 260px' }}>
@@ -3554,7 +3559,7 @@ const BandwidthScreen = ({ sessionId }) => {
         ['Limit', 'minmax(130px, 1fr)', q => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{speedText(q.down, q.up)}</span>],
         ['Now (Mbit/s)', '120px', q => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>↓ {speed(q, 'downBytes')} · ↑ {speed(q, 'upBytes')}</span>],
         ['Used', '120px', q => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{fmtBytes(q.downBytes + q.upBytes)}</span>],
-        ['Status', '110px', q => (q.dynamic ? <APill>from a package</APill> : <APill tone={q.disabled ? 'warn' : 'good'}>{q.disabled ? 'Paused' : 'On'}</APill>)],
+        ['Status', '110px', q => (q.dynamic ? <APill>from a package</APill> : <APill tone={q.disabled || q.behind ? 'warn' : 'good'}>{q.disabled ? 'Paused' : q.behind ? 'No effect' : 'On'}</APill>)],
         ['', '200px', q => (q.dynamic ? null : <RowButtons>
           <Small onClick={() => edit(q)} aria-label={`Change ${q.name}`}>Change</Small>
           <Small disabled={live.busy} onClick={() => live.act('/api/bandwidth/queue/toggle', { id: q.id, name: q.name, disabled: !q.disabled })}>{q.disabled ? 'Resume' : 'Pause'}</Small>

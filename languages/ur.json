@@ -1887,5 +1887,11 @@
  "(whole network)": "(پورا نیٹ ورک)",
  "This port leaves your home network, so that customers can't reach your devices. Something of yours that is plugged in there has to move to another port. “Remove server” gives the port back.": "یہ پورٹ آپ کے گھر کے نیٹ ورک سے نکل جاتی ہے، تاکہ گاہک آپ کی ڈیوائسز تک نہ پہنچ سکیں۔ آپ کی جو چیز وہاں لگی ہے اسے دوسری پورٹ پر لگائیں۔ “سرور ہٹائیں” سے پورٹ واپس مل جاتی ہے۔",
  "Here customers use the same cables as your own devices, so they can reach them without the login. Better choose a port only for customers.": "یہاں گاہک وہی تاریں استعمال کرتے ہیں جو آپ کی ڈیوائسز کرتی ہیں، اس لیے وہ لاگ اِن کے بغیر بھی ان تک پہنچ سکتے ہیں۔ بہتر ہے کہ صرف گاہکوں کے لیے الگ پورٹ چنیں۔",
- "Give the limit a name": "حد کو ایک نام دیں"
+ "Give the limit a name": "حد کو ایک نام دیں",
+ "Some limits do nothing": "کچھ حدیں کام نہیں کر رہیں",
+ "The router uses only the first limit that fits a device.": "راؤٹر ہر ڈیوائس کے لیے صرف پہلی مناسب حد استعمال کرتا ہے۔",
+ "stands before it.": "اس سے پہلے ہے۔",
+ "Remove one of the two.": "دونوں میں سے ایک ہٹا دیں۔",
+ "Put them in the right order": "انہیں درست ترتیب میں لگائیں",
+ "No effect": "کوئی اثر نہیں"
 }

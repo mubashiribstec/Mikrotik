@@ -54,10 +54,32 @@ test('limits made in WinBox: the page says that they leak, and one button repair
 test('a limit may have any name, also the address itself', async () => {
   const { go, menu, router } = await open(), post = (url, body) => go('POST', url, body, { 'x-check': '1' });
   for (const name of ['Ali\'s "big" PC $x', '192.168.88.0/24', 'علی', 'x"; /system reboot', 'a [/system reboot] $[/system reboot]']) {
-    const at = router.log.length, r = await post('/api/bandwidth/queue/add', { name: ` ${name} `, target: '192.168.88.20', down: '5M', up: '1M' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(menu('/queue simple').at(-1).name, name);
+    const at = router.log.length, r = await post('/api/bandwidth/queue/add', { name: ` ${name} `, target: `192.168.88.${30 + menu('/queue simple').length}`, down: '5M', up: '1M' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(menu('/queue simple').at(-1).name, name);
     for (const c of router.log.slice(at)) assert.doesNotMatch(String(c).replace(/"(?:[^"\\]|\\.)*"/g, '""'), /reboot/, 'only inside quotes'); assert.doesNotMatch(router.log.slice(at).join('\n'), /(^|[^\\])\$[x[]/, 'no variable and no command in the text');
   }
   assert.equal((await post('/api/bandwidth/queue/add', { name: ' ', target: '192.168.88.20', down: '5M', up: '1M' })).status, 400); assert.equal((await post('/api/bandwidth/queue/add', { name: 'a\nb', target: '192.168.88.20', down: '5M', up: '1M' })).status, 400);
+});
+
+test('the router uses the first limit that fits: a new one is put in front of a wider one, a second one for the same device is refused', async () => {
+  const { go, ok, undo, menu, limits } = await open(), names = () => menu('/queue simple').map(x => x.name), net = '192.168.88.0/24', set = async (name, target, down = '1M') => ({ id: (await limits()).queues.find(x => x.name === name).id, name, target, down, up: '1M' });
+  await ok('/api/bandwidth/queue/add', { name: 'house', target: net, down: '50M', up: '50M' }); await ok('/api/bandwidth/queue/add', { name: 'tv', target: '192.168.88.21', down: '20M', up: '5M' }); assert.deepEqual(names(), ['tv', 'house']);
+  for (const target of ['192.168.88.21', '192.168.88.21/32']) { const r = await go('POST', '/api/bandwidth/queue/add', { name: 'tv2', target, down: '1M', up: '1M' }); assert.equal(r.status, 409); assert.match(r.body.error, /"tv"/); }
+  // Another device: in front of the wider one, and Undo puts it back where it was (at the end, and in the middle).
+  await ok('/api/bandwidth/queue/add', { name: 'far', target: '10.9.0.5', down: '1M', up: '1M' }); assert.deepEqual(names(), ['tv', 'house', 'far']);
+  let c = await ok('/api/bandwidth/queue/set', await set('far', '192.168.88.30')); assert.deepEqual(names(), ['tv', 'far', 'house']); await undo(c); assert.deepEqual(names(), ['tv', 'house', 'far']); assert.equal(menu('/queue simple')[2].target.replace('/32', ''), '10.9.0.5');
+  await ok('/api/bandwidth/queue/add', { name: 'end', target: '10.9.0.6', down: '1M', up: '1M' }); c = await ok('/api/bandwidth/queue/set', await set('far', '192.168.88.30')); await undo(c); assert.deepEqual(names(), ['tv', 'house', 'far', 'end']);
+  assert.equal((await go('POST', '/api/bandwidth/queue/set', await set('far', '192.168.88.21'))).status, 409); await ok('/api/bandwidth/queue/set', await set('tv', '192.168.88.21', '2M'));
+  assert.ok((await limits()).queues.every(x => !x.behind));
+  // Made in WinBox in the wrong order: shown, and one button repairs what can be repaired.
+  menu('/queue simple').push({ name: 'late', target: '192.168.88.40/32', 'max-limit': '1M/1M' }, { name: 'twin', target: '192.168.88.21/32', 'max-limit': '1M/1M' }, { name: 'night', target: '192.168.88.21/32', 'max-limit': '1M/1M', _flags: 'X' });
+  const behind = async () => (await limits()).queues.filter(x => x.behind).map(x => [x.name, x.behind, x.twin]); assert.deepEqual(await behind(), [['late', 'house', false], ['twin', 'tv', true]]);
+  await ok('/api/bandwidth/repair', {}); assert.deepEqual(await behind(), [['twin', 'tv', true]]); assert.ok(names().indexOf('late') < names().indexOf('house'));
+});
+
+test('what passed is read although RouterOS writes it on several lines', async () => {
+  const { go, menu, limits } = await open(); menu('/queue simple').push({ name: 'a b', target: '192.168.88.21/32', 'max-limit': '5M/20M', bytes: '447968/1304804', packets: '5162/7091' });
+  const q = (await limits()).queues[0]; assert.deepEqual([q.upBytes, q.downBytes], [447968, 1304804]); const old = (await go('GET', '/api/bandwidth')).body[0]; assert.deepEqual([old.rxBytes, old.txBytes, old.packets], [447968, 1304804, '5162/7091']);
+  menu('/ip firewall filter').push({ chain: 'forward', action: 'drop', comment: 'x', packets: '1234' }, { chain: 'forward', action: 'accept', comment: 'y', packets: '99' }); const f = (await go('GET', '/api/firewall')).body; assert.ok(f.droppedPackets >= 1234 && !String(f.droppedPackets).endsWith('1333'), JSON.stringify(f));
 });
 
 test('a refused exception takes the limit back instead of saying "created"', async () => {

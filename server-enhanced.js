@@ -1545,13 +1545,11 @@ async function fetchWanStatus(conn) {
 async function fetchFirewall(conn) {
   const isDrop = (r) => r && (r.action === 'drop' || r.action === 'reject');
   const [rules, stats, connOut] = await Promise.all([
-    printRows(conn, '/ip firewall filter'), rosPrintSafe(conn, '/ip firewall filter', { stats: true }),
+    rosPrintWithIds(conn, '/ip firewall filter').catch(() => []), rosCounters(conn, '/ip firewall filter', ['packets']),
     conn.execute('/ip firewall connection print count-only').catch(() => ''),
   ]);
   const blocked = rules.filter(r => isDrop(r) && r.comment).map(r => r.comment);
-  const droppedPackets = stats
-    .filter(s => isDrop(s.action ? s : rules.find(r => r.numbers === s.numbers)))
-    .reduce((sum, s) => sum + toCount(s.packets), 0);
+  const droppedPackets = rules.filter(isDrop).reduce((sum, r) => sum + toCount((stats.get(r.id) || {}).packets), 0);
   return {
     blocked: blocked.length > 0 ? blocked : ['(No drop rules configured)'],
     activeConnections: parseInt(connOut, 10) || 0,
@@ -1560,10 +1558,10 @@ async function fetchFirewall(conn) {
 }
 
 async function fetchBandwidth(conn) {
-  const [queues, statsRows] = await Promise.all([printRows(conn, '/queue simple'), rosPrintSafe(conn, '/queue simple', { stats: true })]);
+  const [queues, statsRows] = await Promise.all([rosPrintWithIds(conn, '/queue simple').catch(() => []), rosCounters(conn, '/queue simple', ['bytes', 'packets', 'dropped'])]);
   return queues.map(q => {
     const prio = parseInt(q.priority) || 8;
-    const stats = statsRows.find(s => s.name === q.name) || {};
+    const stats = statsRows.get(q.id) || {};
     const [rxBytes, txBytes] = String(stats.bytes || '').split('/').map(toCount);
     // RouterOS writes max-limit as upload/download (seen from the target device).
     const [up, down] = String(q.max_limit || '').split('/');
@@ -2980,6 +2978,15 @@ async function rosPrintWithIds(conn, menu, opts = {}) {
   return rows;
 }
 
+// Counters of every item: Map(id → { bytes, packets, … }). RouterOS breaks `print stats terse` into several lines or
+// makes a table of it, so each item is asked by itself, in one command. Empty when the menu is not there.
+async function rosCounters(conn, menu, props) {
+  const pathStr = menu.trim().replace(/\s+/g, ' ');
+  if (conn instanceof RouterAPIConnection) return new Map((await rosPrintSafe(conn, menu, { stats: true })).map(r => [r.id, Object.fromEntries(props.map(p => [p, r[_normKey(p)]]))]));
+  const out = await conn.execute(`:foreach i in=[${pathStr} find] do={:do {:put ([:tostr $i]${props.map(p => ` . " " . [${pathStr} get $i ${p}]`).join('')})} on-error={}}`).catch(() => '');
+  return new Map(String(out).split('\n').map(l => l.trim().split(' ')).filter(w => /^\*[0-9A-Fa-f]+$/.test(w[0]) && w.length === props.length + 1).map(w => [w[0], Object.fromEntries(props.map((p, i) => [p, w[i + 1]]))]));
+}
+
 // Remove (or set/enable/disable) one item by internal id, after checking it is still the
 // item the user saw: `check` = { prop, value } compares a property first (409 if not).
 async function rosById(conn, menu, action, id, { check = null, params = '', step = 'Change' } = {}) {
@@ -3450,7 +3457,7 @@ app.post('/api/bandwidth/queue/remove', setupGuard(async (req, res, conn) => {
   res.json(await queues.remove(conn, { id: id === undefined ? undefined : V.id(id), name }));
 }));
 // For limits made in WinBox, or before FastTrack was switched on.
-app.post('/api/bandwidth/repair', setupGuard(async (req, res, conn) => { await queues.sync(conn); res.json({ success: true, message: 'All limits hold now' }); }));
+app.post('/api/bandwidth/repair', setupGuard(async (req, res, conn) => { await queues.order(conn); await queues.sync(conn); res.json({ success: true, message: 'All limits hold now' }); }));
 app.post('/api/bandwidth/fair', setupGuard(async (req, res, conn) => { res.json(await queues.fair(conn, { down: req.body.down, up: req.body.up, ...await homeNets(conn) })); }));
 
 // The networks at home, and the internet line when there is exactly one.
@@ -4199,7 +4206,7 @@ async function linesBack(conn) {
 // The exact opposite of a change (lib/opposites.js), used by the way back for risky changes and the Undo button.
 const wifi = createWifi({ rosPrint, rosPrintSafe, rosRun, rosGet, rosEscape, rosError, badInput, conflict,
   apiRun: (conn, cmd, words) => (conn instanceof RouterAPIConnection ? changeLog.watch(cmd, async () => { await conn.send(words); return ''; }) : conn.execute(cmd)) });
-const queues = createQueues({ rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosById, rosEscape, V, badInput, conflict, toCount, hotspotNets: (conn) => hotspot.nets(conn) });
+const queues = createQueues({ rosPrint, rosPrintSafe, rosPrintWithIds, rosCounters, rosRun, rosById, rosEscape, V, badInput, conflict, toCount, hotspotNets: (conn) => hotspot.nets(conn) });
 const pppoe = createPppoe({ rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosGet, rosEscape, placeBefore, parseCidr, intToIp, V, badInput, conflict, queues, lineNames: async (conn) => [...(await fetchWanStatus(conn)).flatMap(w => [w.name, w.interface]), ...(await rosPrintSafe(conn, '/interface pppoe-client')).map(c => c.interface)].filter(Boolean) });
 const hotspot = createHotspot({ rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosGet, rosEscape, parseCidr, V, badInput, conflict, toCount, queues });
 const opposites = createOpposites({ queueUndo: queues.undo, pppoeUndo: pppoe.undo, hotspotUndo: hotspot.undo, rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack, wifiBack: wifi.back });

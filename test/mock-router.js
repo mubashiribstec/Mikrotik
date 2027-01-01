@@ -256,6 +256,8 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     }
     if (only) { const keys = only.slice(9).split(','); list = list.map(({ r, i }) => ({ i, r: Object.fromEntries(Object.entries(r).filter(([k]) => k.startsWith('_') || keys.includes(k))) })); }
     if (rest.includes('count-only')) return `${list.length}\n`;
+    // Seen on all three versions: the counters of a limit stand on lines of their own.
+    if (rest.includes('stats') && menu === '/queue simple') return list.map(({ r, i }) => ` ${i}    name="${r.name}" target=${r.target} rate=0bps/0bps \n      total-rate=0bps packet-rate=0/0 bytes=${r.bytes || '0/0'} \n      packets=${r.packets || '0/0'} dropped=0/0 \n`).join('\n');
     if (rest.includes('terse') || rest.includes('detail')) {
       return list.map(({ r, i }) => {
         // Real `print terse` puts no quotes around values; `print detail` does.
@@ -422,6 +424,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       setTimeout(() => { for (const p of parts.map(x => x.trim())) if (p && !p.startsWith(':delay')) { const out = run(p); if (out) log.push(`(job failed) ${out}`); } }, 50);
       return '*1\n';
     }
+    // Counters: one line for each item.
+    const loop = c.match(/^:foreach i in=\[(\/[a-z0-9 /-]+?) find\] do=\{:do \{:put \(\[:tostr \$i\]((?: \. " " \. \[[^\]]+ get \$i [a-z-]+\])+)\)\} on-error=\{\}\}$/);
+    if (loop) return (config[loop[1]] || []).map(r => `${[idOf(r), ...[...loop[2].matchAll(/get \$i ([a-z-]+)\]/g)].map(m => r[m[1]] ?? (loop[1] === '/queue simple' ? '0/0' : '0'))].join(' ')}\n`).join('');
     if (c.startsWith(':')) return '';
 
     const tokens = tokenize(c);
@@ -500,6 +505,13 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       }
       case 'make-static': {
         for (const r of selectRows(rows, rest)) r._flags = (r._flags || '').replace('D', '');
+        return '';
+      }
+      case 'move': {
+        const where = c.match(/ destination=(\*[0-9A-Fa-f]+|\[find .*\])$/), dest = !!where, [row] = selectRows(rows, rest), to = where ? selectRows(rows, [where[1]])[0] : null;
+        if (!row || (dest && !to)) return 'no such item\n';
+        if (row === to) return '';
+        rows.splice(rows.indexOf(row), 1); rows.splice(to ? rows.indexOf(to) : rows.length, 0, row);
         return '';
       }
       case 'remove': {

@@ -340,20 +340,27 @@ async function recover() {
   const opens = (dev, url, ...more) => out('curl', '-sk', '-m', '5', '-o', '/dev/null', '-w', '%{http_code} %{remote_ip} %{exitcode} %{redirect_url}', '--interface', dev, ...more, url);
   const reaches = (dev, ip, port) => { const t = out('curl', '-s', '-m', '3', '-v', '--interface', dev, `telnet://${ip}:${port}`); return /Connected to|Established connection/i.test(t); };
   await step('speed limits hold although FastTrack is on', async () => {
-    const hits = async () => Number(((await raw('/ip firewall filter print stats terse where comment="xplobox-nofast"')).match(/ bytes=(\d+)/) || [])[1] || 0), name = 'PC limit';
+    const hits = async () => Number((await raw(':put [/ip firewall filter get [find comment="xplobox-nofast:src"] packets]')).trim()) || 0, name = 'PC limit';
+    const names = async () => (await ok('/api/bandwidth/limits')).queues.map(x => x.name).join(), find = async (n) => (await ok('/api/bandwidth/limits')).queues.find(x => x.name === n);
     // MikroTik's standard settings have FastTrack; a blank virtual router and Quick Setup do not.
     assert.equal((await raw('/ip firewall filter add chain=forward action=fasttrack-connection connection-state=established,related comment=lab-fast place-before=[:pick [find where chain=forward] 0]')).trim(), '');
-    await ok('/api/bandwidth/queue/add', { name, target: lan, down: '8M', up: '4M' }); let v = await ok('/api/bandwidth/limits'); let q = v.queues.find(x => x.name === name); assert.deepEqual([v.fasttrack, v.escapes, q.down, q.up], [true, false, '8M', '4M'], JSON.stringify(v));
-    for (let i = 0; i < 5; i++) { (await open()).end(); } 
-    let fault = null; try { await until('the limit counts', async () => { q = (await ok('/api/bandwidth/limits')).queues.find(x => x.name === name); return q.upBytes > 0 && q.downBytes > 0; }, 15000); } catch (e) {
-      const c = await open(); for (const x of ['/queue simple print stats terse', '/queue simple print stats', '/queue simple print terse', ':put [/queue simple get [find name="PC limit"] bytes]', ':put [/queue simple get [find name="PC limit"]]', '/ip firewall filter print stats terse where chain=forward', '/ip firewall connection print terse where dst-address~"104.16.132.229"']) console.log(`     $ ${x}\n${(await raw(x)).replace(/\r/g, '').trimEnd().slice(0, 1400)}`);
-      c.end(); console.log('     this PC is', lan, JSON.stringify(os.networkInterfaces().xbtap0.map(x => x.address))); fault = e; // the rest is still worth a look
-    }
-    console.log('     bytes in the limit', q.upBytes, q.downBytes, '| kept out of FastTrack', await hits()); if (!fault) await until('kept out of FastTrack', async () => await hits() > 0, 10000);
-    await ok('/api/bandwidth/queue/set', { id: q.id, name, target: lan, down: '2M', up: '1M' }); await ok('/api/bandwidth/queue/toggle', { id: q.id, name, disabled: true }); assert.equal((await ok('/api/bandwidth/limits')).queues.find(x => x.name === name).disabled, true); assert.doesNotMatch(await raw('/export'), /xplobox-nofast/);
+    // q1 is a limit for this PC from an earlier step: a second one would do nothing, so it is refused.
+    const no = await call('/api/bandwidth/queue/add', { name, target: lan, down: '8M', up: '4M' }); assert.equal(no.status, 409, JSON.stringify(no.body)); assert.ok((await find('q1')).downBytes > 0, 'the limit that is there counts'); await ok('/api/bandwidth/queue/remove', { name: 'q1' });
+    await ok('/api/bandwidth/queue/add', { name: 'house', target: '192.168.88.0/24', down: '90M', up: '90M' });
+    await ok('/api/bandwidth/queue/add', { name, target: lan, down: '8M', up: '4M' }); let v = await ok('/api/bandwidth/limits'); let q = v.queues.find(x => x.name === name); assert.deepEqual([v.fasttrack, v.escapes, q.down, q.up, q.behind], [true, false, '8M', '4M', ''], JSON.stringify(v)); assert.equal(await names(), `${name},house`);
+    for (let i = 0; i < 5; i++) { (await open()).end(); }
+    await until('the limit counts', async () => { q = await find(name); return q.upBytes > 0 && q.downBytes > 0; }, 15000); await until('kept out of FastTrack', async () => await hits() > 0, 10000); console.log('     bytes in the limit', q.upBytes, q.downBytes, '| kept out of FastTrack', await hits());
+    // Another device: in front of the wider limit; Undo puts it back to the end, and in front of the next one.
+    await ok('/api/bandwidth/queue/add', { name: 'far', target: '10.99.0.5', down: '1M', up: '1M' }); const far = async () => { await ok('/api/bandwidth/queue/set', { id: (await find('far')).id, name: 'far', target: '192.168.88.78', down: '1M', up: '1M' }); return names(); };
+    assert.equal(await far(), `${name},far,house`); await ok('/api/undo/last', {}); assert.equal(await names(), `${name},house,far`);
+    await ok('/api/bandwidth/queue/add', { name: 'end', target: '10.99.0.6', down: '1M', up: '1M' }); assert.equal(await far(), `${name},far,house,end`); await ok('/api/undo/last', {}); assert.equal(await names(), `${name},house,far,end`);
+    for (const n of ['house', 'far', 'end']) await ok('/api/bandwidth/queue/remove', { id: (await find(n)).id, name: n });
+    await ok('/api/bandwidth/queue/set', { id: q.id, name, target: lan, down: '2M', up: '1M' }); await ok('/api/bandwidth/queue/toggle', { id: q.id, name, disabled: true }); assert.equal((await find(name)).disabled, true); assert.doesNotMatch(await raw('/export'), /xplobox-nofast/);
     await ok('/api/undo/last', {}); assert.match(await raw('/export'), /xplobox-nofast/);
     await ok('/api/bandwidth/fair', { down: 100, up: 20 }); v = await ok('/api/bandwidth/limits'); assert.ok(v.queues.findIndex(x => x.fair) > v.queues.findIndex(x => x.name === name)); await until('internet', () => online()); await ok('/api/bandwidth/fair', {});
-    await ok('/api/bandwidth/queue/remove', { id: q.id, name }); assert.doesNotMatch(await raw('/export'), /xplobox-(nofast|limited|fair)/); await raw('/ip firewall filter remove [find comment=lab-fast]'); await until('internet', () => online()); if (fault) throw fault;
+    await ok('/api/bandwidth/queue/remove', { id: q.id, name }); assert.doesNotMatch(await raw('/export'), /xplobox-(nofast|limited|fair)/);
+    console.log('     blocked by the firewall', (await ok('/api/firewall')).droppedPackets);
+    await raw('/ip firewall filter remove [find comment=lab-fast]'); await until('internet', () => online());
   });
   await step('login page: a visitor needs a voucher', async () => {
     try { host('ip', 'netns', 'add', 'visitor'); } catch { /* there */ } host('ip', 'link', 'set', 'xbtap4', 'netns', 'visitor'); visitor('ip', 'link', 'set', 'lo', 'up'); visitor('ip', 'link', 'set', 'xbtap4', 'address', '02:00:00:00:00:77', 'up');
