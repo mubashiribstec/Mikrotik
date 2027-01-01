@@ -112,11 +112,13 @@
     [dir="rtl"] pre, [dir="rtl"] code, [dir="rtl"] .xb-term-console, [dir="rtl"] input[style*="JetBrains Mono"] { direction: ltr; text-align: left; }
 
     /* ---- Phones and small tablets ---- */
+    .xb-ahead { padding: 16px 20px 14px; }
     .xb-login-form > * { flex-shrink: 0; } /* the form scrolls; its parts keep their height */
     @media (max-width: 860px) {
       .xb-main { overflow-y: auto !important; -webkit-overflow-scrolling: touch; }
       .xb-main > * { flex: 0 0 auto !important; min-height: 100%; overflow: visible !important; }
       .xb-main > .xb-note { min-height: 0; }
+      .xb-ahead { padding: 16px 16px 12px; }
       .xb-main [style*="grid-template-columns"]:not([style*="auto-fi"]) { grid-template-columns: minmax(0, 1fr) !important; }
       .xb-main [style*="min-width"] { min-width: 0 !important; }
       .xb-main [style*="grid-column"] { grid-column: auto !important; }
@@ -684,9 +686,6 @@ const API = {
     return this.call(sessionId, '/api/dhcp-clients');
   },
 
-  async getWireless(sessionId) {
-    return this.call(sessionId, '/api/wireless');
-  },
 
   async getVpn(sessionId) {
     return this.call(sessionId, '/api/vpn');
@@ -770,10 +769,10 @@ const API = {
     });
   },
 
-  async addVpnPeer(sessionId, { name, allowedIps, interfaceName, publicKey, setupNetwork }) {
+  async addVpnPeer(sessionId, { name, allowedIps, interfaceName, publicKey, setupNetwork, createInterface }) {
     return this.call(sessionId, '/api/vpn/peer/add', {
       method: 'POST',
-      body: JSON.stringify({ name, allowedIps, interfaceName, publicKey, setupNetwork }),
+      body: JSON.stringify({ name, allowedIps, interfaceName, publicKey, setupNetwork, createInterface }),
     });
   },
   async createWireguardInterface(sessionId, name, listenPort, mtu) {
@@ -1180,6 +1179,9 @@ const ARow = ({ labels, children, ...rest }) => (
   </div>
 );
 
+// A table: as high as its rows, at most as high as the window (then the rows scroll).
+const TABLE_BOX = { flex: 1, minWidth: 0, alignSelf: 'flex-start', maxHeight: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 };
+
 // Short messages next to a button: "Saving…", "✓ Saved", "✗ what went wrong". Only good news goes away by itself.
 const msgTone = (m) => (/✓/.test(m) ? A.goodText : /…$/.test(m) ? A.textDim : A.badText);
 const keepError = (m) => (/✓|…$/.test(m) ? '' : m);
@@ -1234,13 +1236,13 @@ const XploBoxMark = ({ size = 16, color = 'currentColor' }) => (
   </svg>
 );
 
-const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = false, placeholder, style: styleProp }) => (
+const ALabeledField = ({ label, sub, value, onChange, type = 'text', mono = false, placeholder, style: styleProp, ...rest }) => (
   <label style={{ display: 'flex', flexDirection: 'column', gap: 6, ...styleProp }}>
     <span style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
       <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
       {sub && <span style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{sub}</span>}
     </span>
-    <input
+    <input {...rest}
       type={type}
       value={value}
       onChange={onChange}
@@ -1356,9 +1358,9 @@ const ASkeleton = ({ height = 80 }) => (
 
 // ========== CHART HELPERS ==========
 
-const pathFromValues = (vals, w, h, fill) => {
+const pathFromValues = (vals, w, h, fill, top) => {
   if (!vals || vals.length < 2) return fill ? `M0,${h} L${w},${h} Z` : '';
-  const max = Math.max(...vals, 1);
+  const max = top || Math.max(...vals, 1);
   const stepX = w / (vals.length - 1);
   const pts = vals.map((v, i) => `${(i * stepX).toFixed(1)},${(h - (v / max) * (h - 6) - 3).toFixed(1)}`);
   const line = 'M' + pts.join(' L');
@@ -1378,26 +1380,19 @@ const LineChart = ({ values = [], w = 200, h = 32, stroke = A.accent, fill }) =>
 
 
 // The top of every screen: what it is, one line about it, and what you can do here.
-const AHead = ({ title, sub, right, style }) => (
-  <div style={{ padding: '16px 20px 14px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flexShrink: 0, ...style }}>
-    <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-      <h1 style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em', margin: 0, color: A.text }}>{title}</h1>
-      {sub && <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 3, lineHeight: 1.45 }}>{sub}</div>}
+// The header of a screen: the same name as in the menu, one sentence, and its buttons. `plain` is the sentence of Simple mode.
+const AHead = ({ page, title, sub, plain, right, flush, style }) => {
+  const text = (simpleNames && plain) || sub;
+  return (
+    <div className={flush ? undefined : 'xb-ahead'} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flexShrink: 0, ...style }}>
+      <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+        <h1 style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.015em', lineHeight: 1.3, margin: 0, color: A.text }}>{title || pageName(page)}</h1>
+        {text && <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 3, lineHeight: 1.45, maxWidth: 720 }}>{text}</div>}
+      </div>
+      {right && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{right}</div>}
     </div>
-    {right && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{right}</div>}
-  </div>
-);
-
-const ATopBar = ({ title, sub, right }) => (
-  <div style={{ height: 56, padding: '0 22px', display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${A.border}`, flex: '0 0 auto' }}>
-    <div>
-      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.015em' }}>{title}</div>
-      {sub && <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono, marginTop: 2 }}>{sub}</div>}
-    </div>
-    <span style={{ flex: 1 }} />
-    {right}
-  </div>
-);
+  );
+};
 
 const NAV_ITEMS = [
   { label: 'Quick Setup',       page: 'QuickSetup',   sub: 'guided · 2 minutes',    icon: 'M3 8l3 3 7-7M2 14h12', simple: ['Quick Setup', 'set up internet in 2 min'] },
@@ -1416,13 +1411,13 @@ const NAV_ITEMS = [
   { group: 'Devices', label: 'DHCP & Clients',    page: 'Clients',      sub: 'leases · arp',          icon: 'M11 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14s-1-5 4-5M14 14s1-5-4-5', simple: ['Connected devices', 'who is online'] },
   { group: 'Devices', label: 'Bandwidth',         page: 'Bandwidth',    sub: 'simple queue · pcq',    icon: 'M1 12l3-6 3 3 3-6 3 3 2-4', simple: ['Speed limits', 'per device'] },
   { group: 'Devices', label: 'Guest Network',     page: 'Guest',        sub: 'isolated port · dhcp',  icon: 'M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1 14s0-4.5 5-4.5 5 4.5 5 4.5M12.5 5v4M10.5 7h4', simple: ['Guest network', 'internet for visitors'] },
-  { group: 'Devices', label: 'Wireless',          page: 'Wireless',     sub: 'capsman · wifi',        icon: 'M8 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM5 10a4 4 0 0 1 6 0M3 7.5a6.5 6.5 0 0 1 10 0M1 5a9 9 0 0 1 14 0' },
+  { group: 'Devices', label: 'Wi-Fi',             page: 'Wireless',     sub: 'name · password · signal', wifiOnly: true, simple: ['Wi-Fi', 'name and password'],      icon: 'M8 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM5 10a4 4 0 0 1 6 0M3 7.5a6.5 6.5 0 0 1 10 0M1 5a9 9 0 0 1 14 0' },
   { group: 'Devices', label: 'Hotspot / PPPoE',   page: 'Hotspot',      sub: 'users · profiles',      icon: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14c0-3 2.7-6 6-6s6 3 6 6' },
   { group: 'Protection', label: 'Firewall',          page: 'Firewall',     sub: 'rules · L7 · NAT',      icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z', simple: ['Block websites', 'parental controls'] },
   { group: 'Protection', label: 'Port Forwards',     page: 'PortForward',  sub: 'dstnat · wizard',       icon: 'M2 8h12M10 4l4 4-4 4M5 4v8', simple: ['Open a port', 'games · cameras · servers'] },
   { group: 'Protection', label: 'VPN',               page: 'VPN',          sub: 'wg · l2tp · ovpn',     icon: 'M8 1l2 3h3l-2 2.5 1 3L8 8 4 9.5l1-3L3 4h3z', simple: ['Remote access', 'reach home from anywhere'] },
   { group: 'Protection', label: 'Access Control',    page: 'AccessControl',sub: 'allowed IPs · repeat blocking', icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4zM6 8l1.5 1.5L10 6' },
-  { group: 'Protection', label: 'Users',             page: 'Users',        sub: 'router logins',     icon: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14c0-3 2.7-6 6-6s6 3 6 6' },
+  { group: 'Protection', label: 'Logins and rights', page: 'Users',        sub: 'who may do what',     icon: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14c0-3 2.7-6 6-6s6 3 6 6' },
   { group: 'Network', label: 'Interfaces',        page: 'Interfaces',   sub: 'ethernet · sfp',        icon: 'M1 8h14M5 5l-4 3 4 3M11 5l4 3-4 3' },
   { group: 'Network', label: 'IP Addresses',      page: 'IP Addresses', sub: 'ip · cidr',             icon: 'M8 1l1.5 3h3l-2.5 2 1 3L8 7.5 5 9l1-3L3.5 4h3z' },
   { group: 'Network', label: 'Routes',            page: 'Routes',       sub: 'routing',               icon: 'M2 13l4-8 4 4 4-8' },
@@ -1443,10 +1438,10 @@ const ASidebar = ({ active, router, sessionId, onNavigate, onOpen, onAdd, onLogo
   const [pick, setPick] = React.useState(false);
   const mine = list.find(s => s.sessionId === sessionId) || {};
   const [pins] = usePref('pins', []), rights = useRights(sessionId), blocked = rights && rights.areas && !rights.areas.includes('terminal');
-  const all = allScreens(simpleMode, router?.connectionType === 'mac').filter(i => !(blocked && i.page === 'Terminal'));
+  const all = allScreens(simpleMode, router?.connectionType === 'mac').filter(i => !(blocked && i.page === 'Terminal') && !(i.wifiOnly && simpleMode && mine.wifi === false && active !== i.page)); // no Wi-Fi: one thing less in the simple menu
   const items = [...pins.map(p => all.find(i => i.page === p)).filter(Boolean).map(i => ({ ...i, group: 'Your favourites' })), ...all.filter(i => !pins.includes(i.page))];
   const others = list.filter(s => s.sessionId !== sessionId);
-  React.useEffect(() => { if (mine.sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model })).catch(() => {}); }, [sessionId, mine.sessionId, !mine.name]);
+  React.useEffect(() => { if (mine.sessionId && !mine.name) API.getSummary(sessionId).then(d => Routers.update(sessionId, { name: d.name, model: d.model, wifi: d.wifi })).catch(() => {}); }, [sessionId, mine.sessionId, !mine.name]);
   return (
   <aside style={{ width: 232, flex: '0 0 232px', borderRight: `1px solid ${A.border}`, display: 'flex', flexDirection: 'column', background: 'var(--sidebar)', overflow: 'hidden' }}>
     {/* Device info card */}
@@ -1876,6 +1871,7 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
   const [connType, setConnTypeRaw] = React.useState('ssh'); // 'ssh' | 'api-ssl' | 'api'
   const [apiPort, setApiPort] = React.useState('8728');
   const [legacySsh, setLegacySsh] = React.useState(false);
+  const [showType, setShowType] = React.useState(false), mobile = useIsMobile();
   const [trust, setTrust] = React.useState(null);        // { hostKey, error, test } from a 409
   const [trustAck, setTrustAck] = React.useState(false); // "I know why the key changed"
   const setConnType = (v) => {
@@ -2139,10 +2135,14 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <ALabeledField label="Host" sub={connType === 'mac' ? 'MAC address, e.g. 48:A9:8A:12:34:56' : 'ip address, hostname or MAC address'} value={host} onChange={e => changeHost(e.target.value)} mono />
 
+            <button type="button" aria-expanded={showType} onClick={() => setShowType(v => !v)} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 30, padding: 0, background: 'none', border: 'none', color: A.textDim, fontFamily: A.ui, fontSize: 12, cursor: 'pointer', textAlign: 'start' }}>
+              <span>Connection</span>
+              <b style={{ fontWeight: 600, color: A.text }}>{{ ssh: 'SSH · encrypted', 'api-ssl': 'API-SSL · encrypted', api: 'RouterOS API · not encrypted', mac: 'MAC address' }[connType]}</b>
+              <span style={{ color: 'var(--accent-text)', fontWeight: 500 }}>{showType ? 'Close' : 'Change'}</span>
+            </button>
             {/* Connection type selector */}
-            <div>
-              <div style={{ fontSize: 11, color: A.textFaint, marginBottom: 6 }}>Connection type</div>
-              <div role="radiogroup" aria-label="Connection type" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+            <div style={{ display: showType || connType === 'mac' || connType === 'api' ? undefined : 'none' }}>
+              <div role="radiogroup" aria-label="Connection type" style={{ display: showType ? 'grid' : 'none', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 {[['ssh','SSH (port 22)','Encrypted · recommended'],['api-ssl','API-SSL (8729)','Encrypted · needs a certificate on the router'],['api','RouterOS API (8728)','Not encrypted · password visible on the network'],['mac','MAC address','Works without an IP address · same network only']].map(([v, label, sub]) => (
                   <div key={v} role="radio" aria-checked={connType === v} tabIndex={0} onClick={() => setConnType(v)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setConnType(v); } }} style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${connType === v ? A.accent : A.border}`, background: connType === v ? 'rgba(var(--accent-rgb),0.1)' : 'transparent' }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: connType === v ? 'var(--accent-text)' : A.text }}>{label}</div>
@@ -2163,16 +2163,16 @@ const LoginScreen = ({ setPage, setSessionId, setRouter, onOpen }) => {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: connType === 'mac' ? '1fr' : '1fr 110px', gap: 10 }}>
-              <ALabeledField label="Username" sub="router username" value={username} onChange={e => setUsername(e.target.value)} />
+              <ALabeledField label="Username" value={username} onChange={e => setUsername(e.target.value)} />
               {connType === 'mac' ? null : connType === 'ssh'
-                ? <ALabeledField label="SSH Port" sub="default 22" value={port} onChange={e => setPort(e.target.value)} mono type="number" />
-                : <ALabeledField label="API Port" sub={connType === 'api-ssl' ? 'default 8729' : 'default 8728'} value={apiPort} onChange={e => setApiPort(e.target.value)} mono type="number" />
+                ? <ALabeledField label="SSH Port" value={port} onChange={e => setPort(e.target.value)} mono type="number" />
+                : <ALabeledField label="API Port" value={apiPort} onChange={e => setApiPort(e.target.value)} mono type="number" />
               }
             </div>
-            <ALabeledField label="Password" sub="router password" value={password} onChange={e => setPassword(e.target.value)} type="password" mono />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <ALabeledField label="Password" value={password} onChange={e => setPassword(e.target.value)} type="password" mono />
+            <div style={{ display: 'grid', gridTemplateColumns: showType && !mobile ? '1fr 1fr' : '1fr', gap: 10 }}>
               <AToggleRow label="Remember this router" sub="address & username only" on={saveCredentials} onChange={setSaveCredentials} />
-              {(connType === 'ssh' || connType === 'mac') && <AToggleRow label="Old RouterOS (6.x) compatibility" sub={connType === 'mac' ? 'allows the old, weak login; only if connecting fails' : 'allows weak SSH encryption; only if connecting fails'} on={legacySsh} onChange={setLegacySsh} />}
+              {(showType || legacySsh) && (connType === 'ssh' || connType === 'mac') && <AToggleRow label="Old RouterOS (6.x) compatibility" sub={connType === 'mac' ? 'allows the old, weak login; only if connecting fails' : 'allows weak SSH encryption; only if connecting fails'} on={legacySsh} onChange={setLegacySsh} />}
             </div>
           </div>
 
@@ -2287,7 +2287,7 @@ const OneClickActions = ({ sessionId }) => {
     <ACard style={{ gridColumn: 'span 2' }}>
       <div style={{ marginBottom: 12 }}>
         <div style={{ fontSize: 13, fontWeight: 600 }}>One-click actions</div>
-        <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>state read from the router · click again to undo</div>
+        <div style={{ fontSize: 11.5, color: A.textFaint }}>Press again to take it back</div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
         {ONE_CLICK_ACTIONS.map(a => {
@@ -2309,7 +2309,7 @@ const OneClickActions = ({ sessionId }) => {
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: isActive ? 'var(--accent-text)' : A.text }}>{a.title}</div>
-                <div style={{ fontSize: 10.5, color: m ? (m.ok ? A.goodText : A.badText) : A.textFaint, fontFamily: A.mono }}>{m ? m.msg : (isActive ? 'active — click to disable' : a.sub)}</div>
+                <div style={{ fontSize: 10.5, color: m ? (m.ok ? A.goodText : A.badText) : A.textFaint, fontFamily: A.mono }}>{m ? m.msg : isActive ? (a.id === 'safe' ? 'On' : 'Blocked') : simpleNames && a.action === 'block-service' ? 'Allowed' : simpleNames && a.action === 'flush-dns' ? 'helps when a site does not open' : a.sub}</div>
               </div>
             </div>
           );
@@ -2395,6 +2395,47 @@ const HealthCard = ({ sessionId, onNavigate }) => {
   );
 };
 
+// Opens the screen behind a card
+const MoreBtn = ({ children, onClick }) => <button type="button" onClick={onClick} style={{ background: 'none', border: 'none', color: 'var(--accent-text)', fontFamily: A.ui, fontSize: 12, fontWeight: 500, cursor: 'pointer', padding: '2px 4px', borderRadius: 6, flexShrink: 0 }}>{children}</button>;
+
+// Download and upload on one scale. Point at the chart to read a moment.
+const TrafficCard = ({ traffic, range, onRange }) => {
+  const [at, setAt] = React.useState(null), rx = traffic.rx, tx = traffic.tx, last = rx.length - 1, i = at === null ? last : Math.min(at, last), top = Math.max(...rx, ...tx, 1), minutes = { '1m': 1, '5m': 5, '15m': 15 }[range], ago = last > 0 ? Math.round((last - i) / last * minutes * 60) : 0;
+  const move = (e) => { const b = e.currentTarget.getBoundingClientRect(); if (last > 0) setAt(Math.max(0, Math.min(last, Math.round((e.clientX - b.left) / b.width * last)))); };
+  const line = (color, name, v, dashed) => (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: A.textDim }}>
+      <svg width="14" height="4" aria-hidden="true"><line x1="0" x2="14" y1="2" y2="2" stroke={color} strokeWidth="2" strokeDasharray={dashed ? '4 2' : undefined} /></svg>
+      <span>{name}</span> <span translate="no" style={{ fontFamily: A.mono, color: A.text }}>{fmtKbps(v || 0)}</span>
+    </span>
+  );
+  return (
+    <ACard pad={0} style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px 12px', padding: '14px 16px 6px', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 120px' }}>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>Internet traffic</div>
+          <div style={{ fontSize: 11.5, color: A.textFaint }}>{at === null || !ago ? 'Now' : ago < 90 ? `${ago} seconds ago` : `${Math.round(ago / 60)} minutes ago`}</div>
+        </div>
+        <div style={{ display: 'flex', gap: '4px 14px', flexWrap: 'wrap' }}>{line(A.accent, 'Download', rx[i])}{line('var(--tx)', 'Upload', tx[i], true)}</div>
+        <div role="radiogroup" aria-label="Time shown" style={{ display: 'flex', gap: 4 }}>
+          {['1m', '5m', '15m'].map(r => <button key={r} type="button" role="radio" aria-checked={range === r} onClick={() => onRange(r)} style={{ padding: '3px 9px', borderRadius: 6, fontSize: 11, fontFamily: A.ui, border: `1px solid ${range === r ? A.accent : A.border}`, background: range === r ? A.accentSoft : 'transparent', color: range === r ? 'var(--accent-text)' : A.textFaint, cursor: 'pointer' }}>{r.slice(0, -1)} min</button>)}
+        </div>
+      </div>
+      <div style={{ flex: 1, padding: '4px 16px 14px', minHeight: 124 }}>
+        <div onPointerMove={move} onPointerLeave={() => setAt(null)} style={{ position: 'relative', height: 120, touchAction: 'pan-y' }}>
+          <svg role="img" aria-label="Download and upload over time" width="100%" height="120" viewBox="0 0 480 120" preserveAspectRatio="none" style={{ display: 'block' }}>
+            {[3, 60, 117].map(y => <line key={y} x1="0" x2="480" y1={y} y2={y} stroke="rgba(var(--ink),0.08)" strokeWidth="1" vectorEffect="non-scaling-stroke" />)}
+            <path d={pathFromValues(rx, 480, 120, true, top)} fill="rgba(var(--accent-rgb),0.14)" />
+            <path d={pathFromValues(rx, 480, 120, false, top)} fill="none" stroke={A.accent} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
+            <path d={pathFromValues(tx, 480, 120, false, top)} fill="none" stroke="var(--tx)" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeDasharray="5 4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span translate="no" style={{ position: 'absolute', left: 0, top: 6, fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{fmtKbps(top)}</span>
+          {at !== null && last > 0 && <span aria-hidden="true" style={{ position: 'absolute', top: 0, bottom: 0, left: `${i / last * 100}%`, width: 1, background: 'rgba(var(--ink),0.35)', pointerEvents: 'none' }} />}
+        </div>
+      </div>
+    </ACard>
+  );
+};
+
 const DashboardScreen = ({ sessionId, router, onNavigate }) => {
   const [setupHidden, setSetupHidden] = React.useState(() => { try { return localStorage.getItem('xplobox_setup_banner') === 'hidden'; } catch { return false; } });
   const hideSetup = () => { setSetupHidden(true); try { localStorage.setItem('xplobox_setup_banner', 'hidden'); } catch {} };
@@ -2452,9 +2493,6 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
   }, [sessionId, fetchAll, timeRange]);
 
 
-  const rxNow = traffic.rx[traffic.rx.length - 1] || 0;
-  const txNow = traffic.tx[traffic.tx.length - 1] || 0;
-
   const kpiTone = (val, warn, bad) => val >= bad ? 'bad' : val >= warn ? 'warn' : 'good';
   const cpuTone   = kpiTone(stats?.cpu    || 0, 70, 90);
   const memTone   = kpiTone(stats?.memory || 0, 80, 95);
@@ -2462,7 +2500,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
 
   if (loading) return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <ATopBar title="Dashboard" sub="loading…" />
+      <AHead page="Dashboard" />
       <div style={{ flex: 1, padding: 18, display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 14 }}>
         {[1,2,3,4].map(i => <ASkeleton key={i} />)}
       </div>
@@ -2472,22 +2510,8 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
-      {/* ── Top bar ── */}
-      <div style={{ height: 56, padding: '0 22px', display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${A.border}`, flex: '0 0 auto' }}>
-        <div>
-          <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.015em' }}>
-            {router?.model || `Router · ${router?.host || '—'}`}
-          </div>
-          <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono, marginTop: 2 }}>
-            connected · uptime {stats?.uptime || '—'} · cpu {stats?.cpu || 0}%
-          </div>
-        </div>
-        <span style={{ flex: 1 }} />
-        <ABtn kind="secondary" onClick={() => fetchAll(true)} disabled={refreshing}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" style={{ marginRight: 4 }}><path d="M13.5 2.5A6.5 6.5 0 1 1 8 1.5M13.5 2.5V6M13.5 2.5H10"/></svg>
-          {refreshing ? 'Refreshing…' : 'Refresh'}
-        </ABtn>
-      </div>
+      <AHead page="Dashboard" style={{ paddingBottom: 0 }} sub={<><span translate="no">{router?.model || router?.host}</span> · on for <span translate="no">{stats?.uptime || '—'}</span></>} right={
+        <ABtn kind="secondary" onClick={() => fetchAll(true)} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</ABtn>} />
 
       {/* ── Grid ── */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
@@ -2507,18 +2531,18 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
 
           {/* ── KPI cards ── */}
           {shows('numbers') && [
-            { label: 'CPU load',      plain: 'processor',   val: stats?.cpu    || 0,  unit: '%',  trend: stats?.cpuHistory    || traffic.rx, tone: cpuTone,  detail: null },
-            { label: 'Memory',        plain: 'ram in use',  val: stats?.memory || 0,  unit: '%',  trend: stats?.memoryHistory || null,        tone: memTone,  detail: stats?.memoryDetail || null },
-            { label: 'Storage',       plain: 'flash',       val: stats?.storage|| 0,  unit: '%',  trend: null,       tone: diskTone, detail: stats?.storageDetail || null },
-            { label: 'Active clients',plain: 'dhcp + arp',  val: clientCount,         unit: '',   trend: null,       tone: 'accent', detail: null },
-          ].map(({ label, plain, val, unit, trend, tone, detail }) => {
+            { label: 'Processor',         val: stats?.cpu    || 0,  unit: '%',  trend: stats?.cpuHistory    || null, tone: cpuTone },
+            { label: 'Memory',            val: stats?.memory || 0,  unit: '%',  trend: stats?.memoryHistory || null, tone: memTone,  detail: stats?.memoryDetail || null },
+            { label: 'Storage',           val: stats?.storage|| 0,  unit: '%',  trend: null, tone: diskTone, detail: stats?.storageDetail || null },
+            { label: 'Connected devices', val: clientCount,         unit: '',   trend: null, tone: 'accent', to: 'Clients' },
+          ].map(({ label, val, unit, trend, tone, detail, to }) => {
             const toneColor = { good: A.good, warn: A.warn, bad: A.bad, accent: A.accent, dim: A.textDim }[tone] || A.accent;
             return (
               <ACard key={label} pad={14} style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 110 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 20 }}>
                   <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
                   <span style={{ flex: 1 }} />
-                  <span style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{plain}</span>
+                  {to && <MoreBtn onClick={() => onNavigate(to)}>See all</MoreBtn>}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
                   <span style={{ fontSize: 28, fontWeight: 600, letterSpacing: '-0.02em', fontFamily: A.mono, color: { good: A.goodText, warn: A.warnText, bad: A.badText, dim: A.textDim }[tone] || A.accentText }}>{val}</span>
@@ -2533,61 +2557,21 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
             );
           })}
 
-          {/* ── Traffic chart (span 2) ── */}
-          {shows('traffic') && <ACard pad={0} style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px 8px' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>Internet traffic</div>
-                <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>
-                  last {timeRange === '1m' ? '1 min' : timeRange === '5m' ? '5 min' : '15 min'} · realtime
-                </div>
-              </div>
-              <span style={{ flex: 1 }} />
-              <div style={{ display: 'flex', gap: 4 }}>
-                {['1m','5m','15m'].map(r => (
-                  <button key={r} onClick={() => setTimeRange(r)} style={{
-                    padding: '3px 9px', borderRadius: 6, fontSize: 11, fontFamily: A.mono,
-                    border: `1px solid ${timeRange === r ? A.accent : A.border}`,
-                    background: timeRange === r ? A.accentSoft : 'transparent',
-                    color: timeRange === r ? 'var(--accent-text)' : A.textFaint,
-                    cursor: 'pointer',
-                  }}>{r}</button>
-                ))}
-              </div>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: A.textDim }}>
-                <span style={{ width: 8, height: 2, background: A.accent, display: 'inline-block', borderRadius: 2 }} />
-                RX <span style={{ fontFamily: A.mono, color: A.text, marginLeft: 4 }}>{fmtKbps(rxNow)}</span>
-              </span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: A.textDim }}>
-                <span style={{ width: 8, height: 2, background: 'var(--tx)', display: 'inline-block', borderRadius: 2 }} />
-                TX <span style={{ fontFamily: A.mono, color: A.text, marginLeft: 4 }}>{fmtKbps(txNow)}</span>
-              </span>
-            </div>
-            <div style={{ flex: 1, padding: '4px 12px 12px', minHeight: 120 }}>
-              <svg width="100%" height="120" viewBox="0 0 480 120" preserveAspectRatio="none" style={{ display: 'block' }}>
-                {[0,1,2,3].map(i => <line key={i} x1="0" x2="480" y1={i*30+5} y2={i*30+5} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />)}
-                <path d={pathFromValues(traffic.rx, 480, 120, true)}  fill="rgba(var(--accent-rgb),0.18)" />
-                <path d={pathFromValues(traffic.rx, 480, 120, false)} fill="none" stroke={A.accent} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                <path d={pathFromValues(traffic.tx, 480, 120, true)}  fill="rgba(167,139,250,0.10)" />
-                <path d={pathFromValues(traffic.tx, 480, 120, false)} fill="none" stroke="var(--tx)" strokeWidth="1.4" strokeDasharray="4 3" strokeLinecap="round" />
-              </svg>
-            </div>
-          </ACard>}
+          {shows('traffic') && <TrafficCard traffic={traffic} range={timeRange} onRange={setTimeRange} />}
 
           {/* ── WAN status (span 2) ── */}
           {shows('lines') && <ACard pad={0} style={{ gridColumn: 'span 2' }}>
             <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 10px' }}>
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>WAN & load balance</div>
-                <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>
-                  {wans.filter(w => w.status === 'up').length} of {wans.length || '—'} links active
-                </div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Internet lines</div>
+                <div style={{ fontSize: 11.5, color: A.textFaint }}>{`${wans.filter(w => w.status === 'up').length} of ${wans.length} working`}</div>
               </div>
               <span style={{ flex: 1 }} />
+              <MoreBtn onClick={() => onNavigate(simpleNames ? 'Quality' : 'WAN')}>Details</MoreBtn>
             </div>
             <div style={{ padding: '0 16px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               {wans.length === 0 ? (
-                <div style={{ color: A.textFaint, fontSize: 12, padding: '8px 0', textAlign: 'center' }}>No WAN links</div>
+                <div style={{ color: A.textFaint, fontSize: 12, padding: '8px 0', textAlign: 'center' }}>No internet line found</div>
               ) : wans.map((w, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 9 }}>
                   <div style={{ width: 26, height: 26, borderRadius: 7, display: 'grid', placeItems: 'center', background: w.status === 'down' ? 'rgba(239,68,68,0.10)' : 'rgba(var(--accent-rgb),0.10)', color: w.status === 'down' ? A.badText : A.accentText, flexShrink: 0 }}>
@@ -2601,7 +2585,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                     <div style={{ width: `${100 * rateOf(traffic, w.name).sum / Math.max(1, ...wans.map(x => rateOf(traffic, x.name).sum))}%`, height: '100%', background: w.status === 'down' ? A.bad : A.accent, transition: 'width 0.5s' }} />
                   </div>
                   <div style={{ fontFamily: A.mono, fontSize: 11.5, minWidth: 74, textAlign: 'right', color: A.text }}>{fmtKbps(rateOf(traffic, w.name).sum)}</div>
-                  <APill tone={w.status === 'up' ? 'good' : 'bad'}>{w.status || 'unknown'}</APill>
+                  <APill tone={w.status === 'up' ? 'good' : 'bad'}>{w.status === 'up' ? 'Working' : 'Down'}</APill>
                 </div>
               ))}
             </div>
@@ -2615,9 +2599,10 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>Most active devices</div>
-                <div style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>open connections · data on them so far</div>
+                <div style={{ fontSize: 11.5, color: A.textFaint }}>Data on their open connections</div>
               </div>
               <span style={{ flex: 1 }} />
+              <MoreBtn onClick={() => onNavigate('Usage')}>Data use</MoreBtn>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {talkers.length === 0 ? (
@@ -2627,7 +2612,7 @@ const DashboardScreen = ({ sessionId, router, onNavigate }) => {
                   <div style={{ width: 6, height: 6, borderRadius: 999, background: A.accent, flexShrink: 0 }} />
                   <div style={{ minWidth: 130 }}>
                     <div style={{ fontSize: 12.5 }}>{t.host || t.mac || t.ip}</div>
-                    <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{t.ip} · {t.connections} conn.</div>
+                    <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono }}>{t.ip} · {t.connections === 1 ? '1 connection' : `${t.connections} connections`}</div>
                   </div>
                   <div style={{ flex: 1 }} />
                   <div title="Received on open connections" style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, fontFamily: A.mono, color: A.text }}>
@@ -2691,21 +2676,15 @@ const InterfacesScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Interfaces</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{interfaces.length} interfaces · {interfaces.filter(i => i.status === 'up' || i.running).length} running</div>
-        </div>
-        <APill tone="dim" mono>auto-refresh 5s</APill>
-      </div>
+      <AHead page="Interfaces" sub={<>{interfaces.length} interfaces · {interfaces.filter(i => i.status === 'up' || i.running).length} running</>} right={<APill tone="dim">Updates by itself</APill>} />
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
         {/* table */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
+        <div style={TABLE_BOX}>
           <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '24px 140px 90px 110px 80px 140px 90px 90px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span></span><span>Name</span><span>Status</span><span>Role / Comment</span><span>MTU</span><span>MAC</span><span>RX</span><span>TX</span>
           </div>
-          <div style={{ flex: 1, overflow: 'auto' }}>
+          <div style={{ flex: '0 1 auto', overflow: 'auto' }}>
             {interfaces.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No interfaces found</div>
             ) : interfaces.map((iface, i) => {
@@ -2929,17 +2908,11 @@ const WANScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>WAN · Load Balance</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>combine multiple ISPs · pcc · nth · failover</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <AHead page="WAN" sub="Use several internet lines at the same time. When one fails, the others take over." right={<>
           {selectedWans.length < 2 && <span style={{ fontSize: 11, color: A.warnText, fontFamily: A.mono }}>Pick ≥ 2 WANs</span>}
           <ABtn kind="secondary" onClick={handleRemove} disabled={applying}>Remove</ABtn>
           <ABtn kind="primary" onClick={handleApply} disabled={applying || selectedWans.length < 2 || !!preview?.error}>{applying ? 'Applying…' : 'Apply'}</ABtn>
-        </div>
-      </div>
+        </>} />
 
       {applyMsg && (
         <div role="status" style={{ margin: '0 20px 10px', padding: '8px 12px', borderRadius: 8, fontSize: 12, background: applyMsg.includes('✓') ? 'rgba(34,197,94,0.1)' : applyMsg.includes('✗') ? 'rgba(239,68,68,0.1)' : 'rgba(var(--ink),0.05)', color: applyMsg.includes('✓') ? 'var(--good-text)' : applyMsg.includes('✗') ? 'var(--bad-text)' : A.textDim }}>
@@ -3192,13 +3165,7 @@ const LinesScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Internet per PC</div>
-          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Click the internet line a PC or VPN should use. If it stops working, the backup takes over.</div>
-        </div>
-        {data.installed && <ABtn kind="secondary" disabled={!!busy} onClick={removeAll}>Set all to automatic</ABtn>}
-      </div>
+      <AHead flush page="Lines" sub="Click the internet line a PC or VPN should use. If it stops working, the backup takes over." right={data.installed && <ABtn kind="secondary" disabled={!!busy} onClick={removeAll}>Set all to automatic</ABtn>} />
 
       {error && <AAlert tone="error">{error}</AAlert>}
       {usable.length < 2 && <AAlert tone="info">XploBox sees {usable.length === 1 ? 'one working internet line' : 'no working internet line'}. Connect a second one to have something to choose from.</AAlert>}
@@ -3306,7 +3273,7 @@ const FirewallScreen = ({ sessionId }) => {
     setToggleMsg('');
     try {
       await API.toggleFirewallService(sessionId, svc.id, newState, method);
-      setToggleMsg(`✓ ${svc.label} ${newState ? 'blocked' : 'unblocked'} via ${method}`);
+      setToggleMsg(simpleNames ? (newState ? '✓ Blocked' : '✓ Allowed again') : `✓ ${svc.label} ${newState ? 'blocked' : 'unblocked'} via ${method}`);
       setTimeout(() => setToggleMsg(keepError), 4000);
     } catch (e) {
       setBlocked(prev => ({ ...prev, [svc.id]: !newState }));
@@ -3352,26 +3319,20 @@ const FirewallScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Firewall</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Content filtering · Connections · Address Lists · Geo-block</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <APill tone="good" mono>{activeCount} active</APill>
-          <APill tone={droppedCount > 0 ? 'warn' : 'dim'} mono>{droppedCount} dropped</APill>
-          {blockedCount > 0 && <APill tone="bad">{blockedCount} services blocked</APill>}
-        </div>
-      </div>
+      <AHead page="Firewall" style={{ paddingBottom: 4 }} sub="Blocked websites, open connections, address lists and countries." plain="Switch on what nobody on this network should open." right={<>
+          {!simpleNames && <><APill tone="good" mono>{activeCount} active</APill>
+          <APill tone={droppedCount > 0 ? 'warn' : 'dim'} mono>{droppedCount} dropped</APill></>}
+          {blockedCount > 0 && <APill tone="bad">{blockedCount} blocked</APill>}
+        </>} />
 
       {/* tab bar */}
       <div style={{ display: 'flex', gap: 2, padding: '10px 20px 0', flexShrink: 0, borderBottom: `1px solid ${A.border}` }}>
         {[
-          { id: 'block',       label: 'Block Services' },
-          { id: 'connections', label: 'Connections' },
-          { id: 'addrlist',    label: 'Address Lists' },
-          { id: 'geo',         label: 'Geo-block' },
-        ].map(tab => (
+          { id: 'block',       label: 'Websites and apps' },
+          { id: 'connections', label: 'Connections', expert: true },
+          { id: 'addrlist',    label: 'Address lists', expert: true },
+          { id: 'geo',         label: 'Countries' },
+        ].filter(t => !simpleNames || !t.expert).map(tab => (
           <button key={tab.id} onClick={() => setFwTab(tab.id)} style={{
             padding: '7px 16px', borderRadius: '8px 8px 0 0', fontSize: 12, fontWeight: 500,
             border: `1px solid ${fwTab === tab.id ? A.border : 'transparent'}`,
@@ -3391,9 +3352,9 @@ const FirewallScreen = ({ sessionId }) => {
           {/* service list */}
           <ACard pad={0}>
             <div style={{ padding: '12px 16px 10px', borderBottom: `1px solid ${A.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>Service Filters</span>
-              <span style={{ fontSize: 11, color: toggleMsg ? (toggleMsg.startsWith('✓') ? A.goodText : A.badText) : A.textFaint, fontFamily: A.mono, transition: 'color 0.2s' }}>
-                {toggleMsg || 'click toggle to block on router'}
+              <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>What to block</span>
+              <span style={{ fontSize: 11, color: toggleMsg ? (toggleMsg.startsWith('✓') ? A.goodText : A.badText) : A.textFaint, transition: 'color 0.2s' }}>
+                {toggleMsg || 'For every device on this network'}
               </span>
             </div>
             {BLOCK_SERVICES.map((svc, idx) => {
@@ -3415,11 +3376,11 @@ const FirewallScreen = ({ sessionId }) => {
                       {isBlocked && <APill tone="bad">Blocked</APill>}
                       {isToggling && <APill tone="dim">applying…</APill>}
                     </div>
-                    <div style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div translate="no" style={{ fontSize: 10.5, color: A.textFaint, fontFamily: A.mono, overflowWrap: 'anywhere' }}>
                       {svc.domains.filter(d => !d.startsWith('+')).slice(0, 3).join(' · ')}{svc.domains.length > 3 ? ` + ${svc.domains.length - 3} more` : ''}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 3, flexShrink: 0 }} onClick={e => e.stopPropagation()}>
+                  {!simpleNames && <div style={{ display: 'flex', gap: 3, flexShrink: 0 }} onClick={e => e.stopPropagation()}>
                     {['comprehensive', 'dns', 'mangle', 'layer7'].map(m => (
                       <button key={m} onClick={() => setBlockMethods(prev => ({ ...prev, [svc.id]: m }))} style={{
                         padding: '3px 7px', borderRadius: 5, fontSize: 10.5, fontFamily: A.mono,
@@ -3429,7 +3390,7 @@ const FirewallScreen = ({ sessionId }) => {
                         cursor: 'pointer', transition: 'all 0.15s',
                       }}>{m === 'comprehensive' ? 'all' : m}</button>
                     ))}
-                  </div>
+                  </div>}
                   <div style={{ width: 36, height: 20, borderRadius: 999, background: isBlocked ? A.bad : 'rgba(var(--ink),0.1)', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}>
                     <div style={{ width: 16, height: 16, borderRadius: 999, background: '#fff', position: 'absolute', top: 2, left: isBlocked ? 18 : 2, transition: 'left 0.2s' }} />
                   </div>
@@ -3451,11 +3412,11 @@ const FirewallScreen = ({ sessionId }) => {
         {/* right — custom rule panel */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Custom Block Rule</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Block another website</div>
 
-            <ALabeledField label="Domain / IP" sub="e.g. example.com" value={customDomain} onChange={e => { setCustomDomain(e.target.value); setTestResult(null); }} mono />
+            <ALabeledField label={simpleNames ? 'Website' : 'Domain / IP'} sub="e.g. example.com" value={customDomain} onChange={e => { setCustomDomain(e.target.value); setTestResult(null); }} mono />
 
-            <div style={{ marginTop: 12, marginBottom: 4 }}>
+            {!simpleNames && <><div style={{ marginTop: 12, marginBottom: 4 }}>
               <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 8 }}>Method</div>
               <div style={{ display: 'flex', gap: 6 }}>
                 {['DNS','L7','IP-list'].map(t => (
@@ -3468,12 +3429,13 @@ const FirewallScreen = ({ sessionId }) => {
               </div>
             </div>
 
-            <div style={{ marginTop: 14, marginBottom: 14 }}>
+            <div style={{ marginTop: 14 }}>
               <div style={{ fontSize: 10.5, color: A.textFaint, marginBottom: 6 }}>RouterOS preview</div>
               <div style={{ background: 'var(--sunken)', borderRadius: 8, padding: '10px 12px', fontFamily: A.mono, fontSize: 10.5, color: 'var(--good-text)', whiteSpace: 'pre-wrap', lineHeight: 1.6, border: `1px solid ${A.border}` }}>
                 {routerOsPreview()}
               </div>
-            </div>
+            </div></>}
+            <div style={{ height: 14 }} />
 
             {testResult && (testResult.checking || testResult.error ? (
               <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: A.surface, border: `1px solid ${A.border}`, fontSize: 11, color: testResult.error ? A.badText : A.textDim, fontFamily: A.mono }}>
@@ -3491,12 +3453,12 @@ const FirewallScreen = ({ sessionId }) => {
 
             <div style={{ display: 'flex', gap: 8 }}>
               <ABtn kind="secondary" onClick={handleTest} disabled={!customDomain.trim()}>Test</ABtn>
-              <ABtn kind="primary" onClick={handleAdd} disabled={!customDomain.trim()} full>+ Add block</ABtn>
+              <ABtn kind="primary" onClick={handleAdd} disabled={!customDomain.trim()} full>{simpleNames ? 'Block' : '+ Add block'}</ABtn>
             </div>
           </ACard>
 
           {/* stats mini */}
-          <ACard pad={16}>
+          {!simpleNames && <ACard pad={16}>
             <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>Live Stats</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {[
@@ -3510,7 +3472,7 @@ const FirewallScreen = ({ sessionId }) => {
                 </div>
               ))}
             </div>
-          </ACard>
+          </ACard>}
         </div>
       </div>}
 
@@ -3529,6 +3491,7 @@ const BandwidthScreen = ({ sessionId }) => {
   const [queues, setQueues]     = React.useState([]);
   const [loading, setLoading]   = React.useState(true);
   const [showPanel, setShowPanel] = React.useState(false);
+  const devices = useDevices(sessionId);
   const [qName, setQName]       = React.useState('');
   const [qTarget, setQTarget]   = React.useState('');
   const [qDown, setQDown]       = React.useState('10M');
@@ -3549,10 +3512,10 @@ const BandwidthScreen = ({ sessionId }) => {
   }, [sessionId]);
 
   const handleAdd = async () => {
-    if (!qName.trim() || !qTarget.trim()) { setAddMsg('Name and target required'); return; }
-    setAddMsg('Adding queue…');
+    if (!qTarget.trim() || (!simpleNames && !qName.trim())) { setAddMsg(simpleNames ? 'Choose a device' : 'Name and target required'); return; }
+    setAddMsg('Saving…');
     try {
-      const result = await API.addBandwidthQueue(sessionId, qName.trim(), qTarget.trim(), qDown, qUp, qPrio, qBurst, qPcq);
+      const result = await API.addBandwidthQueue(sessionId, qName.trim() || qTarget.trim(), qTarget.trim(), qDown, qUp, qPrio, qBurst, qPcq);
       setAddMsg('✓ ' + result.message);
       setQName(''); setQTarget(''); setShowPanel(false);
       // Refresh queue list
@@ -3567,30 +3530,22 @@ const BandwidthScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Bandwidth · Simple Queue</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{queues.length} queues · /queue simple</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <ABtn kind="primary" onClick={() => { setShowPanel(true); setAddMsg(''); }}>+ New queue</ABtn>
-        </div>
-      </div>
+      <AHead page="Bandwidth" sub={<>{queues.length} queues · /queue simple</>} plain="How fast one device or the whole network may be." right={<ABtn kind="primary" onClick={() => { setShowPanel(true); setAddMsg(''); }}>{simpleNames ? 'New limit' : 'New queue'}</ABtn>} />
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
         {/* table */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
-          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '150px 140px 80px 80px 80px 1fr 70px 60px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
-            <span>Name</span><span>Target</span><span>Down</span><span>Up</span><span>Priority</span><span>RX total</span><span>TX total</span><span>Action</span>
+        <div style={TABLE_BOX}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1.2fr) minmax(120px, 1fr) 90px 90px 90px 90px 90px 80px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+            <span>Name</span><span>{simpleNames ? 'Device' : 'Target'}</span><span>Download</span><span>Upload</span><span>Priority</span><span>Received</span><span>Sent</span><span></span>
           </div>
-          <div style={{ flex: 1, overflow: 'auto' }}>
+          <div style={{ flex: '0 1 auto', overflow: 'auto' }}>
             {queues.length === 0 ? (
-              <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No queues configured</div>
+              <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>{simpleNames ? 'No speed limits yet' : 'No queues configured'}</div>
             ) : queues.map((q, i) => {
               const fmtB = (b) => { if (!b) return '—'; if (b>=1e9) return (b/1e9).toFixed(1)+'G'; if (b>=1e6) return (b/1e6).toFixed(0)+'M'; return (b/1e3).toFixed(0)+'K'; };
               return (
-                <ARow labels={['Name', 'Target', 'Down', 'Up', 'Priority', 'RX total', 'TX total', 'Action']} key={i} style={{
-                  display: 'grid', gridTemplateColumns: '150px 140px 80px 80px 80px 1fr 70px 60px',
+                <ARow labels={['Name', simpleNames ? 'Device' : 'Target', 'Download', 'Upload', 'Priority', 'Received', 'Sent', '']} key={i} style={{
+                  display: 'grid', gridTemplateColumns: 'minmax(120px, 1.2fr) minmax(120px, 1fr) 90px 90px 90px 90px 90px 80px',
                   padding: '11px 16px', borderBottom: i < queues.length - 1 ? `1px solid ${A.border}` : 'none',
                   background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
                 }}>
@@ -3614,13 +3569,13 @@ const BandwidthScreen = ({ sessionId }) => {
         {showPanel && (
           <div style={{ width: 272, flexShrink: 0, marginLeft: 12, overflow: 'auto' }}>
             <ACard pad={16}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>New queue</div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>{simpleNames ? 'New limit' : 'New queue'}</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <DevicePick devices={devices} label={simpleNames ? 'Device' : 'Target'} sub={simpleNames ? undefined : 'ip · network · interface'} value={qTarget} onChange={(ip, name) => { setQTarget(ip); if (name) setQName(name); }} />
                 <ALabeledField label="Name" sub="any label" value={qName} onChange={e => setQName(e.target.value)} />
-                <ALabeledField label="Target" sub="ip · cidr · address-list" value={qTarget} onChange={e => setQTarget(e.target.value)} mono />
 
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Download <span style={{ color: A.textFaint, fontFamily: A.mono }}>max-limit/rx</span></div>
+                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Download <span style={{ color: A.textFaint }}>Mbit/s</span></div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {BW_DOWN_PRESETS.map(p => (
                       <button key={p} onClick={() => setQDown(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qDown === p ? A.accent : A.border}`, background: qDown === p ? A.accentSoft : 'transparent', color: qDown === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
@@ -3629,7 +3584,7 @@ const BandwidthScreen = ({ sessionId }) => {
                 </div>
 
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Upload <span style={{ color: A.textFaint, fontFamily: A.mono }}>max-limit/tx</span></div>
+                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Upload <span style={{ color: A.textFaint }}>Mbit/s</span></div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {BW_UP_PRESETS.map(p => (
                       <button key={p} onClick={() => setQUp(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qUp === p ? A.accent : A.border}`, background: qUp === p ? A.accentSoft : 'transparent', color: qUp === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
@@ -3637,7 +3592,7 @@ const BandwidthScreen = ({ sessionId }) => {
                   </div>
                 </div>
 
-                <div>
+                {!simpleNames && <><div>
                   <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Priority</div>
                   <div style={{ display: 'flex', gap: 5 }}>
                     {BW_PRIO_OPTS.map(p => (
@@ -3647,13 +3602,13 @@ const BandwidthScreen = ({ sessionId }) => {
                 </div>
 
                 <AToggleRow label="Burst" sub="2× for 10s · burst-limit · burst-time" on={qBurst} onChange={setQBurst} />
-                <AToggleRow label="Per-client equal share (PCQ)" sub="auto-divide between active devices" on={qPcq} onChange={setQPcq} />
+                <AToggleRow label="Per-client equal share (PCQ)" sub="auto-divide between active devices" on={qPcq} onChange={setQPcq} /></>}
 
                 {addMsg && <div style={{ fontSize: 11, color: msgTone(addMsg) }}>{addMsg}</div>}
 
                 <div style={{ display: 'flex', gap: 8 }}>
                   <ABtn kind="secondary" onClick={() => setShowPanel(false)}>Cancel</ABtn>
-                  <ABtn kind="primary" onClick={handleAdd} full>Add queue</ABtn>
+                  <ABtn kind="primary" onClick={handleAdd} full>{simpleNames ? 'Set the limit' : 'Add queue'}</ABtn>
                 </div>
               </div>
             </ACard>
@@ -3732,18 +3687,12 @@ const ClientsScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Devices</div>
-          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Everything that got an address from your router</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <AHead flush page="Clients" sub="Everything that got an address from your router" right={<>
           <APill tone="good">{clients.length} connected</APill>
           {staticCount > 0 && <APill tone="accent">{staticCount} reserved</APill>}
           {pausedCount > 0 && <APill tone="warn">{pausedCount} paused</APill>}
           <ABtn kind="secondary" onClick={load}>Refresh</ABtn>
-        </div>
-      </div>
+        </>} />
 
       {error && <AAlert tone="error">{error}</AAlert>}
 
@@ -3830,13 +3779,7 @@ const GuestScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 24, display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 820 }}>
-      <div>
-        <div style={{ fontSize: 18, fontWeight: 600 }}>Guest network</div>
-        <div style={{ fontSize: 13, color: A.textDim, marginTop: 4, lineHeight: 1.5 }}>
-          Give visitors internet without letting them see your computers, printers or cameras, or open the router's settings.
-          Pick a free port and plug a Wi-Fi access point (or a guest's cable) into it.
-        </div>
-      </div>
+      <AHead flush page="Guest" sub="Give visitors internet without letting them see your computers, printers or cameras, or open the router's settings. Pick a free port and plug a Wi-Fi access point (or a guest's cable) into it." />
       {error && <AAlert tone="error">{error}</AAlert>}
       {!info && !error && <ASkeleton height={120} />}
 
@@ -3986,16 +3929,10 @@ const HotspotScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Hotspot · PPPoE Users</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{users.length} users · {users.filter(isOnline).length} online</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+      <AHead page="Hotspot" style={{ paddingBottom: 2 }} sub={<>{users.length} users · {users.filter(isOnline).length} online</>} right={<>
           <APill tone={hotspot?.enabled ? 'good' : 'dim'}>{hotspot?.enabled ? 'Hotspot on' : 'Hotspot off'}</APill>
-          <ABtn kind="primary" onClick={() => { setShowPanel(true); setFormMsg(''); }}>+ New User</ABtn>
-        </div>
-      </div>
+          <ABtn kind="primary" onClick={() => { setShowPanel(true); setFormMsg(''); }}>New user</ABtn>
+        </>} />
 
       {/* tabs */}
       <div style={{ display: 'flex', gap: 2, padding: '12px 20px 0', flexShrink: 0 }}>
@@ -4012,18 +3949,18 @@ const HotspotScreen = ({ sessionId }) => {
       {/* table + new-user panel */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '12px 20px 20px' }}>
         {/* table */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
+        <div style={TABLE_BOX}>
           {/* header */}
-          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: '180px 80px 100px 120px 80px 90px 80px 50px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) 80px 100px 120px 90px 90px 80px 74px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
             <span>Username</span><span>Type</span><span>Plan</span><span>IP Address</span><span>Uptime</span><span>Data used</span><span>Status</span><span></span>
           </div>
           {/* rows */}
-          <div style={{ flex: 1, overflow: 'auto' }}>
+          <div style={{ flex: '0 1 auto', overflow: 'auto' }}>
             {filtered.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No users in this filter</div>
             ) : filtered.map((u, i) => (
               <ARow labels={['Username', 'Type', 'Plan', 'IP Address', 'Uptime', 'Data used', 'Status', '']} key={u.id || i} style={{
-                display: 'grid', gridTemplateColumns: '180px 80px 100px 120px 80px 90px 80px 50px',
+                display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) 80px 100px 120px 90px 90px 80px 74px',
                 padding: '10px 16px', borderBottom: i < filtered.length - 1 ? `1px solid ${A.border}` : 'none',
                 background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
               }}>
@@ -4034,7 +3971,7 @@ const HotspotScreen = ({ sessionId }) => {
                 <span style={COL.time}>{u.uptime || '—'}</span>
                 <span style={COL.time}>{u.bytesIn ? `${(u.bytesIn/1e6).toFixed(1)} MB` : '—'}</span>
                 <APill tone={isOnline(u) ? 'good' : u.disabled ? 'warn' : 'dim'}>{isOnline(u) ? 'Online' : u.disabled ? 'Disabled' : 'Offline'}</APill>
-                <button onClick={() => handleRemove(u)} style={{ background: 'rgba(239,68,68,0.15)', border: 'none', borderRadius: 5, color: 'var(--bad-text)', fontSize: 10.5, padding: '3px 7px', cursor: 'pointer' }}>Del</button>
+                <button onClick={() => handleRemove(u)} style={{ background: 'rgba(239,68,68,0.15)', border: 'none', borderRadius: 5, color: 'var(--bad-text)', fontSize: 10.5, padding: '3px 7px', cursor: 'pointer' }}>Remove</button>
               </ARow>
             ))}
           </div>
@@ -4077,99 +4014,86 @@ const HotspotScreen = ({ sessionId }) => {
   );
 };
 
-const WirelessScreen = ({ sessionId }) => {
-  const [wireless, setWireless] = React.useState([]);
-  const [loading, setLoading]   = React.useState(true);
-  const [selectedSsid, setSelectedSsid] = React.useState(null);
-
-  React.useEffect(() => {
-    if (!sessionId) return;
-    const fetch = async () => {
-      try { const d = await API.getWireless(sessionId); setWireless(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('Wi-Fi', e); }
-      setLoading(false);
-    };
-    fetch();
-    return every(8000, fetch);
-  }, [sessionId]);
-
-  if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
-
-  if (wireless.length === 0) {
-    return (
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Wireless · CAPsMAN</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>centralized AP control</div>
-        </div>
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-          <ACard pad={32} style={{ maxWidth: 480, textAlign: 'center' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: A.text, marginBottom: 8 }}>No wireless interfaces detected</div>
-            <div style={{ fontSize: 12, color: A.textFaint, lineHeight: 1.6 }}>
-              This router may not have wireless capability or may use /interface wifi (RouterOS 7+).
-            </div>
-          </ACard>
-        </div>
-      </div>
-    );
-  }
-
+// The Wi-Fi of the router: one card per name, whatever radios and profiles are behind it.
+const wifiBand = (b) => (/^2/.test(b) ? '2.4 GHz' : /^5/.test(b) ? '5 GHz' : /^6/.test(b) ? '6 GHz' : '');
+const signalOf = (dbm) => (dbm == null ? ['dim', 'Signal unknown'] : dbm >= -60 ? ['good', 'Strong signal'] : dbm >= -72 ? ['good', 'Good signal'] : dbm >= -80 ? ['warn', 'Weak signal'] : ['bad', 'Very weak signal']);
+const WifiCard = ({ sessionId, net, onDone }) => {
+  const mobile = useIsMobile(), [name, setName] = React.useState(net.name), [pass, setPass] = React.useState(''), [busy, setBusy] = React.useState(false), [share, setShare] = React.useState(null), [open, setOpen] = React.useState(false);
+  const renamed = name.trim() && name.trim() !== net.name, dirty = renamed || !!pass, company = net.protection === 'company', bands = [...new Set(net.radios.map(r => wifiBand(r.band)).filter(Boolean))];
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await API.call(sessionId, '/api/wifi/change', { method: 'POST', body: JSON.stringify({ network: net.name, ...(renamed ? { name: name.trim() } : {}), ...(pass ? { password: pass } : {}) }) });
+      UI.toast(r.again ? 'Saved. Connect this device to the Wi-Fi again now.' : r.message, 'good'); setPass(''); setShare(null); onDone();
+    } catch (e) { if (!e.cancelled) UI.toast(e.message, 'bad'); }
+    setBusy(false);
+  };
+  const show = async () => {
+    if (share) return setShare(null);
+    setBusy(true); try { setShare(await API.call(sessionId, '/api/wifi/password', { method: 'POST', body: JSON.stringify({ network: net.name }) })); } catch (e) { UI.toast(e.message, 'bad'); } setBusy(false);
+  };
   return (
-    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      {/* top bar */}
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Wireless · CAPsMAN</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>centralized AP control · {wireless.length} interface{wireless.length !== 1 ? 's' : ''}</div>
-        </div>
+    <ACard pad={mobile ? 14 : 18}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <h2 translate="no" style={{ fontSize: 15, fontWeight: 600, margin: 0, color: A.text, overflowWrap: 'anywhere' }}>{net.name}</h2>
+        {net.protection === 'open' ? <APill tone="warn">No password</APill> : net.protection === 'mixed' ? <APill tone="warn">Password on one part only</APill> : null}
+        {net.radios.length > 0 && net.radios.every(r => !r.on) && <APill tone="dim">Off</APill>}
+        {net.managed && <APill tone="dim">Access points</APill>}
+        <span style={{ flex: 1 }} />
+        <span style={{ fontSize: 12, color: A.textDim }}>{bands.length > 0 && <span translate="no">{bands.join(' · ')} · </span>}{net.devices === 1 ? '1 device' : `${net.devices} devices`}</span>
       </div>
-
-      <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', gap: 14 }}>
-        {/* left: SSIDs */}
-        <div style={{ width: 240, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <ACard pad={0}>
-            <div style={{ padding: '10px 14px 9px', borderBottom: `1px solid ${A.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 11, fontWeight: 600, color: A.textDim, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Networks (SSIDs)</span>
-              <span style={{ fontSize: 10.5, color: A.textFaint }}>/interface wireless</span>
+      {!company && <form onSubmit={e => { e.preventDefault(); if (dirty && !busy) save(); }} style={{ display: 'grid', gridTemplateColumns: mobile ? '1fr' : '1fr 1fr auto', gap: 12, alignItems: 'end', marginTop: 14 }}>
+        <AInput label="Name" value={name} maxLength={32} onChange={e => setName(e.target.value)} style={{ marginBottom: 0 }} />
+        <AInput label="New password" type="text" autoComplete="off" spellCheck={false} placeholder={net.protection === 'open' ? 'None yet' : 'Stays as it is'} value={pass} maxLength={63} onChange={e => setPass(e.target.value)} style={{ marginBottom: 0 }} />
+        <ABtn kind="primary" type="submit" disabled={!dirty || busy || (!!pass && pass.length < 8)} style={{ minHeight: 35 }}>{busy ? 'Saving…' : 'Save'}</ABtn>
+      </form>}
+      {company && <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 10, lineHeight: 1.5 }}>Everybody has an own login on this Wi-Fi (WPA Enterprise). It is set up in WinBox.</div>}
+      {pass && pass.length < 8 && <div style={{ fontSize: 12, color: 'var(--warn-text)', marginTop: 8 }}>At least 8 characters</div>}
+      {dirty && <div style={{ fontSize: 12, color: A.textDim, marginTop: 10, lineHeight: 1.5 }}>After this, every phone and computer must connect to this Wi-Fi again.{pass && net.shares.length > 0 && <> This Wi-Fi uses the same password, so it changes too: <b translate="no">{net.shares.join(', ')}</b></>}</div>}
+      <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+        {!company && <ABtn kind="secondary" disabled={busy} aria-expanded={!!share} onClick={show}>{share ? 'Hide' : net.protection === 'open' ? 'QR code for phones' : 'Show password and QR code'}</ABtn>}
+        {net.clients.length > 0 && <ABtn kind="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide devices' : 'Devices and signal'}</ABtn>}
+      </div>
+      {share && (
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 14 }}>
+          <div style={{ background: '#fff', padding: 8, borderRadius: 10 }}><QrImage text={share.qr} size={148} /></div>
+          <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+            {!share.open && <><div style={{ fontSize: 12, color: A.textDim }}>Password</div><div translate="no" style={{ fontSize: 15, fontFamily: A.mono, color: A.text, margin: '3px 0 8px', overflowWrap: 'anywhere', userSelect: 'all' }}>{share.password}</div></>}
+            <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.5 }}>Point the camera of a phone at the code. It connects without typing.</div>
+            {share.different && <div style={{ fontSize: 12.5, color: 'var(--warn-text)', marginTop: 6 }}>Not every part of this Wi-Fi has the same password. Save a new one to make them equal.</div>}
+          </div>
+        </div>
+      )}
+      {open && net.clients.length > 0 && (
+        <div style={{ marginTop: 12, borderTop: `1px solid ${A.border}` }}>
+          {net.clients.map(c => { const [tone, text] = signalOf(c.signal); return (
+            <div key={c.mac} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: `1px solid ${A.border}`, flexWrap: 'wrap' }}>
+              <span translate="no" style={{ flex: '1 1 160px', minWidth: 0, fontSize: 12.5, color: A.text, overflowWrap: 'anywhere' }}>{c.name || c.mac}</span>
+              <span translate="no" style={{ fontSize: 11.5, color: A.textFaint, fontFamily: A.mono }}>{[wifiBand(c.band), c.signal != null && `${c.signal} dBm`].filter(Boolean).join(' · ')}</span>
+              <APill tone={tone}>{text}</APill>
             </div>
-            {wireless.map((ssid, i) => (
-              <div key={i} {...press(() => setSelectedSsid(selectedSsid === i ? null : i), { 'aria-expanded': selectedSsid === i })} style={{
-                padding: '11px 14px', borderBottom: i < wireless.length - 1 ? `1px solid ${A.border}` : 'none',
-                cursor: 'pointer', background: selectedSsid === i ? 'rgba(var(--accent-rgb),0.08)' : 'transparent', transition: 'background 0.1s',
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>{ssid.name || ssid.ssid || '—'}</span>
-                  <APill tone="good" mono>{ssid.clients || ssid.clientCount || 0}</APill>
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <APill tone="dim">{ssid.security || ssid.encryption || 'WPA2'}</APill>
-                  {ssid.vlan && <APill tone="dim" mono>vlan {ssid.vlan}</APill>}
-                </div>
-              </div>
-            ))}
-          </ACard>
+          ); })}
         </div>
-
-        {/* right: detail */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {selectedSsid !== null && wireless[selectedSsid] ? (
-            <ACard pad={16}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 12 }}>{wireless[selectedSsid].name || wireless[selectedSsid].ssid}</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {Object.entries(wireless[selectedSsid]).map(([k, v]) => (
-                  <div key={k} style={{ display: 'flex', gap: 8, fontSize: 11 }}>
-                    <span style={{ color: A.textFaint, width: 140, flexShrink: 0, fontFamily: A.mono }}>{k}</span>
-                    <span style={{ color: A.text, fontFamily: A.mono }}>{String(v)}</span>
-                  </div>
-                ))}
-              </div>
-            </ACard>
-          ) : (
-            <ACard pad={24}>
-              <div style={{ textAlign: 'center', color: A.textFaint, fontSize: 12 }}>Select a wireless interface to view details</div>
-            </ACard>
-          )}
-        </div>
-      </div>
+      )}
+      {!simpleNames && net.radios.length > 0 && <div translate="no" style={{ marginTop: 12, fontSize: 11.5, fontFamily: A.mono, color: A.textFaint, lineHeight: 1.7 }}>{net.radios.map(r => <div key={r.name}>{[r.name, r.band, r.channel, r.mac, r.on ? '' : 'disabled'].filter(Boolean).join(' · ')}</div>)}</div>}
+    </ACard>
+  );
+};
+const WirelessScreen = ({ sessionId, onNavigate }) => {
+  const mobile = useIsMobile(), [d, setD] = React.useState(null), [error, setError] = React.useState('');
+  const load = React.useCallback(async () => { try { setD(await API.call(sessionId, '/api/wifi')); setError(''); } catch (e) { setError(e.message); } }, [sessionId]);
+  React.useEffect(() => { load(); return every(10000, load); }, [load]);
+  return (
+    <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <AHead flush page="Wireless" sub="The name and password of your Wi-Fi, and who is on it." />
+      {error && <AAlert>{error}</AAlert>}
+      {!d ? !error && <ASkeleton height={140} /> : d.networks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 820 }}>{d.networks.map(n => <WifiCard key={n.name} sessionId={sessionId} net={n} onDone={load} />)}</div> : (
+        <ACard pad={18} style={{ maxWidth: 620 }}>
+          <h2 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 6px', color: A.text }}>{d.radios ? 'The Wi-Fi of this router is not set up' : 'This router has no Wi-Fi of its own'}</h2>
+          <div style={{ fontSize: 13, color: A.textDim, lineHeight: 1.55, marginBottom: 14 }}>{d.radios ? 'It has a radio, but no name yet. Set it up once in WinBox (Quick Set); after that you can change it here.' : 'Your Wi-Fi comes from another device, such as an access point. Change its name and password in the app or on the page of that device.'}</div>
+          <ABtn kind="secondary" onClick={() => onNavigate('Guest')}>Guest network for visitors</ABtn>
+        </ACard>
+      )}
     </div>
   );
 };
@@ -4366,10 +4290,10 @@ const QrModal = ({ config, onClose, title = 'Scan with the WireGuard app' }) => 
 };
 
 const VPN_PROTOCOLS_META = [
-  { id: 'wireguard', label: 'WireGuard',    sub: 'modern · fast',    proto: 'udp', port: 51820 },
-  { id: 'l2tp',      label: 'L2TP / IPsec', sub: 'windows native',   proto: 'udp', port: '500/4500' },
-  { id: 'pptp',      label: 'PPTP',         sub: 'legacy · simple',  proto: 'tcp', port: 1723 },
-  { id: 'ovpn',      label: 'OpenVPN',      sub: 'tls · compatible', proto: 'tcp', port: 1194 },
+  { id: 'wireguard', label: 'WireGuard',    sub: 'modern · fast',    plain: 'Best for phones and laptops', proto: 'udp', port: 51820 },
+  { id: 'l2tp',      label: 'L2TP / IPsec', sub: 'windows native',   plain: 'Built into Windows', proto: 'udp', port: '500/4500' },
+  { id: 'pptp',      label: 'PPTP',         sub: 'legacy · simple',  plain: 'Old and not safe', proto: 'tcp', port: 1723 },
+  { id: 'ovpn',      label: 'OpenVPN',      sub: 'tls · compatible', plain: 'For older systems', proto: 'tcp', port: 1194 },
 ];
 
 const VpnScreen = ({ sessionId }) => {
@@ -4426,30 +4350,24 @@ const VpnScreen = ({ sessionId }) => {
   }, [sessionId, load]);
 
 
-  // Next free /32 in 10.0.0.x that no peer uses yet (router normally takes .1).
-  const suggestPeerIp = () => {
-    const used = new Set((vpn.wireguard?.peers || []).flatMap(p => String(p.allowedAddress || '').split(',')).map(a => a.trim()));
-    for (let i = 2; i < 255; i++) if (!used.has(`10.0.0.${i}/32`)) return `10.0.0.${i}/32`;
-    return '';
-  };
   const openPeerPanel = async () => {
     setShowPanel(true); setAddMsg(''); setCreated(null);
-    setPeerIp(p => p || suggestPeerIp());
+    if (!simpleNames && !peerIp) API.call(sessionId, '/api/vpn/peer/next').then(r => setPeerIp(p => p || r.address), () => {}); // blank: the router side picks it
     if (!genKeys) await handleGenKeys();
   };
 
   const handleCreate = async () => {
-    if (!peerName.trim()) { setAddMsg('✗ Peer name required'); return; }
+    if (!peerName.trim()) { setAddMsg(simpleNames ? '✗ Give the device a name' : '✗ Peer name required'); return; }
     if (!peerPub.trim()) { setAddMsg('✗ The peer needs a public key: press Generate keys or paste one'); return; }
-    setAddMsg('Creating peer…');
+    setAddMsg('Saving…');
     try {
-      const result = await API.addVpnPeer(sessionId, { name: peerName.trim(), allowedIps: peerIp.trim(), publicKey: peerPub.trim(), setupNetwork: setupNet });
+      const result = await API.addVpnPeer(sessionId, { name: peerName.trim(), allowedIps: peerIp.trim(), publicKey: peerPub.trim(), setupNetwork: setupNet, createInterface: simpleNames });
       // A client config only exists when XploBox made the key pair for this exact peer.
       const ownKeys = genKeys && genKeys.publicKey === peerPub.trim() ? genKeys : null;
       setCreated({ ...result, name: peerName.trim(), privateKey: ownKeys?.privateKey || null });
-      if (result.endpointHint?.ip && !endpoint) setEndpoint(result.endpointHint.ip);
+      const at = result.endpointHint?.name || result.endpointHint?.ip; if (at && !endpoint) setEndpoint(at);
       setAddMsg('✓ ' + result.message);
-      setPeerName(''); setPeerIp(''); setPeerPub(''); setGenKeys(null);
+      setPeerName(''); setPeerIp(''); setPeerPub(''); setGenKeys(null); setShowPanel(false);
       await load();
     } catch (e) { setAddMsg('✗ ' + e.message); }
   };
@@ -4536,33 +4454,27 @@ const VpnScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>VPN</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>WireGuard · L2TP/IPsec · PPTP · OpenVPN</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          {activeProto === 'wireguard' && vpn.wireguard?.interfaces?.length === 0 && (
-            <ABtn kind="secondary" onClick={() => { setShowCreateWg(!showCreateWg); setAddMsg(''); }}>+ Create WG interface</ABtn>
+      <AHead page="VPN" sub="WireGuard · L2TP/IPsec · PPTP · OpenVPN" plain="Reach this network from your phone or laptop, wherever you are." right={<>
+          {activeProto === 'wireguard' && !simpleNames && vpn.wireguard?.interfaces?.length === 0 && (
+            <ABtn kind="secondary" onClick={() => { setShowCreateWg(!showCreateWg); setAddMsg(''); }}>Create WG interface</ABtn>
           )}
-          {activeProto === 'wireguard' && vpn.wireguard?.interfaces?.length > 0 && (
-            <ABtn kind="primary" onClick={() => { if (showPanel) setShowPanel(false); else openPeerPanel(); }}>+ New peer</ABtn>
+          {activeProto === 'wireguard' && (simpleNames || vpn.wireguard?.interfaces?.length > 0) && (
+            <ABtn kind="primary" onClick={() => { if (showPanel) setShowPanel(false); else openPeerPanel(); }}>{simpleNames ? 'Add a device' : 'New peer'}</ABtn>
           )}
-        </div>
-      </div>
+        </>} />
 
       <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {/* protocol summary cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-          {VPN_PROTOCOLS_META.map(proto => {
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
+          {VPN_PROTOCOLS_META.filter(p => !simpleNames || p.id === 'wireguard' || p.id === 'l2tp' || protoStats[p.id].enabled).map(proto => {
             const st = protoStats[proto.id] || {};
             return (
               <ACard key={proto.id} pad={16} style={{ cursor: 'pointer', border: `1px solid ${activeProto === proto.id ? A.accent : A.border}`, background: activeProto === proto.id ? 'rgba(var(--accent-rgb),0.06)' : A.surface }} {...press(() => { setActiveProto(proto.id); setAddMsg(''); setServerMsg(''); }, { 'aria-pressed': activeProto === proto.id })}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: A.text }}>{proto.label}</span>
-                  <APill tone={st.enabled ? 'good' : 'dim'}>{st.enabled ? 'active' : 'off'}</APill>
+                  <APill tone={st.enabled ? 'good' : 'dim'}>{st.enabled ? 'On' : 'Off'}</APill>
                 </div>
-                <div style={{ fontSize: 10.5, color: A.textFaint, marginBottom: 10 }}>{proto.sub} · {proto.proto} {proto.port}</div>
+                <div style={{ fontSize: 10.5, color: A.textFaint, marginBottom: 10 }}>{simpleNames ? proto.plain : `${proto.sub} · ${proto.proto} ${proto.id === 'wireguard' ? vpn.wireguard?.interfaces?.[0]?.port || proto.port : proto.port}`}</div>
                 <div style={{ fontSize: 22, fontWeight: 700, color: A.text, fontFamily: A.mono }}>{st.peers}</div>
                 <div style={{ fontSize: 10.5, color: A.textFaint }}>connected now</div>
               </ACard>
@@ -4575,18 +4487,18 @@ const VpnScreen = ({ sessionId }) => {
         {activeProto === 'wireguard' && created && (
           <ACard pad={16}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>Peer "{created.name}" — what the router has now</div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{simpleNames ? 'Ready. Now connect the device:' : 'Added. What the router has now:'} <span translate="no">{created.name}</span></div>
               <ABtn kind="ghost" onClick={() => setCreated(null)}>Close</ABtn>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
-              {(created.network || []).map(n => (
+              {(created.network || []).filter(n => !simpleNames || !n.ok).map(n => (
                 <div key={n.id} style={{ fontSize: 12, color: n.ok ? A.goodText : 'var(--warn-text)' }}>{n.ok ? '✓' : '!'} {n.label}{created.added?.includes(n.id) ? ' (added now)' : ''}</div>
               ))}
               {(created.network || []).some(n => !n.ok) && <div style={{ fontSize: 11, color: A.textFaint }}>Items marked ! still need fixing before the tunnel works{setupNet ? '' : ' — turn on "Set up what\'s missing" next time, or fix them in the Firewall / Addresses screens'}.</div>}
             </div>
             {created.privateKey ? (
               <>
-                <ALabeledField label="Router's public address" sub="what the phone connects to" value={endpoint} onChange={e => setEndpoint(e.target.value)} mono />
+                <ALabeledField label="Router's public address" sub="what the device connects to" value={endpoint} onChange={e => setEndpoint(e.target.value)} mono />
                 {created.endpointHint?.private && <div style={{ fontSize: 11, color: 'var(--warn-text)', marginTop: 6 }}>The internet port has a private/carrier address ({created.endpointHint.ip}): the router is probably not reachable from the internet. Use your public IP or a DDNS name.</div>}
                 {buildClientConfig(created) ? (
                   <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
@@ -4594,7 +4506,7 @@ const VpnScreen = ({ sessionId }) => {
                     <ABtn kind="primary" onClick={() => setQrTarget(buildClientConfig(created))}>Show QR code</ABtn>
                   </div>
                 ) : <div style={{ fontSize: 11, color: A.textFaint, marginTop: 8 }}>{created.router?.publicKey ? 'Enter the router\'s public address to get the config.' : "The router didn't report its public key, so no config can be made."}</div>}
-                <div style={{ fontSize: 10.5, color: A.textFaint, marginTop: 8 }}>This is the only time the config can be shown: the private key is not saved.</div>
+                <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 8, lineHeight: 1.5 }}>{simpleNames && <>Install the app “WireGuard” on the device, press +, and scan the QR code. </>}This is the only time the config can be shown: the private key is not saved.</div>
               </>
             ) : <div style={{ fontSize: 11, color: A.textFaint }}>The device made its own keys: set the router's public key <code style={{ fontFamily: A.mono }}>{created.router?.publicKey}</code> and port {created.router?.listenPort} in its WireGuard app.</div>}
           </ACard>
@@ -4616,7 +4528,7 @@ const VpnScreen = ({ sessionId }) => {
             )}
 
             {/* WireGuard interface info */}
-            {vpn.wireguard?.interfaces?.length > 0 && (
+            {!simpleNames && vpn.wireguard?.interfaces?.length > 0 && (
               <ACard pad={14}>
                 <div style={{ fontSize: 11, fontWeight: 600, color: A.text, marginBottom: 8 }}>WireGuard interfaces</div>
                 {vpn.wireguard.interfaces.map(wg => (
@@ -4630,18 +4542,18 @@ const VpnScreen = ({ sessionId }) => {
             )}
 
             {/* peer list + add panel */}
-            <div style={{ display: 'flex', gap: 12, flex: 1 }}>
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
+            <div style={{ display: 'flex', gap: 12 }}>
+              <div style={TABLE_BOX}>
                 <div style={{ padding: '10px 16px', borderBottom: `1px solid ${A.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>WireGuard peers</span>
-                  <APill tone="dim" mono>udp · 51820</APill>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>{simpleNames ? 'Your devices' : 'WireGuard peers'}</span>
+                  {!simpleNames && <APill tone="dim" mono>{`udp · ${vpn.wireguard?.interfaces?.[0]?.port || 51820}`}</APill>}
                 </div>
                 <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, 1fr) 110px 130px 116px 158px', gap: 8, padding: '8px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   <span>Device</span><span>Last contact</span><span>Received · Sent</span><span>Status</span><span>Actions</span>
                 </div>
                 <div style={{ flex: 1, overflow: 'auto' }}>
                   {activePeers.length === 0 ? (
-                    <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No WireGuard peers configured</div>
+                    <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>{simpleNames ? 'No device yet. Press “Add a device”, then scan the code with the WireGuard app on the phone.' : 'No WireGuard peers configured'}</div>
                   ) : activePeers.map((p, i) => (
                     <ARow labels={['Device', 'Last contact', 'Received · Sent', 'Status', 'Actions']} key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, 1fr) 110px 130px 116px 158px', gap: 8, padding: '10px 16px', borderBottom: i < activePeers.length - 1 ? `1px solid ${A.border}` : 'none', background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center' }}>
                       <div style={{ minWidth: 0 }}>
@@ -4663,18 +4575,18 @@ const VpnScreen = ({ sessionId }) => {
               {showPanel && (
                 <div style={{ width: 272, flexShrink: 0 }}>
                   <ACard pad={16}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>Add WireGuard peer</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>{simpleNames ? 'Add a device' : 'Add WireGuard peer'}</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <ALabeledField label="Peer name" sub="e.g. Ali's phone" value={peerName} onChange={e => setPeerName(e.target.value)} />
-                      <ALabeledField label="Tunnel address" sub="one address, /32" value={peerIp} onChange={e => setPeerIp(e.target.value)} mono />
+                      <ALabeledField label={simpleNames ? 'Name' : 'Peer name'} sub="e.g. Ali's phone" value={peerName} onChange={e => setPeerName(e.target.value)} />
+                      {!simpleNames && <><ALabeledField label="Tunnel address" sub="blank = the next free one" value={peerIp} onChange={e => setPeerIp(e.target.value)} mono />
                       <ALabeledField label="Peer public key" sub="generated, or paste from the app" value={peerPub} onChange={e => { setPeerPub(e.target.value); }} mono />
                       <ABtn kind="secondary" onClick={handleGenKeys}>Generate new keys</ABtn>
                       {genKeys && genKeys.publicKey === peerPub && <div style={{ fontSize: 10.5, color: A.textFaint }}>XploBox made this key pair, so it can show the phone config and QR code after you press Create. The private key is not stored anywhere.</div>}
                       {peerPub && (!genKeys || genKeys.publicKey !== peerPub) && <div style={{ fontSize: 10.5, color: A.textFaint }}>Pasted key: the device keeps its own private key, so no config/QR is shown here.</div>}
-                      <AToggleRow label="Set up what's missing" sub="tunnel address, open UDP port, allow in LAN" on={setupNet} onChange={setSetupNet} />
+                      <AToggleRow label="Set up what's missing" sub="tunnel address, open UDP port, allow in LAN" on={setupNet} onChange={setSetupNet} /></>}
                       <div style={{ display: 'flex', gap: 8 }}>
                         <ABtn kind="secondary" onClick={() => { setShowPanel(false); setGenKeys(null); setPeerPub(''); }}>Cancel</ABtn>
-                        <ABtn kind="primary" onClick={handleCreate} full>Create</ABtn>
+                        <ABtn kind="primary" onClick={handleCreate} full>{simpleNames ? 'Add' : 'Create'}</ABtn>
                       </div>
                     </div>
                   </ACard>
@@ -4877,13 +4789,7 @@ const LogsScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>System Logs</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{filtered.length} of {logs.length} entries</div>
-        </div>
-        <APill tone="dim" mono>live · 5s</APill>
-      </div>
+      <AHead page="Logs" sub={<>{filtered.length} of {logs.length} entries</>} right={<APill tone="dim">Updates by itself</APill>} />
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', padding: '12px 20px 20px', gap: 12 }}>
         {/* left filter rail */}
@@ -4922,7 +4828,7 @@ const LogsScreen = ({ sessionId }) => {
         </div>
 
         {/* right log table */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12 }}>
+        <div style={TABLE_BOX}>
           {/* search bar */}
           <div style={{ padding: '10px 14px', borderBottom: `1px solid ${A.border}`, flexShrink: 0 }}>
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search logs…" aria-label="Search logs" style={{ width: '100%', padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
@@ -4932,7 +4838,7 @@ const LogsScreen = ({ sessionId }) => {
             <span>Time</span><span>Topic</span><span>Source</span><span>Message</span>
           </div>
           {/* rows */}
-          <div style={{ flex: 1, overflow: 'auto' }}>
+          <div style={{ flex: '0 1 auto', overflow: 'auto' }}>
             {filtered.length === 0 ? (
               <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No logs match filter</div>
             ) : filtered.map((log, i) => {
@@ -5031,13 +4937,7 @@ const ScriptsScreen = ({ sessionId }) => {
   const code = { fontFamily: A.mono, fontSize: 12, lineHeight: 1.65, color: A.text, background: 'var(--sunken)', padding: 14 };
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Scripts</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Small programs that run on your router. /system script</div>
-        </div>
-        <ABtn kind="primary" onClick={() => setEdit({ isNew: true, name: '', source: '/log info "hello from XploBox"' })}>New script</ABtn>
-      </div>
+      <AHead page="Scripts" sub="Small programs that run on your router. /system script" right={<ABtn kind="primary" onClick={() => setEdit({ isNew: true, name: '', source: '/log info "hello from XploBox"' })}>New script</ABtn>} />
 
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', padding: '0 20px 20px', gap: 12 }}>
         <div style={{ width: 280, flexShrink: 0, background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'auto', paddingBottom: 8 }}>
@@ -5199,6 +5099,7 @@ const SettingsDiff = ({ r }) => {
   );
 };
 
+const BACKUP_COLS = 'minmax(0, 1fr) 80px 150px 190px 190px';
 const BackupScreen = ({ sessionId }) => {
   const [backups, setBackups]     = React.useState([]);
   const [loading, setLoading]     = React.useState(true);
@@ -5260,15 +5161,7 @@ const BackupScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {/* top bar */}
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Backup · Restore</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>/system backup save · /export · {backups.length} stored</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <ABtn kind="primary" onClick={() => { setShowNew(v => !v); setBTab('backups'); }}>{showNew ? 'Close' : 'New backup'}</ABtn>
-        </div>
-      </div>
+      <AHead page="Backup" style={{ paddingBottom: 6 }} sub={<>/system backup save · /export · {backups.length} stored</>} plain="A copy of all settings. With it you can go back after a mistake." right={<ABtn kind="primary" onClick={() => { setShowNew(v => !v); setBTab('backups'); }}>{showNew ? 'Close' : 'New backup'}</ABtn>} />
 
       {/* tabs */}
       <div style={{ display:'flex', padding:'0 20px', borderBottom:`1px solid ${A.border}`, flexShrink:0 }}>
@@ -5306,34 +5199,26 @@ const BackupScreen = ({ sessionId }) => {
         )}
 
         <div style={{ background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
-          <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, minWidth: 560 }}>
-            <thead>
-              <tr style={{ borderBottom: `1px solid ${A.border}` }}>
-                {['File', 'Size', 'Saved', 'Type', ''].map(h => <th key={h} style={{ padding: '9px 14px', textAlign: 'left', fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{h}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {backups.length === 0 ? (
-                <tr><td colSpan={5} style={{ padding: 32, textAlign: 'center', color: A.textFaint }}>No backups on the router yet</td></tr>
-              ) : backups.map(b => (
-                <React.Fragment key={b.filename}>
-                  <tr style={{ borderBottom: `1px solid ${A.border}` }}>
-                    <td style={{ padding: '10px 14px', fontFamily: A.mono, color: A.text, wordBreak: 'break-all' }}>{b.filename}</td>
-                    <td style={{ padding: '10px 14px', fontFamily: A.mono, color: A.textDim, whiteSpace: 'nowrap' }}>{b.bytes ? fmtBytes(b.bytes) : (b.size || '—')}</td>
-                    <td style={{ padding: '10px 14px', fontFamily: A.mono, color: A.textFaint, whiteSpace: 'nowrap' }}>{b.created || '—'}</td>
-                    <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                      <APill tone={b.kind === 'export' ? 'accent' : 'dim'}>{b.kind === 'export' ? 'export (.rsc)' : 'binary'}</APill>{' '}
-                      {b.automatic && <APill tone="good">automatic</APill>}
-                    </td>
-                    <td style={{ padding: '10px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <ABtn kind="secondary" onClick={() => handleDownload(b)}>Download</ABtn>{' '}
-                      {b.kind === 'binary' && <ABtn kind="secondary" onClick={() => { setRestoreOf(restoreOf === b.filename ? null : b.filename); setRsPw(''); }}>Restore…</ABtn>}
-                    </td>
-                  </tr>
-                  {restoreOf === b.filename && (
-                    <tr style={{ borderBottom: `1px solid ${A.border}`, background: 'rgba(239,68,68,0.05)' }}>
-                      <td colSpan={5} style={{ padding: '12px 14px' }}>
+          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: BACKUP_COLS, gap: 12, padding: '9px 14px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <span>File</span><span>Size</span><span>Saved</span><span>Type</span><span></span>
+          </div>
+          {backups.length === 0 ? <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No backups on the router yet</div> : backups.map(b => (
+            <React.Fragment key={b.filename}>
+              <ARow labels={['File', 'Size', 'Saved', '', 'Actions']} style={{ display: 'grid', gridTemplateColumns: BACKUP_COLS, gap: 12, padding: '10px 14px', borderBottom: `1px solid ${A.border}`, alignItems: 'center', fontSize: 12 }}>
+                <span translate="no" style={{ fontFamily: A.mono, color: A.text, overflowWrap: 'anywhere', flex: '1 1 100%' }}>{b.filename}</span>
+                <span style={{ fontFamily: A.mono, color: A.textDim, whiteSpace: 'nowrap' }}>{b.bytes ? fmtBytes(b.bytes) : (b.size || '—')}</span>
+                <span style={{ fontFamily: A.mono, color: A.textFaint, whiteSpace: 'nowrap' }}>{b.created || '—'}</span>
+                <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  <APill tone={b.kind === 'export' ? 'accent' : 'dim'}>{b.kind === 'export' ? (simpleNames ? 'Text' : 'export (.rsc)') : simpleNames ? 'Full backup' : 'binary'}</APill>
+                  {b.automatic && <APill tone="good">automatic</APill>}
+                </span>
+                <span style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                  <ABtn kind="secondary" onClick={() => handleDownload(b)}>Download</ABtn>
+                  {b.kind === 'binary' && <ABtn kind="secondary" onClick={() => { setRestoreOf(restoreOf === b.filename ? null : b.filename); setRsPw(''); }}>Restore…</ABtn>}
+                </span>
+              </ARow>
+              {restoreOf === b.filename && (
+                <div style={{ borderBottom: `1px solid ${A.border}`, background: 'rgba(239,68,68,0.05)', padding: '12px 14px' }}>
                         <div style={{ fontSize: 12, color: 'var(--bad-text)', marginBottom: 10 }}>
                           Restoring replaces <b>all</b> of the router's current settings with this backup, then the router restarts. Everyone loses internet for about 2 minutes. XploBox first saves a text snapshot of the current settings (Backup → Config Diff).
                         </div>
@@ -5342,14 +5227,10 @@ const BackupScreen = ({ sessionId }) => {
                           <ABtn kind="danger" onClick={handleRestore} disabled={rsBusy}>{rsBusy ? 'Restoring…' : 'Restore and restart'}</ABtn>
                           <ABtn kind="secondary" onClick={() => setRestoreOf(null)}>Cancel</ABtn>
                         </div>
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))}
-            </tbody>
-          </table>
-          </div>
+                      </div>
+              )}
+            </React.Fragment>
+          ))}
         </div>
 
         <div style={{ fontSize: 11, color: A.textFaint, lineHeight: 1.6 }}>
@@ -5497,15 +5378,7 @@ const AutomationScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Automation · Scheduler</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>/system scheduler · /tool netwatch · {tasks.length} tasks</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <ABtn kind="secondary" onClick={() => { setShowCustom(true); setCMsg(''); }}>+ Custom task</ABtn>
-        </div>
-      </div>
+      <AHead page="Automation" sub="Work that the router does by itself, at a time or when something fails." right={<ABtn kind="secondary" onClick={() => { setShowCustom(true); setCMsg(''); }}>Custom task</ABtn>} />
 
       {/* tabs */}
       <div style={{ padding: '0 20px 10px', display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -5677,14 +5550,11 @@ const NetworkHealthScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Network Health · Diagnostics</div>
-        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Ping · Traceroute · Netwatch · ISP quality monitoring</div>
-      </div>
+      <AHead page="NetworkHealth" sub="Ping · Traceroute · Netwatch" plain="Does the internet answer, and how fast?" />
 
       {/* tabs */}
       <div style={{ padding: '0 20px 10px', display: 'flex', gap: 6, flexShrink: 0 }}>
-        {[{id:'ping', label:'Ping / Latency'}, {id:'traceroute', label:'Traceroute'}, {id:'netwatch', label:`Netwatch (${netwatch.length})`}].map(t => (
+        {[{id:'ping', label: simpleNames ? 'Response time' : 'Ping / Latency'}, {id:'traceroute', label: simpleNames ? 'The way there' : 'Traceroute'}, {id:'netwatch', label: simpleNames ? `Watch a device (${netwatch.length})` : `Netwatch (${netwatch.length})`}].map(t => (
           <button key={t.id} onClick={() => setActiveTab(t.id)} style={{ padding: '6px 14px', borderRadius: 8, border: `1px solid ${activeTab===t.id?A.accent:A.border}`, background: activeTab===t.id ? A.accentSoft : 'transparent', color: activeTab===t.id ? 'var(--accent-text)' : A.textDim, fontSize: 12, cursor: 'pointer' }}>{t.label}</button>
         ))}
       </div>
@@ -5694,10 +5564,10 @@ const NetworkHealthScreen = ({ sessionId }) => {
         {activeTab === 'ping' && (<>
           {/* quick ping */}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <input value={customHost} onChange={e => setCustomHost(e.target.value)} placeholder="Custom host (e.g. your-isp-gateway)" aria-label="Host to ping"
+            <input value={customHost} onChange={e => setCustomHost(e.target.value)} placeholder="Another website or address" aria-label="Host to ping"
               style={{ flex: 1, padding: '7px 12px', background: 'var(--sunken)', border: `1px solid ${A.border}`, borderRadius: 8, color: A.text, fontFamily: A.mono, fontSize: 12, outline: 'none' }}
               onKeyDown={e => e.key === 'Enter' && customHost && runPing(customHost)} />
-            <ABtn kind="primary" onClick={runAll}>Ping all</ABtn>
+            <ABtn kind="primary" onClick={runAll}>{simpleNames ? 'Test all' : 'Ping all'}</ABtn>
           </div>
 
           {/* results grid */}
@@ -5709,11 +5579,11 @@ const NetworkHealthScreen = ({ sessionId }) => {
                 <ACard key={t.host} pad={16} {...press(() => runPing(t.host))} style={{ cursor: 'pointer', border: `1px solid ${r && !r.error && r.avg !== undefined ? latencyColor(r.avg) + '60' : A.border}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <span style={{ fontSize: 12, fontWeight: 600, color: A.text }}>{t.label}</span>
-                    {r && !r.error && <APill tone={r.loss > 0 ? 'bad' : r.avg > 100 ? 'warn' : 'good'}>{r.loss > 0 ? `${r.loss}% loss` : 'online'}</APill>}
+                    {r && !r.error && <APill tone={r.loss > 0 ? 'bad' : r.avg > 100 ? 'warn' : 'good'}>{r.loss > 0 ? `${r.loss}% lost` : r.avg > 100 ? 'Slow' : r.avg > 50 ? 'Good' : 'Fast'}</APill>}
                   </div>
                   <div style={{ fontSize: 10.5, fontFamily: A.mono, color: A.textFaint, marginBottom: 8 }}>{t.host}</div>
                   {busy ? (
-                    <div style={{ fontSize: 11, color: A.textDim }}>Pinging…</div>
+                    <div style={{ fontSize: 11, color: A.textDim }}>Testing…</div>
                   ) : r ? r.error ? (
                     <div style={{ fontSize: 11, color: A.badText }}>{r.error.substring(0, 40)}</div>
                   ) : (
@@ -5728,7 +5598,7 @@ const NetworkHealthScreen = ({ sessionId }) => {
                       )}
                     </>
                   ) : (
-                    <div style={{ fontSize: 11, color: A.textFaint }}>Click to ping</div>
+                    <div style={{ fontSize: 11, color: A.textFaint }}>Press to test</div>
                   )}
                 </ACard>
               );
@@ -5824,6 +5694,7 @@ const PortForwardScreen = ({ sessionId }) => {
   const [rules, setRules]         = React.useState([]);
   const [loadingRules, setLoadingRules] = React.useState(true);
   const [preset, setPreset]       = React.useState(null);
+  const devices = useDevices(sessionId);
   const [extPort, setExtPort]     = React.useState('');
   const [intIp, setIntIp]         = React.useState('');
   const [intPort, setIntPort]     = React.useState('');
@@ -5857,7 +5728,7 @@ const PortForwardScreen = ({ sessionId }) => {
   };
 
   const handleAdd = async () => {
-    if (!extPort || !intIp.trim()) { setAddMsg('External port and internal IP required'); return; }
+    if (!extPort || !intIp.trim()) { setAddMsg(simpleNames ? 'Give the port and choose the device' : 'External port and internal IP required'); return; }
     setAddMsg('Creating…');
     try {
       const r = await API.call(sessionId, '/api/nat/port-forward', {
@@ -5873,10 +5744,7 @@ const PortForwardScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Port Forwarding · Wizard</div>
-        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>Open ports for remote access · /ip firewall nat dstnat</div>
-      </div>
+      <AHead page="PortForward" sub="Open ports for remote access · /ip firewall nat dstnat" plain="Let a game, a camera or a server at home be reached from the internet." />
 
       <div style={{ flex: 1, overflow: 'auto', padding: mobile ? '0 16px 20px' : '0 20px 20px', display: 'flex', flexDirection: mobile ? 'column' : 'row', gap: 16, alignItems: mobile ? 'stretch' : 'flex-start' }}>
         {/* left: wizard */}
@@ -5900,35 +5768,35 @@ const PortForwardScreen = ({ sessionId }) => {
 
           {/* form */}
           <ACard pad={16}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>Port forward configuration</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: A.text, marginBottom: 14 }}>{simpleNames ? 'What to open' : 'Port forward configuration'}</div>
             <div style={{ display: 'grid', gridTemplateColumns: mobile ? '1fr' : '1fr 1fr', gap: 12, marginBottom: 12 }}>
-              <ALabeledField label="External port" sub="internet-facing port" value={extPort} onChange={e => setExtPort(e.target.value)} mono type="number" />
-              <ALabeledField label="Internal IP" sub="LAN server address" value={intIp} onChange={e => setIntIp(e.target.value)} mono />
-              <ALabeledField label="Internal port" sub="leave blank = same as external" value={intPort} onChange={e => setIntPort(e.target.value)} mono type="number" />
-              <ALabeledField label="Comment / label" sub="e.g. Office Server" value={comment} onChange={e => setComment(e.target.value)} />
+              <ALabeledField label={simpleNames ? 'Port' : 'External port'} sub={simpleNames ? 'see the help of the game or camera' : 'internet-facing port'} value={extPort} onChange={e => setExtPort(e.target.value)} mono type="number" />
+              <DevicePick devices={devices} label={simpleNames ? 'Device' : 'Internal IP'} sub={simpleNames ? undefined : 'LAN server address'} value={intIp} onChange={setIntIp} />
+              {!simpleNames && <ALabeledField label="Internal port" sub="leave blank = same as external" value={intPort} onChange={e => setIntPort(e.target.value)} mono type="number" />}
+              <ALabeledField label={simpleNames ? 'Name' : 'Comment / label'} sub="e.g. Camera" value={comment} onChange={e => setComment(e.target.value)} />
             </div>
             <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 6 }}>Protocol</div>
+                <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 6 }}>{simpleNames ? 'Type (tcp+udp when you are not sure)' : 'Protocol'}</div>
                 <div style={{ display: 'flex', gap: 5 }}>
                   {['tcp', 'udp', 'tcp+udp'].map(p => (
                     <button key={p} onClick={() => setProto(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${proto === p ? A.accent : A.border}`, background: proto === p ? A.accentSoft : 'transparent', color: proto === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
                   ))}
                 </div>
               </div>
-              <ALabeledField label="WAN interface filter" sub="blank = every internet port" value={wanIface} onChange={e => setWanIface(e.target.value)} mono />
+              {!simpleNames && <ALabeledField label="WAN interface filter" sub="blank = every internet port" value={wanIface} onChange={e => setWanIface(e.target.value)} mono />}
             </div>
             {addMsg && <div style={{ fontSize: 11, color: msgTone(addMsg), marginBottom: 8 }}>{addMsg}</div>}
-            <ABtn kind="primary" onClick={handleAdd} full>Create port forward</ABtn>
+            <ABtn kind="primary" onClick={handleAdd} full>{simpleNames ? 'Open the port' : 'Create port forward'}</ABtn>
           </ACard>
         </div>
 
         {/* right: existing rules */}
         <div style={{ width: mobile ? '100%' : 360, flexShrink: 0 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, color: A.textDim, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>Active port forwards ({rules.length})</div>
+          <div style={{ fontSize: 11, fontWeight: 600, color: A.textDim, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>{simpleNames ? 'Open ports' : 'Active port forwards'} ({rules.length})</div>
           <div style={{ background: A.surface, border: `1px solid ${A.border}`, borderRadius: 12, overflow: 'hidden' }}>
             {loadingRules ? <div style={{ padding: 20 }}><ASkeleton /></div>
-            : rules.length === 0 ? <div style={{ padding: 24, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No port forwards configured</div>
+            : rules.length === 0 ? <div style={{ padding: 24, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>{simpleNames ? 'No port is open' : 'No port forwards configured'}</div>
             : rules.map((r, i) => (
               <div key={r.id} style={{ padding: '10px 14px', borderBottom: i < rules.length - 1 ? `1px solid ${A.border}` : 'none', display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ flex: 1 }}>
@@ -6032,14 +5900,14 @@ const AccessControlScreen = ({ sessionId }) => {
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: '14px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
 
+      <AHead flush page="AccessControl" sub="Who may reach the login of this router." />
       {/* Status + deploy bar */}
-      <ACard>
+      <ACard pad={16}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: isActive ? '#22C55E' : '#EF4444', flexShrink: 0 }} />
-              <span style={{ fontSize: 14, fontWeight: 600 }}>Router Access Control</span>
-              <span style={{ fontSize: 11, color: A.textFaint, fontFamily: A.mono }}>{isActive ? 'ACTIVE' : 'INACTIVE'}</span>
+              <h2 style={{ fontSize: 13, fontWeight: 600, margin: 0 }}>Only allowed addresses</h2>
+              <APill tone={isActive ? 'good' : 'dim'}>{isActive ? 'On' : 'Off'}</APill>
             </div>
             <div style={{ fontSize: 11, color: A.textFaint }}>
               Only addresses on the allowed list can reach the ports you pick. Rules go first in the firewall.
@@ -6049,12 +5917,12 @@ const AccessControlScreen = ({ sessionId }) => {
             {isActive && (
               <button onClick={handleRemove} disabled={applying}
                 style={{ padding: '7px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.1)', color: 'var(--bad-text)', cursor: 'pointer' }}>
-                {applying ? '…' : 'Disable'}
+                {applying ? '…' : 'Switch off'}
               </button>
             )}
             <button onClick={handleApply} disabled={applying || !canApply}
               style={{ padding: '7px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', background: !canApply ? 'rgba(var(--accent-rgb),0.2)' : A.accent, color: '#fff', cursor: !canApply ? 'not-allowed' : 'pointer', opacity: applying ? 0.7 : 1 }}>
-              {applying ? 'Applying…' : isActive ? 'Re-apply' : 'Apply Rules'}
+              {applying ? 'Saving…' : isActive ? 'Save' : 'Switch on'}
             </button>
           </div>
         </div>
@@ -6463,11 +6331,7 @@ const TerminalScreen = ({ sessionId }) => {
   const colorFor = { error: '#FCA5A5', system: '#94A3B8', output: '#D1FAE5' };
   return (
     <div className="xb-term" style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
-        <div style={{ flex: '1 1 160px' }}>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>Terminal</div>
-          <div style={{ fontSize: 11.5, color: A.textDim, marginTop: 2 }}>{info ? `${info.identity}${info.version ? ` · RouterOS ${info.version}` : ''}` : 'Connecting…'}</div>
-        </div>
+      <AHead page="Terminal" sub={info ? <span translate="no">{info.identity}{info.version ? ` · RouterOS ${info.version}` : ''}</span> : 'Connecting…'} right={<>
         <button role="switch" aria-checked={readOnly} onClick={() => changeMode(!readOnly)} title="Read-only mode is an XploBox check. It is not the RouterOS Safe Mode." style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, border: `1px solid ${readOnly ? A.border : A.warn}`, background: A.surface, color: A.text, fontSize: 12.5, cursor: 'pointer' }}>
           <span aria-hidden="true" style={{ width: 28, height: 16, borderRadius: 999, background: readOnly ? A.good : 'rgba(var(--ink),0.25)', position: 'relative', flexShrink: 0 }}><span style={{ position: 'absolute', top: 2, left: readOnly ? 14 : 2, width: 12, height: 12, borderRadius: 999, background: '#fff', transition: 'left 0.15s' }} /></span>
           Read-only mode {readOnly ? 'on' : 'off'}
@@ -6475,7 +6339,7 @@ const TerminalScreen = ({ sessionId }) => {
         <ABtn kind="secondary" onClick={exportLog}>Save log</ABtn>
         <ABtn kind="secondary" onClick={() => update(() => [])}>Clear</ABtn>
         <ABtn kind="secondary" onClick={() => setPanel(p => (p ? null : 'guide'))}>{panel ? 'Hide guide' : 'Guide'}</ABtn>
-      </div>
+      </>} />
 
       <div className="xb-term-body" style={{ flex: 1, minHeight: 0, display: 'flex', gap: 12, padding: '0 20px 20px' }}>
         {!(mobile && panel) && (
@@ -6663,10 +6527,7 @@ const ChangesScreen = ({ sessionId }) => {
   const words = find.trim().toLowerCase(), shown = (list || []).filter(e => !words || `${changeText(e)} ${e.user}`.toLowerCase().includes(words));
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div>
-        <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>What changed</div>
-        <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 2, lineHeight: 1.5 }}>The exact RouterOS commands behind every button you press. Passwords and keys are shown as ***.</div>
-      </div>
+      <AHead flush page="Changes" sub="The exact RouterOS commands behind every button you press. Passwords and keys are shown as ***." />
       <AToggleRow label="Show the commands after every button" sub="A small window opens on every screen when a button changes the router." on={peek} onChange={v => { setPeek(v); Prefs.set('showCommands', v); }} />
       <UndoList sessionId={sessionId} />
       <input aria-label="Search the changes" placeholder="Search, for example: mangle" value={find} onChange={e => setFind(e.target.value)} style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: `1px solid ${A.border}`, background: A.input, color: A.text, fontSize: 13 }} />
@@ -6788,7 +6649,7 @@ const UsersScreen = ({ sessionId }) => {
   const small = { padding: '5px 11px', fontSize: 12 };
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <AHead title="Logins and rights" sub="Who can log in to the router, and what each login may do." right={<><ATabs label="Logins or groups" options={[['logins', 'Logins'], ['groups', 'Groups']]} value={tab} onChange={setTab} />{tab === 'logins' ? <ABtn kind="primary" onClick={() => setForm({ kind: 'user' })}>+ Add login</ABtn> : <ABtn kind="primary" onClick={() => setForm({ kind: 'group' })}>+ Add group</ABtn>}</>} />
+      <AHead page="Users" sub="Who can log in to the router, and what each login may do." right={<><ATabs label="Logins or groups" options={[['logins', 'Logins'], ['groups', 'Groups']]} value={tab} onChange={setTab} />{tab === 'logins' ? <ABtn kind="primary" onClick={() => setForm({ kind: 'user' })}>+ Add login</ABtn> : <ABtn kind="primary" onClick={() => setForm({ kind: 'group' })}>+ Add group</ABtn>}</>} />
       <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px' }}>
         {error && <AAlert>{error}</AAlert>}
         <ACard pad={0} style={{ overflow: 'hidden', maxWidth: 980 }}>
@@ -7035,14 +6896,10 @@ const AiScreen = ({ sessionId, router, onNavigate }) => {
 
   return (
     <div className="xb-ai" style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <div style={{ marginRight: 'auto', minWidth: 0 }}>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>AI assistant</div>
-          <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 2 }}>{cfg && cfg.configured ? `${provider.name} · ${cfg.model}` : 'Optional. Ask a question, or say what you want to set up.'}</div>
-        </div>
+      <AHead page="AI" sub={cfg && cfg.configured ? <span translate="no">{provider.name} · {cfg.model}</span> : 'Optional. Ask a question, or say what you want to set up.'} right={<>
         {list.length > 0 && <ABtn kind="secondary" onClick={clear} disabled={busy}>Clear history</ABtn>}
         {cfg && cfg.configured && <ABtn kind="secondary" onClick={openSettings}>AI settings</ABtn>}
-      </div>
+      </>} />
 
       {!cfg ? <div style={{ padding: '0 20px' }}><ASkeleton height={120} /></div> : !cfg.configured ? (
         <div style={{ padding: '0 20px 20px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -7578,6 +7435,32 @@ const ATabs = ({ label, options, value, onChange }) => (
     {options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)} style={{ padding: '7px 12px', borderRadius: 8, fontSize: 12, fontWeight: v === value ? 600 : 500, fontFamily: A.ui, cursor: 'pointer', border: `1px solid ${v === value ? A.accent : A.border}`, background: v === value ? A.accentSoft : 'transparent', color: v === value ? 'var(--accent-text)' : A.textDim }}>{text}</button>)}
   </div>
 );
+// The address of a device. Simple mode picks it from a list of names; the field takes any address.
+const useDevices = (sessionId) => {
+  const [list, setList] = React.useState([]);
+  React.useEffect(() => { let here = true; API.getDhcpClients(sessionId).then(d => here && setList((Array.isArray(d) ? d : []).filter(x => x.ip && x.ip !== '0.0.0.0')), () => {}); return () => { here = false; }; }, [sessionId]);
+  return list;
+};
+const DevicePick = ({ devices, label, sub, value, onChange, all }) => {
+  const [typing, setTyping] = React.useState(false), id = React.useId(), known = !value || devices.some(d => d.ip === value) || (all && value === all), named = (d) => d.hostname || d.mac;
+  if (!simpleNames || typing || !known || (!devices.length && !all)) return (
+    <div>
+      <ALabeledField label={label} sub={sub} value={value} onChange={e => onChange(e.target.value)} mono list={id} placeholder={simpleNames ? '192.168.88.20' : undefined} />
+      <datalist id={id}>{devices.map(d => <option key={d.ip} value={d.ip}>{named(d)}</option>)}</datalist>
+    </div>
+  );
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
+      <ASelect aria-label={label} value={value} onChange={e => { if (e.target.value === '?') { setTyping(true); onChange(''); } else onChange(e.target.value, (devices.find(d => d.ip === e.target.value) || {}).hostname); }}>
+      <option value="">Choose…</option>
+      {all && <option value={all}>The whole network</option>}
+      {devices.map(d => <option key={d.ip} value={d.ip} translate="no">{named(d)} · {d.ip}</option>)}
+      <option value="?">Type an address…</option>
+      </ASelect>
+    </label>
+  );
+};
 // A small dialog with a form in it
 const AModal = ({ title, sub, onClose, onSubmit, children, footer, width = 380 }) => {
   React.useEffect(() => { const k = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
@@ -7691,8 +7574,7 @@ const HelpBrowser = ({ start = {}, onNavigate, limit = 20 }) => {
 const HelpScreen = ({ onNavigate }) => (
   <div className="xb-pad" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '18px 20px 40px' }}>
     <div style={{ maxWidth: 760, margin: '0 auto' }}>
-      <h1 style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em', margin: 0 }}>Help</h1>
-      <div style={{ fontSize: 12.5, color: A.textDim, margin: '4px 0 14px' }}>Problems, steps, error messages and commands. Works without internet.</div>
+      <AHead flush page="Help" sub="Problems, steps, error messages and commands. Works without internet." style={{ marginBottom: 14 }} />
       <HelpBrowser start={Handoff.take('help') || {}} onNavigate={onNavigate} />
     </div>
   </div>
@@ -7725,7 +7607,7 @@ const TASKS = [
   { title: 'Internet not working?', find: 'no internet offline down broken disconnected net nahi chal raha band problem', page: 'Check', set: { check: true } },
   { title: 'Pause the internet of a device', find: 'stop block kick device phone child kid user band', page: 'Clients' },
   { title: 'Block a website or an app', find: 'youtube tiktok facebook instagram games torrent adult parental control kids', page: 'Firewall' },
-  { title: 'Change the Wi-Fi password', find: 'wifi wireless name ssid key passphrase', help: 'wifi-password' },
+  { title: 'Change the Wi-Fi password', find: 'wifi wireless name ssid key passphrase qr code', page: 'Wireless' },
   { title: 'Limit the speed of a device', find: 'slow bandwidth queue mbps download upload', page: 'Bandwidth' },
   { title: 'See who is connected', find: 'online devices list clients users dhcp ip kaun', page: 'Clients' },
   { title: 'See who uses the most data', find: 'traffic usage gb month consumption', page: 'Usage' },
@@ -7891,13 +7773,7 @@ const CheckScreen = ({ sessionId, onNavigate }) => {
   return (
     <div className="xb-pad" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '18px 20px 40px' }}>
       <div style={{ maxWidth: 680, margin: '0 auto' }}>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
-          <div style={{ flex: '1 1 240px' }}>
-            <h1 style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em', margin: 0 }}>Internet not working?</h1>
-            <div style={{ fontSize: 12.5, color: A.textDim, marginTop: 4 }}>XploBox looks at everything between your provider and your devices. It only reads.</div>
-          </div>
-          <ABtn kind={all.length && !running ? 'secondary' : 'primary'} disabled={!!running || !!busy} onClick={run}>{running ? 'Looking…' : all.length ? 'Look again' : 'Find the problem'}</ABtn>
-        </div>
+        <AHead flush page="Check" sub="XploBox looks at everything between your provider and your devices. It only reads." style={{ marginBottom: 16 }} right={<ABtn kind={all.length && !running ? 'secondary' : 'primary'} disabled={!!running || !!busy} onClick={run}>{running ? 'Looking…' : all.length ? 'Look again' : 'Find the problem'}</ABtn>} />
         {error && <AAlert>{error}</AAlert>}
         <div role="status" aria-live="polite">
           {bad && <ACard pad={18} style={{ marginBottom: 16, borderColor: 'rgba(239,68,68,0.45)' }}>
@@ -8148,13 +8024,7 @@ const OfficeVpnScreen = ({ sessionId, onNavigate }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Office VPN</div>
-          <div style={{ ...hint, marginTop: 2 }}>The link between this office and another one. When its internet line fails, the router moves it to the next line by itself.</div>
-        </div>
-        {data.tunnels.some(t => !t.problem) && <ABtn kind="secondary" disabled={!!busy} onClick={() => setAdd({ like: data.tunnels.find(t => !t.problem).name, name: '', remote: data.tunnels.find(t => !t.problem).remote, line: '', secret: '' })}>Add a tunnel</ABtn>}
-      </div>
+      <AHead flush page="OfficeVpn" sub="The link between this office and another one. When its internet line fails, the router moves it to the next line by itself." right={data.tunnels.some(t => !t.problem) && <ABtn kind="secondary" disabled={!!busy} onClick={() => setAdd({ like: data.tunnels.find(t => !t.problem).name, name: '', remote: data.tunnels.find(t => !t.problem).remote, line: '', secret: '' })}>Add a tunnel</ABtn>} />
       {error && <AAlert tone="error">{error}</AAlert>}
 
       {data.groups.map(Group)}
@@ -8322,13 +8192,7 @@ const QualityScreen = ({ sessionId, onNavigate }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Internet quality</div>
-          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Failures, response time and speed of each internet line</div>
-        </div>
-        <ATabs label="Period" value={hours} onChange={setHours} options={[[24, '24 hours'], [168, '7 days'], [720, '30 days']]} />
-      </div>
+      <AHead flush page="Quality" sub="Failures, response time and speed of each internet line" right={<ATabs label="Period" value={hours} onChange={setHours} options={[[24, '24 hours'], [168, '7 days'], [720, '30 days']]} />} />
       {(error || view.problem) && <AAlert tone="warn">{error || view.problem}</AAlert>}
       {plain.length > 0 && (
         <AAlert tone="info" title="Check the internet, not only the cable">
@@ -8431,13 +8295,7 @@ const UsageScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>Data use</div>
-          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>How much internet each device uses, by day and month</div>
-        </div>
-        {d.counting && <ABtn kind="ghost" disabled={busy} onClick={() => setCounting(false)}>Stop counting</ABtn>}
-      </div>
+      <AHead flush page="Usage" sub="How much internet each device uses, by day and month" right={d.counting && <ABtn kind="ghost" disabled={busy} onClick={() => setCounting(false)}>Stop counting</ABtn>} />
       {error && <AAlert tone="warn">{error}</AAlert>}
       {!d.counting && (
         <ACard pad={22}>
@@ -8572,13 +8430,7 @@ const RoutersScreen = ({ sessionId, onOpen, onAdd, onClose }) => {
   }, [ids]);
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: mobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: A.text }}>My routers</div>
-          <div style={{ fontSize: 12, color: A.textFaint, marginTop: 2 }}>Every MikroTik you are logged in to, in one window</div>
-        </div>
-        <ABtn kind="primary" onClick={onAdd}>Add a router</ABtn>
-      </div>
+      <AHead flush page="Routers" sub="Every MikroTik you are logged in to, in one window" right={<ABtn kind="primary" onClick={onAdd}>Add a router</ABtn>} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: 12 }}>
         {list.map(s => {
           const d = info[s.sessionId], active = s.sessionId === sessionId, bad = d && d.lines && d.lines.filter(l => !l.up).length;
@@ -9036,7 +8888,7 @@ const SettingsScreen = ({ sessionId, router, simpleMode, onToggleMode, onNavigat
   const props = { sessionId, router, simpleMode, onToggleMode, onNavigate, mac };
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <AHead title="Settings" sub="Kept in this browser, on this device." />
+      <AHead page="Settings" sub="Kept in this browser, on this device." />
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: mobile ? 'column' : 'row', padding: '0 20px 20px', gap: mobile ? 12 : 16 }}>
         <div style={mobile ? {} : { width: 216, flexShrink: 0, overflowY: 'auto' }}>
           {field}
@@ -9087,16 +8939,10 @@ const RouterList = ({ title, sub, addLabel, get, remove, columns, empty, form })
   const labels = [...columns.map(c => c.label), 'Status', 'Action'];
   return (
     <div style={{ flex: 1, overflow: 'auto', padding: '14px 20px 20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>{title}</div>
-          <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>{sub}</div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+      <AHead flush title={title} sub={sub} style={{ marginBottom: 14 }} right={<>
           <ABtn kind="secondary" onClick={() => act(async () => {})} disabled={busy}>Refresh</ABtn>
           <ABtn kind="primary" onClick={() => setOpen(!open)} aria-expanded={open}>{addLabel}</ABtn>
-        </div>
-      </div>
+        </>} />
       {error && <AAlert>{error}</AAlert>}
       {open && <ACard pad={16} style={{ marginBottom: 14, maxWidth: 620 }}>{form({ busy, close: () => setOpen(false), save: async (fn) => { if (await act(fn)) setOpen(false); } })}</ACard>}
       {rows.length > 12 && <input value={find} onChange={e => setFind(e.target.value)} placeholder="Search…" aria-label="Search this list" style={{ width: '100%', maxWidth: 360, padding: '8px 12px', marginBottom: 12, background: A.surface, color: A.text, border: `1px solid ${A.borderStrong}`, borderRadius: 8, fontFamily: A.ui, fontSize: 12.5 }} />}
@@ -9208,7 +9054,7 @@ const NatForm = ({ sessionId, busy, close, save }) => {
   );
 };
 const NatScreen = ({ sessionId }) => (
-  <RouterList title="NAT Rules" sub="Sharing the internet, and ports that lead to a device. The first rule that fits is used. /ip firewall nat" addLabel="Add rule" empty="This router has no NAT rules, so devices behind it have no internet unless another router shares it."
+  <RouterList title="NAT" sub="Sharing the internet, and ports that lead to a device. The first rule that fits is used. /ip firewall nat" addLabel="Add rule" empty="This router has no NAT rules, so devices behind it have no internet unless another router shares it."
     get={() => API.getNat(sessionId)} remove={r => API.removeNat(sessionId, r)} form={p => <NatForm sessionId={sessionId} {...p} />}
     columns={[{ label: 'What it does', width: 'minmax(180px, 1.6fr)', show: natText }, { label: 'For', width: 'minmax(140px, 1.3fr)', show: natFor }, { label: 'Note', width: 'minmax(100px, 1.2fr)', show: r => r.comment }]} />
 );
@@ -9286,10 +9132,7 @@ const DnsScreen = ({ sessionId }) => {
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '14px 20px 12px', flexShrink: 0 }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: A.text }}>DNS · Resolver</div>
-        <div style={{ fontSize: 11, color: A.textFaint, marginTop: 2 }}>/ip dns · /ip dns static · {statics.length} static entries</div>
-      </div>
+      <AHead page="DNS" sub={<>/ip dns · /ip dns static · {statics.length} static entries</>} />
 
       <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', gap: 16, alignItems: 'flex-start' }}>
         {/* Left: static entries */}
@@ -9740,7 +9583,7 @@ const QuickSetupScreen = ({ sessionId, onNavigate }) => {
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {/* stepper */}
       <div style={{ padding: '16px 22px 14px', borderBottom: `1px solid ${A.border}`, flexShrink: 0 }}>
-        <div style={{ fontSize: 16, fontWeight: 600 }}>Quick Setup</div>
+        <AHead flush page="QuickSetup" />
         <div style={{ display: 'flex', gap: 6, marginTop: 12, flexWrap: 'wrap' }}>
           {QS_STEPS.map((s, i) => (
             <div key={s} {...(i < step && !applying ? press(() => setStep(i)) : {})} aria-current={i === step ? 'step' : undefined}
@@ -10206,7 +10049,7 @@ const App = () => {
       case 'Clients':     return <ClientsScreen sessionId={sessionId} />;
       case 'Guest':       return <GuestScreen sessionId={sessionId} />;
       case 'Hotspot':     return <HotspotScreen sessionId={sessionId} />;
-      case 'Wireless':    return <WirelessScreen sessionId={sessionId} />;
+      case 'Wireless':    return <WirelessScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'VPN':         return <VpnScreen sessionId={sessionId} />;
       case 'Logs':        return <LogsScreen sessionId={sessionId} />;
       case 'Scripts':     return <ScriptsScreen sessionId={sessionId} />;

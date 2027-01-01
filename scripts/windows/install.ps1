@@ -65,7 +65,10 @@ if ((Get-NodeVersion) -ge $NodeMin) {
 if ($oldVersion -and $oldVersion -ne $version) { Write-Step "Updating XploBox $oldVersion to $version" } else { Write-Step "Installing XploBox $version" }
 $modules = Join-Path $AppDir 'node_modules'; $keyFile = Join-Path $modules '.xplobox-key'
 $new = Join-Path $AppDir '.xplobox-new'
-$key = "$((Get-FileHash (Join-Path $AppDir 'package-lock.json') -Algorithm SHA256).Hash) $(& node -p 'process.versions.modules + process.arch')"
+# Not Get-FileHash: Windows PowerShell does not find it when it was started from PowerShell 7.
+$sha = [Security.Cryptography.SHA256]::Create()
+$hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $AppDir 'package-lock.json')))) -replace '-', ''
+$key = "$hash $(& node -p 'process.versions.modules + process.arch')"
 $same = (Test-Path $keyFile) -and ((Get-Content $keyFile -Raw).Trim() -eq $key)
 if ($same) { Write-Ok 'The packages it needs did not change' }
 else {

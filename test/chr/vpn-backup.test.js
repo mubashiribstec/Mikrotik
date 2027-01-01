@@ -88,10 +88,12 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
     await line('ether4', true); const s = await usedBy('three', 200000); console.log(`      back after ${s} s`); assert.deepEqual(await tunnel(), GOOD);
   }, async () => { await line('ether2', true); await line('ether3', true); await sleep(2000); await ok('/api/vpn-backup/switch', { id: 1, peer: 'one' }); });
 
+  // XploBox waits 25 s for the other office and then says honestly that it can take a minute. More than that is a failure.
+  const moveTo = async (peer) => { const r = await ok('/api/vpn-backup/switch', { id: 1, peer }); if (!r.ok) { console.log('      not in 25 s:', r.message); await until(`the tunnel ${peer}`, async () => (await active()) === peer && JSON.stringify(await tunnel()) === JSON.stringify(GOOD), 60000); } };
   await step('together with load balancing and FastTrack', async () => {
     await office.run('/ip firewall filter add chain=forward action=fasttrack-connection connection-state=established,related comment=ft'); await office.run('/ip firewall filter add chain=forward action=accept connection-state=established,related,untracked comment=ft');
     await ok('/api/wan/apply-lb', { method: 'pcc', wans: [{ name: 'ether2' }, { name: 'ether3' }, { name: 'ether4' }], healthCheck: false }); await office.raw('/ip firewall connection remove [find]'); await sleep(1500);
-    assert.deepEqual([await tunnel(), online()], [GOOD, true]); assert.equal((await ok('/api/vpn-backup/switch', { id: 1, peer: 'two' })).ok, true); assert.deepEqual([await tunnel(), online(), await fromOther()], [GOOD, true, true]);
+    assert.deepEqual([await tunnel(), online()], [GOOD, true]); await moveTo('two'); assert.deepEqual([await tunnel(), online(), await fromOther()], [GOOD, true, true]);
   }, async () => { await ok('/api/wan/remove-lb', {}); await office.run('/ip firewall filter remove [find comment=ft]'); await ok('/api/vpn-backup/switch', { id: 1, peer: 'one' }); });
 
   await step('automatic off: nothing switches', async () => {
@@ -109,7 +111,7 @@ lab(async ({ office, other, call, ok, login, session, online, fromOther, tunnel,
   await step('over the API: set up, switch, remove', async () => {
     const before = await login({ port: undefined, apiPort: 8728, connectionType: 'api' }); assert.ok(before);
     await ok('/api/vpn-backup/apply', SETUP); let v = await vpn(); assert.deepEqual([v.active, v.auto, v.working, v.problem], ['one', false, true, '']);
-    assert.equal((await ok('/api/vpn-backup/switch', { id: 1, peer: 'two' })).ok, true); await ok('/api/vpn-backup/auto', { id: 1, on: true }); await sleep(12000); v = await vpn(); assert.deepEqual([v.active, v.auto, v.working, v.history[0].text], ['two', true, true, 'now through two on ether3']); assert.deepEqual(await tunnel(), GOOD);
+    await moveTo('two'); await ok('/api/vpn-backup/auto', { id: 1, on: true }); await sleep(12000); v = await vpn(); assert.deepEqual([v.active, v.auto, v.working, v.history[0].text], ['two', true, true, 'now through two on ether3']); assert.deepEqual(await tunnel(), GOOD);
     await ok('/api/vpn-backup/remove', { id: 1 }); await sleep(1500); assert.equal(await picture(), was);
   }, async () => { await login(); if (await vpn()) await ok('/api/vpn-backup/remove', { id: 1 }); });
 

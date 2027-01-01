@@ -9,7 +9,7 @@ const path = require('path');
 
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-fuzz-'));
 process.env.XPLOBOX_API_RATE_LIMIT = '1000000';
-const { startMockRouter, startMockApi, officeRouter, vpnRouter } = require('../mock-router.js');
+const { startMockRouter, startMockApi, officeRouter, vpnRouter, wifiRouter } = require('../mock-router.js');
 const { buildScript } = require('../../lib/vpn-backup.js');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8');
 
@@ -53,6 +53,7 @@ after(async () => { for (const id of [...I.sessions.keys()]) I.endSession(id); s
 // One valid request per route, with the item it acts on already on the router.
 const KEY = 'A'.repeat(42) + 'A=';
 const VALID = {
+  '/api/wifi/change': { wifi: true, network: 'Home', name: 'Attic', password: 'new pass 12' },
   '/api/ip-addresses/add': { address: '10.7.0.1/24', interface: 'ether3' },
   '/api/ip-addresses/remove': { row: ['/ip address', { address: '10.8.0.1/24', interface: 'ether3' }], as: r => ({ address: r.address }) },
   '/api/routes/add': { destination: '10.9.0.0/24', gateway: '192.168.88.9' },
@@ -118,7 +119,9 @@ const VALID = {
   '/api/guest/disable': { row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest', comment: 'xplobox-guest' }], as: () => ({}) },
 };
 // Nothing on the router can refuse these: they only read, or only change XploBox itself.
-const NO_WRITE = new Set(['/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/config/snapshot/delete', '/api/stop', '/api/window', '/api/app/stop', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
+const NO_WRITE = new Set([
+  '/api/wifi/password', // only reads
+ '/api/vpn-backup/preview', '/api/monitor/settings', '/api/usage/limit', '/api/network/ping', '/api/network/traceroute', '/api/terminal/mode', '/api/terminal/complete', '/api/vpn/wireguard/generate-keys', '/api/config/snapshot', '/api/config/snapshot/delete', '/api/stop', '/api/window', '/api/app/stop', '/api/notifications/settings', '/api/notifications/test', '/api/setup/preview', '/api/guest/preview', '/api/wan/preview-lb', '/api/qr']);
 
 // The router refuses every change. A route that tried one and still answers "OK" is lying.
 test('13: no changing route reports success when the router refuses its change', async () => {
@@ -141,9 +144,9 @@ test('13: no changing route reports success when the router refuses its change',
       bodies.push({ seeded: copy, menu, as: one.as });
     }
     let last = '';
-    const other = bodies.find(b => b.office), keep = { ...c };
+    const other = bodies.find(b => b.office || b.wifi), keep = { ...c };
     const use = (next) => { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, next); };
-    if (other) use(officeVpn(other.office === 'done'));
+    if (other) use(other.wifi ? wifiRouter(structuredClone(pristine)) : officeVpn(other.office === 'done'));
     for (let body of bodies) {
       if (body.seeded) { const row = body.seeded; body = { ...body.as(row), id: router.idOf(row) }; }
       const url = r.path.replace(/:(\w+)/g, (_, p) => encodeURIComponent(body[p] ?? '*1')), from = router.log.length;

@@ -347,6 +347,7 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     if (each) { config['/ip route'] = config['/ip route'].filter(r => r['dst-address'] !== each[1] || r.gateway !== each[2] || /D/.test(r._flags || '')); return ''; }
     if (failOn.some(re => re.test(c))) return 'failure: injected test failure\n';
     if (answers[c] !== undefined) return answers[c];
+    if (c === ':put [/system resource get version]') return `${config._version || '7.16.1'} (stable)\n`;
     if (c === '/system resource print' && config._version) return SPECIAL[c].replace('7.16.1', config._version);
     // /ip dns has one set of values that `set` changes
     const dnsSet = c.match(/^\/ip dns set (.+)$/);
@@ -410,6 +411,13 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
     }
     const putStr = c.match(/^:put "([^"]*)"$/);
     if (putStr) return putStr[1] + '\n';
+    // Runs by itself on the router, also when the login is gone.
+    const job = c.match(/^:execute script="((?:[^"\\]|\\.)*)"$/s);
+    if (job) {
+      const text = job[1].replace(/\\(.)/gs, '$1'), parts = text.match(/(?:[^";]|"(?:[^"\\]|\\.)*")+/gs) || [];
+      setTimeout(() => { for (const p of parts.map(x => x.trim())) if (p && !p.startsWith(':delay')) { const out = run(p); if (out) log.push(`(job failed) ${out}`); } }, 50);
+      return '*1\n';
+    }
     if (c.startsWith(':')) return '';
 
     const tokens = tokenize(c);
@@ -641,6 +649,24 @@ function startMockApi({ port = 0, host = '127.0.0.1', tls = null, router = null 
 }
 
 // An office with four internet lines, four PCs, a VPN server and VPN tunnels.
+// A router with Wi-Fi: 'wifi' (new driver), 'managed' (new driver, access points through CAPsMAN) or 'wireless' (old driver).
+function wifiRouter(c, kind = 'wifi') {
+  const device = (iface) => ({ interface: iface, 'mac-address': 'AA:BB:CC:00:00:01', signal: '-52' });
+  if (kind === 'wireless') {
+    c['/interface wireless'] = [{ _flags: 'R', name: 'wlan1', ssid: 'Home', band: '2ghz-b/g/n', frequency: '2437', mode: 'ap-bridge', 'security-profile': 'default' }, { _flags: 'R', name: 'wlan2', ssid: 'Home', band: '5ghz-a/n/ac', frequency: '5180', mode: 'ap-bridge', 'security-profile': 'default' }, { _flags: 'R', name: 'wlan3', ssid: 'Visitors', band: '2ghz-b/g/n', mode: 'ap-bridge', 'security-profile': 'open' }];
+    c['/interface wireless security-profiles'] = [{ name: 'default', mode: 'dynamic-keys', 'authentication-types': 'wpa-psk,wpa2-psk', 'wpa-pre-shared-key': 'old house 12', 'wpa2-pre-shared-key': 'old house 12' }, { name: 'open', mode: 'none', 'authentication-types': '' }];
+    c['/interface wireless registration-table'] = [device('wlan2')];
+    return c;
+  }
+  const managed = kind === 'managed', radio = (name, band, extra) => ({ _flags: managed ? 'MDBR' : 'MBR', name, 'mac-address': '48:A9:8A:00:01:00', 'channel.band': band, 'configuration.mode': 'ap', ...extra });
+  c['/interface wifi'] = managed ? [radio('cap-wifi1', '2ghz-ax', { configuration: 'cfg-home' }), radio('cap-wifi2', '5ghz-ax', { configuration: 'cfg-home' })]
+    : [radio('wifi1', '2ghz-ax', { 'configuration.ssid': 'Home', 'security.authentication-types': 'wpa2-psk,wpa3-psk', 'security.passphrase': 'old house 12' }), radio('wifi2', '5ghz-ax', { 'configuration.ssid': 'Home 5G', security: 'sec-home' }), radio('wifi1-guest', '', { 'configuration.ssid': 'Visitors' })];
+  c['/interface wifi configuration'] = managed ? [{ name: 'cfg-home', ssid: 'Home', security: 'sec-home' }, { name: 'cfg-guest', ssid: 'Visitors', security: 'sec-home' }] : [];
+  c['/interface wifi security'] = [{ name: 'sec-home', 'authentication-types': 'wpa2-psk,wpa3-psk', passphrase: 'old house 12' }];
+  c['/interface wifi registration-table'] = [device(managed ? 'cap-wifi2' : 'wifi2')];
+  return c;
+}
+
 function officeRouter(c) {
   // Four internet lines: two DHCP, one PPPoE, one static.
   c['/interface bridge port'] = c['/interface bridge port'].filter(p => !['sfp-sfpplus1', 'ether8', 'ether7'].includes(p.interface));
@@ -687,7 +713,7 @@ function vpnRouter(c) {
   c['/ip ipsec installed-sa'] = []; c['/system script'] = []; c['/system script environment'] = [];
 }
 
-module.exports = { startMockRouter, startMockApi, officeRouter, vpnRouter, tokenize };
+module.exports = { startMockRouter, startMockApi, officeRouter, wifiRouter, vpnRouter, tokenize };
 
 if (require.main === module) {
   const port = parseInt(process.argv[2], 10) || 2222;

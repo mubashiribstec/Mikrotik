@@ -29,7 +29,8 @@ const NOTIF_CONFIG_PATH = path.join(DATA_DIR, 'notif-config.json');
 const { registerAssistant } = require('./lib/ai-assistant.js');
 const { createInternetLines } = require('./lib/internet-lines.js');
 const { createVpnBackup } = require('./lib/vpn-backup.js');
-const { covers, officePolicies, officeNets, natProblems } = require('./lib/ipsec.js');
+const { createWifi } = require('./lib/wifi.js');
+const { covers, overlaps, officePolicies, officeNets, natProblems } = require('./lib/ipsec.js');
 const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
 const { openConsole, localLinks } = require('./lib/mac-telnet.js');
 const { createAccessRepair } = require('./lib/access-repair.js');
@@ -349,7 +350,7 @@ class RouterConnection {
     // If a connect is already in progress, wait for it instead of spawning another
     if (this._connectPromise) return this._connectPromise;
 
-    this.noMenu = new Map(); this.noProplist = false; // after a restart the router can have new packages or another version
+    this.noMenu = new Map(); this.noProplist = null; // after a restart the router can have new packages or another version
     this._connectPromise = new Promise((resolve, reject) => {
       const client = new ssh2.Client();
       let settled = false;
@@ -1191,6 +1192,9 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
   if (conn.noMenu && conn.noMenu.has(pathStr)) throw Object.assign(new Error(conn.noMenu.get(pathStr)), { fromRouter: true });
   const ask = (p) => conn.execute(`${pathStr} print${stats ? ' stats' : ''} terse${p ? ` proplist=${p}` : ''}${rosWhere({ where, match, staticOnly }, ' where ')}`);
   const only = (rows) => { const keys = props.split(',').map(_normKey); return rows.map(r => Object.fromEntries(keys.filter(k => k in r).map(k => [k, r[k]]))); };
+  // Asked once per connection, so that RouterOS 6 does not get a question it refuses.
+  if (props) conn.noProplist ??= conn.execute(':put [/system resource get version]').then(v => /^\s*[1-6]\./.test(String(v)), () => false);
+  if (props) conn.noProplist = await conn.noProplist;
   let out = await ask(conn.noProplist ? null : props);
   if (props && conn.noProplist && !rosError(out)) return only(parseTerse(out));
   if (props && !conn.noProplist && /^expected end of command/.test(String(out).trim())) {
@@ -2120,6 +2124,14 @@ app.get('/api/wireless', async (req, res) => {
     res.json(data);
   } catch (err) { sendError(res, err); }
 });
+
+// Name and password of the Wi-Fi (lib/wifi.js). The password is only read when somebody asks to see it.
+app.get('/api/wifi', setupGuard(async (req, res, conn) => { res.json(await wifi.view(conn)); }));
+app.post('/api/wifi/password', setupGuard(async (req, res, conn) => { res.json(await wifi.password(conn, String(req.body.network ?? ''))); }));
+app.post('/api/wifi/change', setupGuard(async (req, res, conn) => {
+  const { network, name, password } = req.body;
+  res.json(await wifi.change(conn, { network, name, password }, { mine: (req.risks || []).some(r => r.id === 'cut-wifi') }));
+}));
 
 app.get('/api/vpn', async (req, res) => {
   try {
@@ -3445,17 +3457,31 @@ async function wireguardNetworkCheck(conn, iface, peerCidr) {
   return checks;
 }
 
-// Public address to put in the client's Endpoint line (first WAN with an address).
+// A free address for the next device: in the network the tunnel has already, else in a private one this router does not use.
+async function nextPeerAddress(conn, iface) {
+  const [addrs, peers] = await Promise.all([rosPrintSafe(conn, '/ip address'), rosPrintSafe(conn, '/interface wireguard peers')]);
+  const used = peers.flatMap(p => String(p.allowed_address || '').split(',')).map(a => a.trim()).filter(Boolean), own = iface && addrs.find(a => a.interface === iface && !truthy(a.disabled));
+  const first = peers.filter(p => !iface || p.interface === iface).flatMap(p => String(p.allowed_address || '').split(',')).map(parseCidr).find(c => c && c.prefix === 32);
+  const inUse = (net) => addrs.some(a => overlaps(a.address, net)) || used.some(a => overlaps(a, net));
+  const net = own ? own.address : first ? `${first.ipStr}/24` : ['10.0.0.0/24', '10.77.0.0/24', '10.99.0.0/24', '172.27.77.0/24', '192.168.177.0/24'].find(n => !inUse(n));
+  const c = parseCidr(net); if (!c || c.prefix > 30) return '';
+  const router = own ? c.ip : c.net + 1;
+  for (let n = c.net + 1, i = 0; n < c.bcast && i < 2000; n++, i++) { const a = `${intToIp(n)}/32`; if (n !== router && !used.some(u => overlaps(u, a) && u !== '0.0.0.0/0')) return a; }
+  return '';
+}
+
+// Public address to put in the client's Endpoint line (first WAN with an address). MikroTik's own name for the router keeps working when the address changes.
 async function wireguardEndpointHint(conn) {
   try {
-    const wans = await fetchWanStatus(conn);
+    const wans = await fetchWanStatus(conn), cloud = parseRouterOSKeyValue(await conn.execute('/ip cloud print').catch(() => ''))[0] || {};
+    const name = truthy(cloud.ddns_enabled) && /^[a-z0-9.-]+\.sn\.mynetname\.net$/i.test(cloud.dns_name || '') ? cloud.dns_name : undefined;
     const w = wans.find(x => x.ip && x.ip !== '—');
     if (!w) return null;
     const ip = w.ip.split('/')[0];
     if (!ipv4Re.test(ip)) return null;
     // Private or carrier-grade NAT (100.64/10): the router isn't reachable from the internet directly.
     const n = ipToInt(ip);
-    return { ip, private: isPrivateIp(n) || (n >>> 22) === ((100 << 2) | 1) };
+    return { ip, name, private: isPrivateIp(n) || (n >>> 22) === ((100 << 2) | 1) };
   } catch { return null; }
 }
 
@@ -3463,22 +3489,23 @@ app.post('/api/vpn/peer/add', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
     if (!sessionId) return res.status(401).json({ error: 'No session' });
-    const { name, allowedIps, interfaceName, publicKey, setupNetwork = false } = req.body;
+    const { name, interfaceName, publicKey, setupNetwork = false, createInterface = false } = req.body; let { allowedIps } = req.body;
 
     if (typeof name !== 'string' || !name.trim() || name.length > 64) return res.status(400).json({ error: 'Peer name required (up to 64 characters)' });
     if (typeof publicKey !== 'string' || !WG_KEY_RE.test(publicKey)) return res.status(400).json({ error: "The peer's public key is required. Press Generate keys, or paste the public key from the WireGuard app." });
-    const peer = parseCidr(allowedIps);
-    if (!peer) return res.status(400).json({ error: 'Tunnel address must look like 10.0.0.2/32' });
-    if (peer.prefix !== 32) return res.status(400).json({ error: 'A phone/laptop peer needs a single address: use /32 (e.g. 10.0.0.2/32)' });
+    const readPeer = () => { const c = parseCidr(allowedIps); if (!c) throw badInput('Tunnel address must look like 10.0.0.2/32'); if (c.prefix !== 32) throw badInput('A phone/laptop peer needs a single address: use /32 (e.g. 10.0.0.2/32)'); return c; };
+    let peer = allowedIps ? readPeer() : null;
 
     const conn = getConnection(sessionId);
-    const ifaces = await rosPrint(conn, '/interface wireguard');
+    let ifaces = await rosPrint(conn, '/interface wireguard');
+    if (!ifaces.length && createInterface === true) { await addWireguard(conn, 'wireguard1', 51820, 1420); ifaces = await rosPrint(conn, '/interface wireguard'); }
     if (!ifaces.length) return res.status(404).json({ error: 'No WireGuard interface yet. Create one first.' });
     const ifRow = interfaceName ? ifaces.find(i => i.name === interfaceName) : ifaces[0];
     if (!ifRow) return res.status(400).json({ error: `No WireGuard interface named "${interfaceName}"` });
     if (!rosToken(ifRow.name)) return res.status(400).json({ error: 'Unsupported interface name' });
     const iface = { name: ifRow.name, listenPort: parseInt(ifRow.listen_port, 10) || 51820, publicKey: ifRow.public_key || '' };
     if (publicKey === iface.publicKey) return res.status(400).json({ error: "That is the router's own key, not the peer's" });
+    if (!peer) { allowedIps = await nextPeerAddress(conn, iface.name); if (!allowedIps) throw conflict('No free address for this device. Type one yourself.'); peer = readPeer(); }
 
     const existing = await rosPrintSafe(conn, '/interface wireguard peers');
     if (existing.some(p => p.public_key === publicKey)) return res.status(409).json({ error: 'A peer with this public key already exists' });
@@ -3519,6 +3546,13 @@ app.post('/api/vpn/peer/add', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
+app.get('/api/vpn/peer/next', async (req, res) => {
+  try {
+    const conn = getConnection(req.headers['x-session-id']), first = (await rosPrintSafe(conn, '/interface wireguard'))[0];
+    res.json({ address: await nextPeerAddress(conn, first && first.name) });
+  } catch (err) { sendError(res, err); }
+});
+
 // One WireGuard device, found by its public key: switched off for a while, or removed for good
 // (a lost phone). It must still be the device the user saw.
 const wireguardPeer = async (conn, publicKey) => {
@@ -3540,6 +3574,10 @@ app.post('/api/vpn/peer/remove', setupGuard(async (req, res, conn) => {
   res.json({ success: true, message: `${p.name} was removed` });
 }));
 
+async function addWireguard(conn, name, port, mtu) {
+  try { await rosRun(conn, `/interface wireguard add name="${name}" listen-port=${port} mtu=${mtu}`, 'Create interface'); }
+  catch (e) { if (/bad command name|no such command/i.test(e.message)) throw conflict('WireGuard needs RouterOS 7. This router has an older version.'); throw e; }
+}
 app.post('/api/vpn/wireguard/create', async (req, res) => {
   try {
     const sessionId = req.headers['x-session-id'];
@@ -3551,8 +3589,7 @@ app.post('/api/vpn/wireguard/create', async (req, res) => {
     if (!(port >= 1 && port <= 65535)) return res.status(400).json({ error: 'Listen port must be 1–65535' });
     if (!(m >= 1280 && m <= 1500)) return res.status(400).json({ error: 'MTU must be 1280–1500' });
     const conn = getConnection(sessionId);
-    try { await rosRun(conn, `/interface wireguard add name="${safeName}" listen-port=${port} mtu=${m}`, 'Create interface'); }
-    catch (e) { if (/bad command name|no such command/i.test(e.message)) throw conflict('WireGuard needs RouterOS 7. This router has an older version.'); throw e; }
+    await addWireguard(conn, safeName, port, m);
     const iface = (await rosPrintSafe(conn, '/interface wireguard')).find(i => i.name === safeName);
     res.json({ success: true, message: `WireGuard interface "${safeName}" created`, publicKey: iface?.public_key || '' });
   } catch (err) { sendError(res, err); }
@@ -4098,7 +4135,8 @@ async function linesBack(conn) {
   } : null;
 }
 // The exact opposite of a change (lib/opposites.js), used by the way back for risky changes and the Undo button.
-const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack });
+const wifi = createWifi({ rosPrint, rosPrintSafe, rosRun, rosGet, rosEscape, rosError, badInput, conflict, isApi: (conn) => conn instanceof RouterAPIConnection });
+const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack, wifiBack: wifi.back });
 safeUndo = createSafeUndo({
   rosPrint, rosPrintSafe, rosRun, rosEscape, conflict, badInput, opposites, canConnect, internetWorks, cutsOff, stopsInternet,
   vpnWayBack: (conn, body) => vpnBackup.wayBack(conn, body), timing: undoTiming(),
@@ -4111,7 +4149,7 @@ lifecycle.atStop(() => safeUndo.leaveAll());
 let assistant = null; // registered further down
 const checker = createImpact({
   rows: async (conn, menu, { ids = false } = {}) => { try { return await (ids ? rosPrintWithIds : rosPrint)(conn, menu); } catch (e) { if (e.fromRouter) return []; throw e; } },
-  lines: fetchWanStatus, dnsSettings, answersNames,
+  lines: fetchWanStatus, dnsSettings, answersNames, onWifi: wifi.uses,
   localMac: (ip) => { for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.address === ip && !/^(00:){5}00$/.test(n.mac)) return n.mac; return ''; },
   readScript: (conn, name) => (typeof name === 'string' && /^[\w.-]{1,64}$/.test(name) ? rosGet(conn, '/system script', { name }, 'source') : ''),
   usedThisMonth: (sessionId, mac) => { const w = monitor && monitor.of(sessionId), d = w && monitor.usageOf(w, '').devices.find(x => x.mac === normMac(mac)); return d && d.limit ? d.limit.used : d ? d.up + d.down : 0; },
@@ -4274,13 +4312,15 @@ app.post('/api/devices/schedule', setupGuard(async (req, res, conn) => {
 
 // One small answer per router, for the overview of all routers.
 app.get('/api/summary', setupGuard(async (req, res, conn, session, sessionId) => {
-  const [stats, lines, ident, devices] = await Promise.all([
+  const [stats, lines, ident, devices, hasWifi] = await Promise.all([
     fetchSystemStats(conn), fetchWanStatus(conn), conn.execute('/system identity print'), rosPrintSafe(conn, '/ip dhcp-server lease', { where: { status: 'bound' } }),
+    session.hasWifi ?? wifi.has(conn).catch(() => undefined), // does not change while somebody is logged in
   ]);
+  session.hasWifi = hasWifi;
   const w = monitor && monitor.of(sessionId), seen = w ? monitor.view(w) : null;
   res.json({
     name: (parseRouterOSKeyValue(ident)[0] || {}).name || 'MikroTik', host: session.host,
-    model: stats.model, version: stats.version, uptime: stats.uptime, cpu: stats.cpu, memory: stats.memory, devices: devices.length,
+    model: stats.model, version: stats.version, uptime: stats.uptime, cpu: stats.cpu, memory: stats.memory, devices: devices.length, wifi: !!hasWifi,
     lines: lines.map(l => { const m = seen && seen.lines.find(x => x.name === l.name); return { name: l.name, label: l.comment || l.name, up: l.status === 'up' && !(m && m.ok === false), isDefault: !!l.routeActive }; }),
   });
 }));

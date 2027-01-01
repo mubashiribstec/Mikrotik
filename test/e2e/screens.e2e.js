@@ -343,8 +343,8 @@ test('port forward: a UDP preset opens a UDP port, and one click removes it', as
     await uiLogin(page);
     await page.locator('aside nav [role="button"]').filter({ hasText: /Open a port|Port Forwards/ }).click();
     await page.getByRole('button', { name: 'Game Server' }).click();
-    await page.getByLabel(/^Internal IP/).fill('192.168.88.20');
-    await page.getByRole('button', { name: 'Create port forward' }).click();
+    await page.getByLabel('Device', { exact: true }).selectOption('?'); await page.getByLabel(/^Device/).fill('192.168.88.20'); // not in the list: typed
+    await page.getByRole('button', { name: 'Open the port' }).click();
     await page.getByText(/✓ Port forward 27015/).waitFor();
     const rule = nat().at(-1);
     assert.deepEqual([rule.protocol, rule['dst-port'], rule['to-addresses'], rule['in-interface-list']], ['udp', '27015', '192.168.88.20', 'WAN']);

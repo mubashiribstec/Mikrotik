@@ -109,3 +109,20 @@ test('Quick Setup on a line and a port that already have their address', async (
   assert.deepEqual(cfg()['/ip address'].filter(a => a.address === '192.168.88.1/24').map(a => a.interface), ['bridge']);
   assert.ok(cfg()['/ip firewall nat'].some(x => x.comment === 'xplobox-setup' && x['ipsec-policy'] === 'out,none'));
 });
+
+test('remote access with one button: the tunnel is made when missing, and every device gets a free address the router does not use', async () => {
+  const key = async () => (await ok('/api/vpn/wireguard/generate-keys', {})).publicKey, add = async (name, more) => ok('/api/vpn/peer/add', { name, publicKey: await key(), setupNetwork: true, createInterface: true, ...more });
+  cfg()['/interface wireguard'] = []; cfg()['/interface wireguard peers'] = []; cfg()['/ip address'].push({ address: '10.0.0.1/8', interface: 'ether5' }); // 10.x is in use here
+  assert.equal((await ok('/api/vpn/peer/next')).address, '172.27.77.2/32');
+  assert.equal((await j('/api/vpn/peer/add', { name: 'x', publicKey: await key() })).status, 404, 'Expert mode makes no tunnel by itself');
+  const a = await add('Phone'); assert.equal(a.peer.allowedAddress, '172.27.77.2/32'); assert.ok(a.network.every(n => n.ok), JSON.stringify(a.network)); assert.ok(cfg()['/ip address'].some(x => x.interface === 'wireguard1' && x.address === '172.27.77.1/24'));
+  assert.equal((await add('Laptop')).peer.allowedAddress, '172.27.77.3/32'); assert.equal(cfg()['/interface wireguard'].length, 1);
+  // The tunnel has its own address already: that network is used, without the router's address and without a whole office behind one peer.
+  cfg()['/ip address'].find(x => x.interface === 'wireguard1').address = '192.168.77.2/29'; cfg()['/interface wireguard peers'] = [{ interface: 'wireguard1', 'public-key': 'B'.repeat(42) + 'A=', 'allowed-address': '192.168.77.1/32,192.168.77.3/32' }];
+  assert.equal((await ok('/api/vpn/peer/next')).address, '192.168.77.4/32');
+  for (const n of [4, 5, 6]) cfg()['/interface wireguard peers'].push({ interface: 'wireguard1', 'public-key': String(n).repeat(42) + 'A=', 'allowed-address': `192.168.77.${n}/32` });
+  const full = await j('/api/vpn/peer/add', { name: 'y', publicKey: await key() }); assert.equal(full.status, 409); assert.match(full.body.error, /No free address/);
+  // MikroTik's own name of the router goes before its address, when it is switched on.
+  cfg()['/interface wireguard peers'].length = 1; ssh.answers['/ip cloud print'] = '          ddns-enabled: yes\n              dns-name: 0123456789ab.sn.mynetname.net\n                status: updated\n';
+  assert.equal((await add('Tablet')).endpointHint.name, '0123456789ab.sn.mynetname.net'); delete ssh.answers['/ip cloud print']; assert.equal((await add('TV')).endpointHint.name, undefined);
+});

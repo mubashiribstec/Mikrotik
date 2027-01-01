@@ -76,9 +76,9 @@ async function recover() {
     if (v6) await raw('/ip dhcp-client add interface=ether2 disabled=no default-route-distance=2');
   });
   if (!sid || failed.includes('Quick Setup')) throw new Error('nothing else can work without Quick Setup');
-  await step('every page answers', async () => {
+  await step('every page answers', async () => { // app-update asks GitHub, and the lab has no internet: test/unit/app-update.test.js
     const src = fs.readFileSync(path.join(__dirname, '../../server-enhanced.js'), 'utf8'), bad = [];
-    for (const p of new Set([...src.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(x => !/discover|download|access-repair|config\/compare/.test(x)))) { const r = await call(p + (p.endsWith('test-domain') ? '?domain=example.com' : p.endsWith('/qr') ? '?text=x' : '')); if (r.status !== 200) bad.push(`${p} ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`); }
+    for (const p of new Set([...src.matchAll(/^app\.get\('(\/api\/[^':]+)'/gm)].map(m => m[1]).filter(x => !/discover|download|access-repair|config\/compare|app-update/.test(x)))) { const r = await call(p + (p.endsWith('test-domain') ? '?domain=example.com' : p.endsWith('/qr') ? '?text=x' : '')); if (r.status !== 200) bad.push(`${p} ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`); }
     assert.deepEqual(bad, []);
     const d = (await ok('/api/dhcp-clients')).find(x => x.mac === MAC); assert.equal(d && d.ip, lan);
   });
@@ -329,6 +329,23 @@ async function recover() {
   await step('guest network', async () => {
     const g = await ok('/api/guest'); console.log('     free ports', JSON.stringify(g.candidates.filter(p => p.usable).map(p => p.name)).slice(0, 200)); await ok('/api/guest/apply', { port: 'ether4' });
     assert.equal((await ok('/api/guest')).enabled, true); await until('internet', () => online()); await ok('/api/guest/disable', {}); assert.equal((await ok('/api/guest')).enabled, false); assert.doesNotMatch(await raw('/export'), /xplobox-guest/);
+  });
+  // The virtual router has no radio, but on RouterOS 7 it can manage access points: the profiles are real, and so is the syntax.
+  await step('the name and password of the Wi-Fi', async () => {
+    const pass = 'Lab$word "1"; x\\y', name = 'Lab; "two" $x';
+    if (/bad command name|expected end/i.test(await raw('/interface wifi configuration print terse'))) console.log('     no menu for the newer Wi-Fi here');
+    else {
+      await raw('/interface wifi security add name=xbs authentication-types=wpa2-psk,wpa3-psk passphrase="first pass"'); await raw('/interface wifi configuration add name=xbc ssid="Lab one" security=xbs');
+      const v = await ok('/api/wifi'); assert.deepEqual(v.networks.map(n => [n.name, n.protection]), [['Lab one', 'password']]); assert.equal((await ok('/api/wifi/password', { network: 'Lab one' })).password, 'first pass');
+      await ok('/api/wifi/change', { network: 'Lab one', name, password: pass }); assert.equal((await ok('/api/wifi')).networks[0].name, name); assert.equal((await ok('/api/wifi/password', { network: name })).password, pass);
+      // What runs when the person is on this Wi-Fi: the router does it a second later, by itself.
+      await raw(require('../../lib/wifi.js').inBackground(['/interface wifi configuration set [find name="xbc"] ssid="Lab; \\"3\\" \\$x"', '/interface wifi security set [find name="xbs"] passphrase="third pass"'], mod._internals.rosEscape));
+      await until('the script of the router', async () => (await ok('/api/wifi')).networks[0].name === 'Lab; "3" $x', 10000); assert.equal((await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password, 'third pass');
+      await raw('/interface wifi configuration remove [find name=xbc]'); await raw('/interface wifi security remove [find name=xbs]');
+    }
+    if (/bad command name|expected end/i.test(await raw('/interface wireless security-profiles print terse'))) return console.log('     no menu for the older Wi-Fi here');
+    assert.equal((await raw('/interface wireless security-profiles add name=xbp mode=none')).trim(), ''); assert.equal((await raw('/interface wireless security-profiles set [find name="xbp"] mode=dynamic-keys authentication-types=wpa2-psk wpa2-pre-shared-key="Lab\\$word \\"1\\"; x"')).trim(), '');
+    assert.equal((await raw(':put [/interface wireless security-profiles get [find name=xbp] wpa2-pre-shared-key]')).trim(), 'Lab$word "1"; x'); await raw('/interface wireless security-profiles remove [find name=xbp]');
   });
   await step('safe undo: a small change, by the router', async () => {
     const before = await raw('/ip address print count-only');
