@@ -22,18 +22,21 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **Internet not working?**: one button looks at everything between your provider and your device: cable, address, internet, website names, sharing, addresses for your devices, and this device. It shows the first thing that is wrong and, where it can, a button that repairs it.
 - **One click, with a check first**: XploBox checks a change before it makes it. A safe change is made at once. If it can cut you off or stop the internet, XploBox says so in plain words and asks once. Many changes have an **Undo** button afterwards. If a change breaks something, the router takes it back by itself. [How it works](#safe-undo-details).
 - **One search box** (Ctrl+K, or the search button on a phone): type what you want ("block tiktok", "wifi password", a device's name, an error message) and go straight there.
-- **Built-in help**: about 225 short texts about problems, steps, error messages, words and commands. They are part of XploBox, so they also work without internet and before you log in.
+- **Built-in help**: about 230 short texts about problems, steps, error messages, words and commands. They are part of XploBox, so they also work without internet and before you log in.
 - **Several routers in one window**: stay logged in to all your MikroTiks and switch with one click.
 - **English and Urdu** (Urdu for the everyday screens; not yet checked by a professional translator). Choose it on the login page or in Settings.
 - **Connect by MAC address**: reach a MikroTik that has no IP address or that blocks you, like WinBox can, and get the normal login back with **Fix access**. [How it works](#connect-by-mac-address).
 - **Guest network**: turn one port into a separate network for visitors (plug a Wi-Fi access point into it). Guests get internet but can't see your devices or the router settings. Turning it off puts everything back.
 - **Wi-Fi**: change the name or the password with one button, show a QR code for phones, and see who is connected and how good the signal is.
+- **Speed limits**: give a device, a network or a port its own speed, or switch on an equal share for everybody. The limits also hold on routers with FastTrack.
+- **Login page with vouchers** (hotspot) on the guest network: make vouchers with a time, an amount of data and a speed, and print them as cards.
+- **Internet customers** (PPPoE server): speed packages, customers with a name and a password, pause and resume, and who is online.
 - **Remote access**: give your phone a name, scan the code, and reach your network from outside through an encrypted tunnel (WireGuard, RouterOS 7).
 - **Logins with limits**: give a helper a login that may only look, or only pause devices and block sites.
 - **Block sites and apps**: 9 ready-made services (YouTube, Facebook, TikTok, Netflix, Snapchat, adult sites, torrents, gambling, crypto mining) or any domain, and test whether a site is really blocked. Blocks apply to every device on the network.
 - **Updates**: see whether a newer RouterOS is available and install it, with a backup first.
 
-**Expert mode** adds everything else: interfaces, IP addresses, routes, DNS, NAT, VLANs, multi-WAN load balancing, firewall rules, bandwidth queues, hotspot/PPPoE, Wi-Fi, WireGuard/L2TP/PPTP VPN, logs, scripts, scheduler, backups and config diff, users, port forwards, access control and a RouterOS terminal.
+**Expert mode** adds everything else: interfaces, IP addresses, routes, DNS, NAT, VLANs, multi-WAN load balancing, firewall rules, WireGuard/L2TP/PPTP VPN, logs, scripts, scheduler, backups and config diff, users, port forwards, access control and a RouterOS terminal.
 
 **The AI assistant** (optional) answers questions about your router and prepares changes from a sentence like "Block TikTok on office network". It shows every command first, and nothing runs until you approve. It also knows the built-in help. You bring your own key (Google Gemini has a free tier), or use **Ollama**, which runs on your own computer, free and without an account: XploBox finds it and downloads a fitting model with one click. What is sent, what is never sent, and what it can't do: [docs/AI.md](docs/AI.md).
 

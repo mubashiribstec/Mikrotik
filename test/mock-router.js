@@ -131,7 +131,8 @@ function defaultConfig() {
     ],
     '/user active': [],
     '/queue simple': [],
-    '/system scheduler': [], '/system script': [], '/ip hotspot user': [],
+    '/system scheduler': [], '/system script': [], '/ip hotspot user': [], '/ip hotspot': [], '/ip hotspot profile': [{ name: 'default' }], '/ip hotspot user profile': [{ name: 'default', 'shared-users': '1' }], '/ip hotspot active': [], '/ip hotspot cookie': [],
+    '/interface pppoe-server server': [], '/ppp active': [],
     '/routing table': [{ name: 'main', _flags: 'D' }],
     '/tool netwatch': [],
     '/log': [

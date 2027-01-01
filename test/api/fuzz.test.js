@@ -73,6 +73,28 @@ const VALID = {
   '/api/users/set-password': { row: ['/user', { name: 'eve', group: 'read' }], as: r => ({ name: r.name, password: 'Str0ng-pass-123' }) },
   '/api/firewall/service/toggle': [{ serviceId: 'tiktok', block: true }, { serviceId: 'tiktok', block: true, blockMethod: 'comprehensive' }, { serviceId: 'tiktok', block: false }, { serviceId: 'torrents', block: true }],
   '/api/bandwidth/queue/remove': { row: ['/queue simple', { name: 'q1', target: '192.168.88.20/32' }], as: r => ({ name: r.name }) },
+  '/api/hotspot/setup': [{ row: ['/ip address', { address: '10.10.10.1/24', interface: 'guest' }], as: () => ({}) }, { row: ['/interface bridge', { name: 'guest' }], as: () => ({}) }],
+  '/api/hotspot/off': {},
+  '/api/hotspot/package': { name: 'p1', down: '5M', up: '5M', devices: 1 },
+  '/api/hotspot/package/remove': { row: ['/ip hotspot user profile', { name: 'p2' }], as: r => ({ name: r.name }) },
+  '/api/hotspot/user/set': { row: ['/ip hotspot user', { name: 'guest2', profile: 'default' }], as: r => ({ name: r.name, disabled: true }) },
+  '/api/hotspot/user/disconnect': { row: ['/ip hotspot active', { user: 'guest3', address: '10.10.10.20' }], as: r => ({ name: r.user }) },
+  '/api/hotspot/vouchers': { count: 2, package: 'default', hours: 1 },
+  '/api/hotspot/vouchers/clean': { row: ['/ip hotspot user', { name: 'v1', comment: 'xplobox-voucher x', 'limit-uptime': '1h', uptime: '1h' }], as: () => ({}) },
+  '/api/pppoe/setup': { place: 'bridge' },
+  '/api/pppoe/server': { row: ['/interface pppoe-server server', { 'service-name': 'other', interface: 'bridge' }], as: () => ({ on: false }) },
+  '/api/pppoe/remove': {},
+  '/api/pppoe/package': { row: ['/ppp profile', { name: 'xplobox-pppoe', 'local-address': '10.20.0.1', 'remote-address': 'xplobox-pppoe', comment: 'xplobox-pppoe' }], as: r => ({ name: r.name, down: '5M', up: '5M' }) },
+  '/api/pppoe/package/remove': { row: ['/ppp profile', { name: 'p4', comment: 'xplobox-pppoe' }], as: r => ({ name: r.name }) },
+  '/api/pppoe/customer/add': { name: 'c1', password: 'secret 1', package: 'default' },
+  '/api/pppoe/customer/set': { row: ['/ppp secret', { name: 'c2', service: 'pppoe', profile: 'default' }], as: r => ({ name: r.name, password: 'secret 2' }) },
+  '/api/pppoe/customer/pause': { row: ['/ppp secret', { name: 'c3', service: 'pppoe' }], as: r => ({ name: r.name, disabled: true }) },
+  '/api/pppoe/customer/remove': { row: ['/ppp secret', { name: 'c4', service: 'pppoe' }], as: r => ({ name: r.name }) },
+  '/api/pppoe/customer/disconnect': { row: ['/ppp active', { name: 'c5', service: 'pppoe' }], as: r => ({ name: r.name }) },
+  '/api/bandwidth/queue/set': { row: ['/queue simple', { name: 'q2', target: '192.168.88.21/32' }], as: r => ({ name: r.name, target: '192.168.88.21', down: '10M', up: '5M' }) },
+  '/api/bandwidth/queue/toggle': { row: ['/queue simple', { name: 'q3', target: '192.168.88.22/32' }], as: r => ({ name: r.name, disabled: true }) },
+  '/api/bandwidth/repair': { row: ['/queue simple', { name: 'q4', target: '192.168.88.23/32', 'max-limit': '1M/1M' }], as: () => ({}) },
+  '/api/bandwidth/fair': { down: 100, up: 20 },
   '/api/vpn/peer/add': { name: 'Phone', allowedIps: '10.0.0.2/32', publicKey: KEY, setupNetwork: true },
   '/api/vpn/peer/toggle': { row: ['/interface wireguard peers', { interface: 'wg1', 'public-key': 'B'.repeat(42) + 'A=', 'allowed-address': '10.0.0.9/32' }], as: r => ({ publicKey: r['public-key'], enabled: false }) },
   '/api/vpn/peer/remove': { row: ['/interface wireguard peers', { interface: 'wg1', 'public-key': 'C'.repeat(42) + 'A=', 'allowed-address': '10.0.0.8/32' }], as: r => ({ publicKey: r['public-key'] }) },
@@ -207,7 +229,7 @@ test('12: no field of any changing route can break out of its place in a command
 // The same change must have the same effect whether XploBox is logged in over SSH or over the API.
 test('SSH and API logins change the router in the same way', async () => {
   const SSH_ONLY = new Set(['/api/backup/restore', '/api/scripts/execute', '/api/config/snapshot', '/api/network/ping', '/api/network/traceroute']);
-  const RANDOM = /,?"_flags":"A?s"|"(?:public-key|password|ipsec-secret|_password|private-key|_content)":"[^"]*"|\d{4}-?\d\d-?\d\d[-T]?\d{0,6}/g;
+  const RANDOM = /,?"_flags":"A?s"|"name":"[2-9a-hjkmnp-z]{8}"|xplobox-voucher[^"]*|"(?:public-key|password|ipsec-secret|_password|private-key|_content)":"[^"]*"|\d{4}-?\d\d-?\d\d[-T]?\d{0,6}/g;
   const api = await startMockApi({ router });
   const r0 = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ host: '127.0.0.1', apiPort: api.port, connectionType: 'api', username: 'admin', password: 'test' }) }).then(r => r.json());
   const clean = structuredClone(router.config);

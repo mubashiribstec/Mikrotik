@@ -66,6 +66,15 @@ Status codes on every row: 428 with the risks when the request has `X-Check: 1` 
 | `POST /api/users/set-password` | name → name, password → secret (8+) | own account: every login of XploBox with it keeps working |
 | `POST /api/bandwidth/queue/add` | name → name, target → cidr/name list, down/up → rate, priority → oneOf, burst/pcq → bool | max-limit in RouterOS order (upload/download) |
 | `POST /api/bandwidth/queue/remove` | name → name | existence check |
+| `POST /api/bandwidth/queue/set`, `/queue/toggle` | id + name, then as for add; disabled → bool | id+name check; not a limit the router made by itself; put back when the FastTrack exception fails |
+| `POST /api/bandwidth/repair`, `/fair` | – ; on → bool, down/up → rate | exceptions only for limits that exist |
+| `POST /api/pppoe/setup`, `/server`, `/remove` | place → one of the offered ports; on → bool | never an internet port; firewall rules tagged `xplobox-pppoe`; removed again when a step fails |
+| `POST /api/pppoe/package`, `/package/remove` | name → text, down/up → rate | only packages made here; not one in use |
+| `POST /api/pppoe/customer/add`, `/set`, `/pause`, `/remove`, `/disconnect` | name → text, password → secret, package → existing, note → text | id+name check; an open connection ends when it must |
+| `POST /api/hotspot/setup`, `/off` | – | only on the guest network, tagged `xplobox-hotspot` |
+| `POST /api/hotspot/package`, `/package/remove` | name → text, down/up → rate, devices → int | not the standard profile; not one in use |
+| `POST /api/hotspot/vouchers`, `/vouchers/clean` | count → 1–100, hours, data → numbers, package → existing | codes from `crypto`, never in a log |
+| `POST /api/hotspot/user/set`, `/user/disconnect` | id + name, disabled → bool | id+name check |
 | `POST /api/vpn/pptp/user/add`, `/l2tp/user/add` | name → text, password → secret (8+), profile → name | |
 | `POST /api/vpn/ppp-secret/remove` | name (≤64, escaped) | existence check; also ends the connection that is open now |
 | `POST /api/dhcp/reserve` | mac → mac, ip → ipv4 | lease must exist |

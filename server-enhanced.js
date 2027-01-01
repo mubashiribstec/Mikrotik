@@ -30,6 +30,9 @@ const { registerAssistant } = require('./lib/ai-assistant.js');
 const { createInternetLines } = require('./lib/internet-lines.js');
 const { createVpnBackup } = require('./lib/vpn-backup.js');
 const { createWifi } = require('./lib/wifi.js');
+const { createQueues } = require('./lib/queues.js');
+const { createPppoe } = require('./lib/pppoe.js');
+const { createHotspot, TAG: HOTSPOT_TAG } = require('./lib/hotspot.js');
 const { covers, overlaps, officePolicies, officeNets, natProblems } = require('./lib/ipsec.js');
 const { rosNumber, pingTotals, pingCmd, connectionRegex, hostOf } = require('./lib/ros-text.js');
 const { openConsole, localLinks } = require('./lib/mac-telnet.js');
@@ -2478,6 +2481,35 @@ app.post('/api/hotspot/user/remove', setupGuard(async (req, res, conn) => {
   res.json({ success: true });
 }));
 
+// Login page, packages and vouchers: lib/hotspot.js
+app.get('/api/hotspot/view', setupGuard(async (req, res, conn) => { res.json(await hotspot.view(conn)); }));
+app.post('/api/hotspot/setup', setupGuard(async (req, res, conn) => { res.json(await hotspot.setup(conn)); }));
+app.post('/api/hotspot/off', setupGuard(async (req, res, conn) => { res.json(await hotspot.off(conn)); }));
+app.post('/api/hotspot/package', setupGuard(async (req, res, conn) => {
+  const { id, name, down, up, devices } = req.body; res.json(await hotspot.savePackage(conn, { id: id && V.id(id), name, down, up, devices }));
+}));
+app.post('/api/hotspot/package/remove', setupGuard(async (req, res, conn) => { const { id, name } = req.body; res.json(await hotspot.removePackage(conn, { id: V.id(id), name })); }));
+app.post('/api/hotspot/user/set', setupGuard(async (req, res, conn) => {
+  const { id, name, password, package: pack, note, disabled } = req.body; res.json(await hotspot.setUser(conn, { id: V.id(id), name, password, package: pack, note, disabled }));
+}));
+app.post('/api/hotspot/user/disconnect', setupGuard(async (req, res, conn) => { res.json(await hotspot.disconnect(conn, { name: req.body.name })); }));
+app.post('/api/hotspot/vouchers', setupGuard(async (req, res, conn) => { const { count, package: pack, hours, gb } = req.body; res.json(await hotspot.vouchers(conn, { count, package: pack, hours, gb })); }));
+app.post('/api/hotspot/vouchers/clean', setupGuard(async (req, res, conn) => { res.json(await hotspot.clean(conn, { batch: typeof req.body.batch === 'string' ? req.body.batch : '' })); }));
+
+// ========== PPPOE SERVER: lib/pppoe.js ==========
+
+app.get('/api/pppoe', setupGuard(async (req, res, conn) => { res.json(await pppoe.view(conn)); }));
+app.post('/api/pppoe/setup', setupGuard(async (req, res, conn) => { res.json(await pppoe.setup(conn, { place: String(req.body.place ?? '') })); }));
+app.post('/api/pppoe/server', setupGuard(async (req, res, conn) => { res.json(await pppoe.server(conn, { id: V.id(req.body.id), on: V.bool(req.body.on) })); }));
+app.post('/api/pppoe/remove', setupGuard(async (req, res, conn) => { res.json(await pppoe.remove(conn)); }));
+app.post('/api/pppoe/package', setupGuard(async (req, res, conn) => { const { id, name, down, up } = req.body; res.json(await pppoe.savePackage(conn, { id: id && V.id(id), name, down, up })); }));
+app.post('/api/pppoe/package/remove', setupGuard(async (req, res, conn) => { const { id, name } = req.body; res.json(await pppoe.removePackage(conn, { id: V.id(id), name })); }));
+app.post('/api/pppoe/customer/add', setupGuard(async (req, res, conn) => { const { name, password, package: pack, note } = req.body; res.json(await pppoe.addCustomer(conn, { name, password, package: pack, note })); }));
+app.post('/api/pppoe/customer/set', setupGuard(async (req, res, conn) => { const { id, name, password, package: pack, note } = req.body; res.json(await pppoe.setCustomer(conn, { id: V.id(id), name, password, package: pack, note })); }));
+app.post('/api/pppoe/customer/pause', setupGuard(async (req, res, conn) => { const { id, name, disabled } = req.body; res.json(await pppoe.pause(conn, { id: V.id(id), name, disabled: V.bool(disabled) })); }));
+app.post('/api/pppoe/customer/remove', setupGuard(async (req, res, conn) => { const { id, name } = req.body; res.json(await pppoe.removeCustomer(conn, { id: V.id(id), name })); }));
+app.post('/api/pppoe/customer/disconnect', setupGuard(async (req, res, conn) => { res.json(await pppoe.disconnect(conn, { name: req.body.name })); }));
+
 // ========== SCRIPT EXECUTION ==========
 
 const scriptExecutions = new Map();
@@ -3399,45 +3431,34 @@ app.get('/api/firewall/test-domain', async (req, res) => {
 
 // ========== BANDWIDTH — QUEUE MANAGEMENT ==========
 
-// RouterOS rate "10M" / "512k" / "1G" / "2000000" → bits per second
-function rateToBits(r) {
-  const m = /^(\d+(?:\.\d+)?)([kKMG]?)$/.exec(String(r).trim());
-  if (!m) return null;
-  return Math.round(parseFloat(m[1]) * ({ '': 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9 })[m[2]]);
-}
-const bitsToRate = (b) => b >= 1e9 && b % 1e9 === 0 ? `${b / 1e9}G` : b >= 1e6 && b % 1e6 === 0 ? `${b / 1e6}M` : b >= 1e3 && b % 1e3 === 0 ? `${b / 1e3}k` : String(b);
-
-// Simple queue. Note RouterOS order is upload/download (target's upload first).
-// pcq: share the limit fairly between the devices in `target` (pcq-*-default types exist
-// on RouterOS 6 and 7). burst: allow 2× the limit for short bursts.
+// Speed limits, and what keeps them out of FastTrack: lib/queues.js.
+app.get('/api/bandwidth/limits', setupGuard(async (req, res, conn) => { res.json(await queues.view(conn)); }));
 app.post('/api/bandwidth/queue/add', setupGuard(async (req, res, conn) => {
-  const { name, target, down = '10M', up = '10M', priority, burst, pcq } = req.body;
-  const n = V.name(name, 'Queue name');
-  const targets = String(target ?? '').split(',').map(t => t.trim()).filter(Boolean);
-  if (!targets.length || targets.length > 20) throw badInput('Target: 1 to 20 IP addresses, networks or interfaces');
-  const tgt = targets.map(t => (/^[\d./]+$/.test(t) ? V.cidr(t, 'Target') : V.name(t, 'Target interface'))).join(',');
-  if (String(down).includes('/') || String(up).includes('/')) throw badInput('Give download and upload limits separately, like 10M');
-  const dn = V.rate(down, 'Download limit'); const upr = V.rate(up, 'Upload limit');
-  const dBits = rateToBits(dn); const uBits = rateToBits(upr);
-  if (!dBits || !uBits) throw badInput('Limits must be greater than 0');
-  const prio = ({ high: 3, normal: 5, low: 7 })[priority || 'normal'];
-  if (!prio) throw badInput('Priority must be high, normal or low');
-  let cmd = `/queue simple add name="${n}" target=${tgt} max-limit=${upr}/${dn} priority=${prio}/${prio}`;
-  if (V.bool(burst)) {
-    cmd += ` burst-limit=${bitsToRate(uBits * 2)}/${bitsToRate(dBits * 2)} burst-threshold=${bitsToRate(Math.round(uBits * 3 / 4))}/${bitsToRate(Math.round(dBits * 3 / 4))} burst-time=8s/8s`;
-  }
-  if (V.bool(pcq)) cmd += ' queue=pcq-upload-default/pcq-download-default';
-  await rosRun(conn, cmd, 'Add queue');
-  res.json({ success: true, message: `Queue "${n}" created` });
+  const { name, target, down, up, priority, burst, pcq } = req.body;
+  res.json(await queues.add(conn, { name, target, down: down ?? '10M', up: up ?? '10M', priority, burst, pcq }));
 }));
-
+app.post('/api/bandwidth/queue/set', setupGuard(async (req, res, conn) => {
+  const { id, name, target, down, up, priority, burst, pcq } = req.body;
+  res.json(await queues.change(conn, { id: V.id(id), name: String(name ?? ''), target, down, up, priority, burst, pcq }));
+}));
+app.post('/api/bandwidth/queue/toggle', setupGuard(async (req, res, conn) => {
+  const { id, name, disabled } = req.body;
+  res.json(await queues.toggle(conn, { id: V.id(id), name: String(name ?? ''), disabled }));
+}));
 app.post('/api/bandwidth/queue/remove', setupGuard(async (req, res, conn) => {
-  const n = V.name(req.body.name, 'Queue name');
-  const count = await conn.execute(`:put [:len [/queue simple find name="${n}"]]`);
-  if (!(parseInt(count, 10) > 0)) throw conflict(`Queue "${n}" no longer exists. Reload the list.`);
-  await rosRun(conn, `/queue simple remove [find name="${n}"]`, 'Remove queue');
-  res.json({ success: true, message: `Queue "${n}" removed` });
+  const { id, name } = req.body; if (typeof name !== 'string' || !name || name.length > 128) throw badInput('Queue name required');
+  res.json(await queues.remove(conn, { id: id === undefined ? undefined : V.id(id), name }));
 }));
+// For limits made in WinBox, or before FastTrack was switched on.
+app.post('/api/bandwidth/repair', setupGuard(async (req, res, conn) => { await queues.sync(conn); res.json({ success: true, message: 'All limits hold now' }); }));
+app.post('/api/bandwidth/fair', setupGuard(async (req, res, conn) => { res.json(await queues.fair(conn, { down: req.body.down, up: req.body.up, ...await homeNets(conn) })); }));
+
+// The networks at home, and the internet line when there is exactly one.
+async function homeNets(conn) {
+  const [wan, addrs] = await Promise.all([fetchWanStatus(conn), printRows(conn, '/ip address')]), lines = new Set(wan.map(w => w.interface || w.name));
+  const nets = addrs.filter(a => !truthy(a.disabled) && !truthy(a.dynamic) && !lines.has(a.interface)).map(a => parseCidr(a.address)).filter(c => c && c.prefix < 31).map(c => `${intToIp(c.net)}/${c.prefix}`);
+  return { nets: [...new Set(nets)], line: lines.size === 1 ? [...lines][0] : '' };
+}
 
 // ========== VPN — WIREGUARD ==========
 
@@ -4178,7 +4199,10 @@ async function linesBack(conn) {
 // The exact opposite of a change (lib/opposites.js), used by the way back for risky changes and the Undo button.
 const wifi = createWifi({ rosPrint, rosPrintSafe, rosRun, rosGet, rosEscape, rosError, badInput, conflict,
   apiRun: (conn, cmd, words) => (conn instanceof RouterAPIConnection ? changeLog.watch(cmd, async () => { await conn.send(words); return ''; }) : conn.execute(cmd)) });
-const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack, wifiBack: wifi.back });
+const queues = createQueues({ rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosById, rosEscape, V, badInput, conflict, toCount, hotspotNets: (conn) => hotspot.nets(conn) });
+const pppoe = createPppoe({ rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosGet, rosEscape, placeBefore, parseCidr, intToIp, V, badInput, conflict, queues, lineNames: async (conn) => [...(await fetchWanStatus(conn)).flatMap(w => [w.name, w.interface]), ...(await rosPrintSafe(conn, '/interface pppoe-client')).map(c => c.interface)].filter(Boolean) });
+const hotspot = createHotspot({ rosPrint, rosPrintSafe, rosPrintWithIds, rosRun, rosGet, rosEscape, parseCidr, V, badInput, conflict, toCount, queues });
+const opposites = createOpposites({ queueUndo: queues.undo, pppoeUndo: pppoe.undo, hotspotUndo: hotspot.undo, rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack, wifiBack: wifi.back });
 safeUndo = createSafeUndo({
   rosPrint, rosPrintSafe, rosRun, rosEscape, conflict, badInput, opposites, canConnect, internetWorks, cutsOff, stopsInternet,
   vpnWayBack: (conn, body) => vpnBackup.wayBack(conn, body), timing: undoTiming(),
@@ -6144,7 +6168,9 @@ app.post('/api/guest/preview', setupGuard(async (req, res, conn) => {
 
 async function removeGuest(conn, det) {
   const B = GUEST_BRIDGE, T = GUEST_TAG;
+  const spot = (await rosPrintSafe(conn, '/ip hotspot')).some(h => h.name === HOTSPOT_TAG);
   const cmds = [
+    ...(spot ? [{ cmd: `/ip hotspot remove [find name="${HOTSPOT_TAG}"]` }, { cmd: `/ip hotspot profile remove [find name="${HOTSPOT_TAG}"]` }] : []),
     { cmd: `/ip firewall filter remove [find comment="${T}"]` },
     { cmd: '/ip dhcp-server remove [find name="guest-dhcp"]' },
     { cmd: `/ip dhcp-server network remove [find comment="${T}"]` },

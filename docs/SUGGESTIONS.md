@@ -57,6 +57,8 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B35 | **A weekly summary by Telegram**: how often each line failed, who used most, what changed on the router | More messages; off by default | Medium / low |
 | B36 | **Report the hanging MAC service to MikroTik** (RouterOS 7.16.2 and 7.25.3: after some hundred logins by MAC address in a few minutes, its `telnet` process takes the whole processor and answers nobody until a restart; SSH and WinBox by IP go on). `test/chr/maclogin.js` shows it | Needs your MikroTik account | Low / trivial |
 | B37 | **Your own certificate authority**: put one certificate on each phone once, and the warning is gone for good, also after a new certificate | One more secret key on the computer | Low / medium |
+| B38 | **Bills for internet customers**: a date until which each customer paid, a reminder, and an automatic pause | Needs your word on how you want to bill | High for providers / medium |
+| B39 | **RADIUS** (one list of customers for several routers) | Needs a RADIUS server | Medium / high |
 
 ## C. Items stopped with evidence (rule 5)
 

@@ -181,6 +181,16 @@ Not tested: a real Ollama and a real AI service.
 
 Not tested: real Wi-Fi, a phone from outside, and the fixed name of MikroTik's cloud.
 
+## Round 11: speed limits, internet customers, login page, 2.9.0 (1 Jan 2027)
+
+| Tried | Found |
+|---|---|
+| A speed limit on a router with FastTrack | **It did nothing.** FastTrack goes around queues, and the old screen said so only in a help text. Limited traffic is kept out of FastTrack now |
+| The first version of that, on a router whose own internet line is PPPoE | It would have slowed the whole internet line. Exceptions are made for the addresses of the customers now |
+| Who can read a voucher code | It stood readable in the list of commands, because a voucher's name and password are the same text. Hidden in both places now, also in Undo |
+| An AI plan with a speed limit | The plan showed one command and would have sent two; the guard stopped it. The plan shows all commands now |
+| Which ports are offered for customers | The port below a PPPoE internet line was among them. It is left out now |
+
 ## What this audit can't show
 
 No MikroTik hardware (only MikroTik's virtual router), no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).

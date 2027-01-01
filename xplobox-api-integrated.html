@@ -146,6 +146,16 @@
       .xb-main button, header button { min-height: 30px; min-width: 30px; } /* big enough for a finger */
       input, select, textarea { font-size: 16px !important; } /* stop iOS zooming into fields */
     }
+  
+    .xb-print { display: none; }
+    @media print {
+      body:has(> .xb-print) > *:not(.xb-print) { display: none !important; }
+      html:has(.xb-print), body:has(> .xb-print) { height: auto; overflow: visible; background: #fff; }
+      .xb-print { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; font-family: 'Inter', Arial, sans-serif; color: #000; }
+      .xb-voucher { border: 1px dashed #777; border-radius: 3mm; padding: 4mm; display: flex; flex-direction: column; gap: 1.5mm; break-inside: avoid; font-size: 9pt; }
+      .xb-voucher code { font-size: 16pt; font-weight: 700; letter-spacing: 1px; }
+      .xb-voucher small { font-size: 7pt; line-height: 1.35; }
+    }
   </style>
   <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
@@ -678,10 +688,6 @@ const API = {
     return this.call(sessionId, '/api/firewall');
   },
 
-  async getBandwidth(sessionId) {
-    return this.call(sessionId, '/api/bandwidth');
-  },
-
   async getDhcpClients(sessionId) {
     return this.call(sessionId, '/api/dhcp-clients');
   },
@@ -752,20 +758,6 @@ const API = {
     return this.call(sessionId, '/api/firewall/block-domain', {
       method: 'POST',
       body: JSON.stringify({ domain, method }),
-    });
-  },
-
-  async addBandwidthQueue(sessionId, name, target, down, up, priority, burst, pcq) {
-    return this.call(sessionId, '/api/bandwidth/queue/add', {
-      method: 'POST',
-      body: JSON.stringify({ name, target, down, up, priority, burst, pcq }),
-    });
-  },
-
-  async removeBandwidthQueue(sessionId, name) {
-    return this.call(sessionId, '/api/bandwidth/queue/remove', {
-      method: 'POST',
-      body: JSON.stringify({ name }),
     });
   },
 
@@ -1097,22 +1089,6 @@ const API = {
     return this.call(sessionId, '/api/access/unblock-ip', { method: 'POST', body: JSON.stringify({ id: row.id, address: row.address }) });
   },
 
-  // Hotspot
-  async getHotspot(sessionId) {
-    return this.call(sessionId, '/api/hotspot');
-  },
-
-  async getHotspotUsers(sessionId) {
-    return this.call(sessionId, '/api/hotspot/users');
-  },
-
-  async addHotspotUser(sessionId, username, password, profile, comment) {
-    return this.call(sessionId, '/api/hotspot/user/add', {
-      method: 'POST',
-      body: JSON.stringify({ username, password, profile, comment }),
-    });
-  },
-
   async removeHotspotUser(sessionId, user) {
     return this.call(sessionId, '/api/hotspot/user/remove', {
       method: 'POST',
@@ -1412,7 +1388,8 @@ const NAV_ITEMS = [
   { group: 'Devices', label: 'Bandwidth',         page: 'Bandwidth',    sub: 'simple queue · pcq',    icon: 'M1 12l3-6 3 3 3-6 3 3 2-4', simple: ['Speed limits', 'per device'] },
   { group: 'Devices', label: 'Guest Network',     page: 'Guest',        sub: 'isolated port · dhcp',  icon: 'M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1 14s0-4.5 5-4.5 5 4.5 5 4.5M12.5 5v4M10.5 7h4', simple: ['Guest network', 'internet for visitors'] },
   { group: 'Devices', label: 'Wi-Fi',             page: 'Wireless',     sub: 'name · password · signal', wifiOnly: true, simple: ['Wi-Fi', 'name and password'],      icon: 'M8 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM5 10a4 4 0 0 1 6 0M3 7.5a6.5 6.5 0 0 1 10 0M1 5a9 9 0 0 1 14 0' },
-  { group: 'Devices', label: 'Hotspot / PPPoE',   page: 'Hotspot',      sub: 'users · profiles',      icon: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14c0-3 2.7-6 6-6s6 3 6 6' },
+  { group: 'Devices', label: 'Hotspot',           page: 'Hotspot',      sub: 'login page · vouchers', icon: 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 14c0-3 2.7-6 6-6s6 3 6 6', simple: ['Login page', 'vouchers for visitors'] },
+  { group: 'Devices', label: 'PPPoE',             page: 'Pppoe',        sub: 'server · customers · packages', icon: 'M2 13V7l4-4 4 4v6M10 13V9h4v4M1 13h14M5 13v-3h2v3', simple: ['Internet customers', 'name · speed · pause'] },
   { group: 'Protection', label: 'Firewall',          page: 'Firewall',     sub: 'rules · L7 · NAT',      icon: 'M8 1L3 4v4c0 3.5 2.2 6.7 5 7.4C10.8 14.7 13 11.5 13 8V4z', simple: ['Block websites', 'parental controls'] },
   { group: 'Protection', label: 'Port Forwards',     page: 'PortForward',  sub: 'dstnat · wizard',       icon: 'M2 8h12M10 4l4 4-4 4M5 4v8', simple: ['Open a port', 'games · cameras · servers'] },
   { group: 'Protection', label: 'VPN',               page: 'VPN',          sub: 'wg · l2tp · ovpn',     icon: 'M8 1l2 3h3l-2 2.5 1 3L8 8 4 9.5l1-3L3 4h3z', simple: ['Remote access', 'reach home from anywhere'] },
@@ -3483,139 +3460,289 @@ const FirewallScreen = ({ sessionId }) => {
   );
 };
 
-const BW_DOWN_PRESETS = ['5M','10M','30M','100M'];
-const BW_UP_PRESETS   = ['2M','5M','10M','20M'];
-const BW_PRIO_OPTS    = ['low','normal','high'];
-
-const BandwidthScreen = ({ sessionId }) => {
-  const [queues, setQueues]     = React.useState([]);
-  const [loading, setLoading]   = React.useState(true);
-  const [showPanel, setShowPanel] = React.useState(false);
-  const devices = useDevices(sessionId);
-  const [qName, setQName]       = React.useState('');
-  const [qTarget, setQTarget]   = React.useState('');
-  const [qDown, setQDown]       = React.useState('10M');
-  const [qUp, setQUp]           = React.useState('5M');
-  const [qPrio, setQPrio]       = React.useState('normal');
-  const [qBurst, setQBurst]     = React.useState(false);
-  const [qPcq, setQPcq]         = React.useState(false);
-  const [addMsg, setAddMsg]     = React.useState('');
-
-  React.useEffect(() => {
-    if (!sessionId) return;
-    const fetch = async () => {
-      try { const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('queues', e); }
-      setLoading(false);
-    };
-    fetch();
-    return every(5000, fetch);
-  }, [sessionId]);
-
-  const handleAdd = async () => {
-    if (!qTarget.trim() || (!simpleNames && !qName.trim())) { setAddMsg(simpleNames ? 'Choose a device' : 'Name and target required'); return; }
-    setAddMsg('Saving…');
-    try {
-      const result = await API.addBandwidthQueue(sessionId, qName.trim() || qTarget.trim(), qTarget.trim(), qDown, qUp, qPrio, qBurst, qPcq);
-      setAddMsg('✓ ' + result.message);
-      setQName(''); setQTarget(''); setShowPanel(false);
-      // Refresh queue list
-      try { const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.loadError('queues', e); }
-    } catch (e) { setAddMsg('✗ ' + e.message); }
-    setTimeout(() => setAddMsg(keepError), 3000);
-  };
-
-
-  if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
-
+// ========== SPEED LIMITS, PPPOE CUSTOMERS, LOGIN PAGE ==========
+// One list for these three screens: [title, width, cell]. On a phone each row becomes a card.
+const AGrid = ({ cols, rows, empty, keyOf = r => r.id || r.name, dim = () => false }) => {
+  const grid = { display: 'grid', gridTemplateColumns: cols.map(c => c[1]).join(' '), gap: 8, alignItems: 'center', padding: '10px 16px' };
   return (
-    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      {/* top bar */}
-      <AHead page="Bandwidth" sub={<>{queues.length} queues · /queue simple</>} plain="How fast one device or the whole network may be." right={<ABtn kind="primary" onClick={() => { setShowPanel(true); setAddMsg(''); }}>{simpleNames ? 'New limit' : 'New queue'}</ABtn>} />
-
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '0 20px 20px' }}>
-        {/* table */}
-        <div style={TABLE_BOX}>
-          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1.2fr) minmax(120px, 1fr) 90px 90px 90px 90px 90px 80px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
-            <span>Name</span><span>{simpleNames ? 'Device' : 'Target'}</span><span>Download</span><span>Upload</span><span>Priority</span><span>Received</span><span>Sent</span><span></span>
-          </div>
-          <div style={{ flex: '0 1 auto', overflow: 'auto' }}>
-            {queues.length === 0 ? (
-              <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>{simpleNames ? 'No speed limits yet' : 'No queues configured'}</div>
-            ) : queues.map((q, i) => {
-              const fmtB = (b) => { if (!b) return '—'; if (b>=1e9) return (b/1e9).toFixed(1)+'G'; if (b>=1e6) return (b/1e6).toFixed(0)+'M'; return (b/1e3).toFixed(0)+'K'; };
-              return (
-                <ARow labels={['Name', simpleNames ? 'Device' : 'Target', 'Download', 'Upload', 'Priority', 'Received', 'Sent', '']} key={i} style={{
-                  display: 'grid', gridTemplateColumns: 'minmax(120px, 1.2fr) minmax(120px, 1fr) 90px 90px 90px 90px 90px 80px',
-                  padding: '11px 16px', borderBottom: i < queues.length - 1 ? `1px solid ${A.border}` : 'none',
-                  background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
-                }}>
-                  <span style={{ fontSize: 12, fontWeight: 500, color: A.text }}>{q.name}</span>
-                  <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{q.target || '—'}</span>
-                  <span style={{ fontSize: 11, fontFamily: A.mono, color: A.goodText }}>↓{q.down || '—'}</span>
-                  <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accentText }}>↑{q.up || '—'}</span>
-                  <APill tone={q.priority === 'high' ? 'accent' : q.priority === 'low' ? 'dim' : 'good'}>{q.priority || 'normal'}</APill>
-                  <span style={{ fontSize: 11, fontFamily: A.mono, color: A.goodText }}>{fmtB(q.rxBytes)}</span>
-                  <span style={{ fontSize: 11, fontFamily: A.mono, color: A.accentText }}>{fmtB(q.txBytes)}</span>
-                  <button onClick={async () => {
-                    try { await API.removeBandwidthQueue(sessionId, q.name); const d = await API.getBandwidth(sessionId); setQueues(Array.isArray(d) ? d : []); } catch (e) { UI.toast(e.message, 'bad'); }
-                  }} style={{ background: 'rgba(239,68,68,0.15)', color: 'var(--bad-text)', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 11 }}>Remove</button>
-                </ARow>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* new queue panel */}
-        {showPanel && (
-          <div style={{ width: 272, flexShrink: 0, marginLeft: 12, overflow: 'auto' }}>
-            <ACard pad={16}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>{simpleNames ? 'New limit' : 'New queue'}</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <DevicePick devices={devices} label={simpleNames ? 'Device' : 'Target'} sub={simpleNames ? undefined : 'ip · network · interface'} value={qTarget} onChange={(ip, name) => { setQTarget(ip); if (name) setQName(name); }} />
-                <ALabeledField label="Name" sub="any label" value={qName} onChange={e => setQName(e.target.value)} />
-
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Download <span style={{ color: A.textFaint }}>Mbit/s</span></div>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    {BW_DOWN_PRESETS.map(p => (
-                      <button key={p} onClick={() => setQDown(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qDown === p ? A.accent : A.border}`, background: qDown === p ? A.accentSoft : 'transparent', color: qDown === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Upload <span style={{ color: A.textFaint }}>Mbit/s</span></div>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    {BW_UP_PRESETS.map(p => (
-                      <button key={p} onClick={() => setQUp(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qUp === p ? A.accent : A.border}`, background: qUp === p ? A.accentSoft : 'transparent', color: qUp === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>
-                    ))}
-                  </div>
-                </div>
-
-                {!simpleNames && <><div>
-                  <div style={{ fontSize: 11, fontWeight: 500, color: A.text, marginBottom: 7 }}>Priority</div>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    {BW_PRIO_OPTS.map(p => (
-                      <button key={p} onClick={() => setQPrio(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${qPrio === p ? A.accent : A.border}`, background: qPrio === p ? A.accentSoft : 'transparent', color: qPrio === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.ui, fontSize: 11, cursor: 'pointer' }}>{p}</button>
-                    ))}
-                  </div>
-                </div>
-
-                <AToggleRow label="Burst" sub="2× for 10s · burst-limit · burst-time" on={qBurst} onChange={setQBurst} />
-                <AToggleRow label="Per-client equal share (PCQ)" sub="auto-divide between active devices" on={qPcq} onChange={setQPcq} /></>}
-
-                {addMsg && <div style={{ fontSize: 11, color: msgTone(addMsg) }}>{addMsg}</div>}
-
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <ABtn kind="secondary" onClick={() => setShowPanel(false)}>Cancel</ABtn>
-                  <ABtn kind="primary" onClick={handleAdd} full>{simpleNames ? 'Set the limit' : 'Add queue'}</ABtn>
-                </div>
-              </div>
-            </ACard>
-          </div>
-        )}
-      </div>
+    <div style={{ ...TABLE_BOX, alignSelf: 'stretch', flex: 'none', maxHeight: 'none' }}>
+      {rows.length > 0 && <div className="xb-head" style={{ ...grid, borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{cols.map((c, i) => <span key={i}>{c[0]}</span>)}</div>}
+      {rows.length === 0 ? <div style={{ padding: 28, textAlign: 'center', color: A.textFaint, fontSize: 12.5, lineHeight: 1.5 }}>{empty}</div> : rows.map((r, i) => (
+        <ARow key={keyOf(r) || i} labels={cols.map(c => c[0])} style={{ ...grid, borderBottom: i < rows.length - 1 ? `1px solid ${A.border}` : 'none', opacity: dim(r) ? 0.65 : 1 }}>
+          {cols.map((c, k) => <span key={k} style={{ fontSize: 12, color: k ? A.textDim : A.text, fontWeight: k ? 400 : 500, minWidth: 0, overflowWrap: 'anywhere', ...c[3] }}>{c[2](r)}</span>)}
+        </ARow>
+      ))}
     </div>
+  );
+};
+const Small = ({ children, bad, ...rest }) => <ABtn kind={bad ? 'danger' : 'secondary'} {...rest} style={{ padding: '4px 9px', fontSize: 11.5 }}>{children}</ABtn>;
+const RowButtons = ({ children }) => <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{children}</span>;
+const SpeedField = ({ label, value, onChange, presets }) => (
+  <div>
+    <ALabeledField label={label} sub={simpleNames ? undefined : '10M · 512k'} value={value} onChange={e => onChange(e.target.value)} mono placeholder="10M" />
+    <div role="group" aria-label={label} style={{ display: 'flex', gap: 5, marginTop: 6 }}>
+      {presets.map(p => <button key={p} type="button" aria-pressed={value === p} onClick={() => onChange(p)} style={{ flex: 1, padding: '6px 0', borderRadius: 7, border: `1px solid ${value === p ? A.accent : A.border}`, background: value === p ? A.accentSoft : 'transparent', color: value === p ? 'var(--accent-text)' : A.textDim, fontFamily: A.mono, fontSize: 11, cursor: 'pointer' }}>{p}</button>)}
+    </div>
+  </div>
+);
+const Fields = ({ children }) => <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{children}</div>;
+const FormError = ({ children }) => (children ? <div role="alert" style={{ fontSize: 12, color: A.badText, lineHeight: 1.45 }}>{children}</div> : null);
+const PasswordField = ({ value, onChange, sub }) => (
+  <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+    <div style={{ flex: 1 }}><ALabeledField label="Password" sub={sub} value={value} onChange={e => onChange(e.target.value)} mono autoComplete="off" /></div>
+    <ABtn kind="secondary" type="button" onClick={() => onChange(genPassword())}>Auto</ABtn>
+  </div>
+);
+const Screen = ({ head, children }) => <div style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>{head}<div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: `4px ${useIsMobile() ? 16 : 20}px 24px` }}>{children}</div></div>;
+const speedText = (down, up) => (Number(String(down).replace(/\D/g, '')) ? `↓ ${down} · ↑ ${up}` : 'no limit');
+
+// Asks the router again and again; `act` sends a change, tells the result and asks at once.
+const useLive = (sessionId, path, what, ms = 6000) => {
+  const [data, setData] = React.useState(null), [error, setError] = React.useState(''), [busy, setBusy] = React.useState(false), last = React.useRef(null);
+  const load = React.useCallback(async () => {
+    try { const d = await API.call(sessionId, path); if (d && typeof d === 'object') d.at = Date.now(); setData(old => { last.current = old; return d; }); setError(''); } catch (e) { setError(e.message); UI.loadError(what, e); }
+  }, [sessionId, path, what]);
+  React.useEffect(() => { if (!sessionId) return undefined; load(); return every(ms, load); }, [sessionId, load, ms]);
+  const send = async (url, body) => {
+    setBusy(true);
+    try { const r = await API.call(sessionId, url, { method: 'POST', body: JSON.stringify(body || {}) }); UI.toast(r.warning || r.message, r.warning || r.partly ? 'warn' : 'good'); await load(); return r; } finally { setBusy(false); }
+  };
+  const act = (url, body) => send(url, body).catch(e => { if (e.message !== CANCELLED) UI.toast(e.message, 'bad'); return null; });
+  return { data, last: last.current, error, busy, send, act, load };
+};
+// A form in a small window. `save` throws when the router refuses; the text then stays.
+const FormModal = ({ title, sub, start, okLabel = 'Save', busy, save, onClose, children }) => {
+  const [v, setV] = React.useState(start), [err, setErr] = React.useState(''), set = (k) => (x) => setV(o => ({ ...o, [k]: x && x.target ? x.target.value : x }));
+  return (
+    <AModal title={title} sub={sub} onClose={onClose} onSubmit={async () => { setErr(''); try { await save(v); onClose(); } catch (e) { if (e.message !== CANCELLED) setErr(e.message); } }}
+      footer={<><ABtn kind="secondary" type="button" onClick={onClose}>Cancel</ABtn><ASubmit disabled={busy}>{busy ? 'Saving…' : okLabel}</ASubmit></>}>
+      <Fields>{children(v, set, setV)}<FormError>{err}</FormError></Fields>
+    </AModal>
+  );
+};
+const Waiting = ({ live, page }) => <Screen head={<AHead page={page} />}>{live.error ? <AAlert>{live.error}</AAlert> : <ASkeleton height={180} />}</Screen>;
+
+const BW_DOWN_PRESETS = ['5M', '10M', '30M', '100M'];
+const BW_UP_PRESETS   = ['2M', '5M', '10M', '20M'];
+const BandwidthScreen = ({ sessionId }) => {
+  const live = useLive(sessionId, '/api/bandwidth/limits', 'speed limits', 5000), devices = useDevices(sessionId);
+  const [form, setForm] = React.useState(null), [fair, setFair] = React.useState(false), d = live.data;
+  if (!d) return <Waiting live={live} page="Bandwidth" />;
+  const fairQ = d.queues.find(q => q.fair), rows = d.queues.filter(q => !q.fair), nameOf = (t) => { const x = devices.find(v => `${v.ip}/32` === t || v.ip === t); return x && x.hostname; };
+  // The speed now: what passed since the last look.
+  const speed = (q, k) => { const o = live.last && live.last.queues.find(x => (x.id ? x.id === q.id : x.name === q.name)), s = o ? (d.at - live.last.at) / 1000 : 0, b = o ? q[k] - o[k] : -1; return s > 0 && b >= 0 ? `${((b * 8) / s / 1e6).toFixed(1)}` : '—'; };
+  const edit = (q) => setForm({ id: q.id, name: q.name, target: q.target.replace(/\/32$/, ''), down: q.down, up: q.up, priority: q.priority, burst: q.burst, pcq: q.share });
+  return (
+    <Screen head={<AHead page="Bandwidth" sub={<>{rows.length} queues · /queue simple</>} plain="How fast one device or the whole network may be." right={<ABtn kind="primary" onClick={() => setForm({ name: '', target: '', down: '10M', up: '5M', priority: 'normal', burst: false, pcq: false })}>{simpleNames ? 'New limit' : 'New queue'}</ABtn>} />}>
+      {d.escapes && <AAlert tone="warning" title="Some limits do not hold">
+        <div style={{ marginBottom: 8 }}>The router has a fast lane (FastTrack) that goes around all speed limits. XploBox can keep only the limited devices out of it. All others stay fast.</div>
+        <ABtn kind="primary" disabled={live.busy} onClick={() => live.act('/api/bandwidth/repair')}>Make the limits hold</ABtn>
+      </AAlert>}
+      <ACard pad={16} style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 260px' }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>Equal share for everybody <APill tone={fairQ && !fairQ.disabled ? 'good' : 'dim'}>{fairQ && !fairQ.disabled ? 'On' : 'Off'}</APill></div>
+          <div style={{ fontSize: 12, color: A.textDim, lineHeight: 1.5, marginTop: 4 }}>When the internet is full, nobody can take it all. One big download no longer slows down the others.</div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {fairQ && <ABtn kind="secondary" disabled={live.busy} onClick={() => live.act('/api/bandwidth/fair', {})}>Switch off</ABtn>}
+          <ABtn kind={fairQ ? 'secondary' : 'primary'} disabled={live.busy} onClick={() => setFair(true)}>{fairQ ? 'Change' : 'Switch on'}</ABtn>
+        </div>
+      </ACard>
+      <AGrid rows={rows} empty={simpleNames ? 'No speed limits yet. Every device is as fast as it can be.' : 'No queues configured'} dim={q => q.disabled} cols={[
+        ['Name', 'minmax(120px, 1.2fr)', q => <>{q.name}{q.parent && !simpleNames && <span style={{ color: A.textFaint, fontWeight: 400 }}> in {q.parent}</span>}</>],
+        [simpleNames ? 'Device' : 'Target', 'minmax(120px, 1.2fr)', q => q.target.split(',').map(t => nameOf(t) || t.replace(/\/32$/, '')).join(', ') || '—'],
+        ['Limit', 'minmax(130px, 1fr)', q => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{speedText(q.down, q.up)}</span>],
+        ['Now (Mbit/s)', '120px', q => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>↓ {speed(q, 'downBytes')} · ↑ {speed(q, 'upBytes')}</span>],
+        ['Used', '120px', q => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{fmtBytes(q.downBytes + q.upBytes)}</span>],
+        ['Status', '110px', q => (q.dynamic ? <APill>from a package</APill> : <APill tone={q.disabled ? 'warn' : 'good'}>{q.disabled ? 'Paused' : 'On'}</APill>)],
+        ['', '200px', q => (q.dynamic ? null : <RowButtons>
+          <Small onClick={() => edit(q)} aria-label={`Change ${q.name}`}>Change</Small>
+          <Small disabled={live.busy} onClick={() => live.act('/api/bandwidth/queue/toggle', { id: q.id, name: q.name, disabled: !q.disabled })}>{q.disabled ? 'Resume' : 'Pause'}</Small>
+          <Small bad disabled={live.busy} onClick={() => live.act('/api/bandwidth/queue/remove', { id: q.id, name: q.name })}>Remove</Small>
+        </RowButtons>)],
+      ]} />
+      {form && <FormModal title={form.id ? 'Change the limit' : simpleNames ? 'New limit' : 'New queue'} start={form} busy={live.busy} okLabel={form.id ? 'Save' : simpleNames ? 'Set the limit' : 'Add queue'} onClose={() => setForm(null)}
+        save={async v => { if (!v.target.trim()) throw new Error(simpleNames ? 'Choose a device' : 'Give a target'); await live.send(form.id ? '/api/bandwidth/queue/set' : '/api/bandwidth/queue/add', { ...v, name: v.name.trim() || v.target.trim() }); }}>
+        {(v, set, setV) => <>
+          <DevicePick devices={devices} label={simpleNames ? 'Device' : 'Target'} sub={simpleNames ? undefined : 'ip · network · interface'} value={v.target} onChange={(ip, name) => setV(o => ({ ...o, target: ip, name: !form.id && name ? name : o.name }))} />
+          {!form.id && <ALabeledField label="Name" sub="any label" value={v.name} onChange={set('name')} />}
+          <SpeedField label="Download" value={v.down} onChange={set('down')} presets={BW_DOWN_PRESETS} />
+          <SpeedField label="Upload" value={v.up} onChange={set('up')} presets={BW_UP_PRESETS} />
+          {!simpleNames && <>
+            <APick label="Priority" value={v.priority} onChange={set('priority')}>{[['high', 'High'], ['normal', 'Normal'], ['low', 'Low']].map(([k, t]) => <option key={k} value={k}>{t}</option>)}</APick>
+            <AToggleRow label="Burst" sub="double speed for some seconds" on={v.burst} onChange={set('burst')} />
+            <AToggleRow label="Share equally inside this limit (PCQ)" sub="for a network: every device gets the same part" on={v.pcq} onChange={set('pcq')} />
+          </>}
+        </>}
+      </FormModal>}
+      {fair && <FormModal title="Equal share for everybody" sub="Look at your contract or make a speed test. XploBox uses 95 % of it, so the sharing happens here and not at your provider." start={{ down: '', up: '' }} okLabel="Switch on" busy={live.busy} onClose={() => setFair(false)} save={v => live.send('/api/bandwidth/fair', { down: Number(v.down), up: Number(v.up) })}>
+        {(v, set) => <>
+          <ALabeledField label="Download of your internet" sub="Mbit/s" type="number" min="1" value={v.down} onChange={set('down')} placeholder="100" required />
+          <ALabeledField label="Upload of your internet" sub="Mbit/s" type="number" min="1" value={v.up} onChange={set('up')} placeholder="20" required />
+        </>}
+      </FormModal>}
+    </Screen>
+  );
+};
+
+const PackageForm = ({ pack, hotspot, busy, save, onClose }) => (
+  <FormModal title={pack ? 'Change the package' : 'New package'} start={pack ? { name: pack.name, down: pack.down || '10M', up: pack.up || '5M', devices: pack.devices || 1 } : { name: '', down: '10M', up: '5M', devices: 1 }} busy={busy} okLabel={pack ? 'Save' : 'Add package'} onClose={onClose} save={v => save({ ...v, id: pack && pack.id, devices: hotspot ? Number(v.devices) : undefined })}>
+    {(v, set) => <>
+      {!pack && <ALabeledField label="Name" sub="letters, digits, - and _" value={v.name} onChange={set('name')} placeholder="10M" required />}
+      <SpeedField label="Download" value={v.down} onChange={set('down')} presets={BW_DOWN_PRESETS} />
+      <SpeedField label="Upload" value={v.up} onChange={set('up')} presets={BW_UP_PRESETS} />
+      {hotspot && <ALabeledField label="Devices at the same time" type="number" min="1" max="100" value={v.devices} onChange={set('devices')} required />}
+    </>}
+  </FormModal>
+);
+const Packages = ({ list, busy, count, onEdit, onAdd, onRemove, canRemove, extra }) => (
+  <ACard pad={16}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}><div style={{ fontSize: 13.5, fontWeight: 600, flex: 1 }}>Packages</div><Small onClick={onAdd}>New package</Small></div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 10 }}>
+      {list.map(p => (
+        <div key={p.id || p.name} style={{ border: `1px solid ${A.border}`, borderRadius: 10, padding: 12 }}>
+          <div translate="no" style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{p.name === 'xplobox-pppoe' ? 'No limit' : p.name}</div>
+          <div style={{ fontSize: 12, color: A.textDim, margin: '4px 0 8px', lineHeight: 1.5 }}>{(p.down || p.name !== 'xplobox-pppoe') && <><span translate={p.down ? 'no' : undefined} style={{ fontFamily: A.mono, fontSize: 11.5 }}>{speedText(p.down, p.up)}</span><br /></>}{count(p)}{extra && extra(p)}</div>
+          {p.name !== 'default' && p.name !== 'xplobox-pppoe' && <div style={{ display: 'flex', gap: 6 }}><Small onClick={() => onEdit(p)} aria-label={`Change ${p.name}`}>Change</Small>{canRemove(p) && <Small bad disabled={busy} onClick={() => onRemove(p)}>Remove</Small>}</div>}
+        </div>
+      ))}
+    </div>
+  </ACard>
+);
+const packName = (n) => (n === 'xplobox-pppoe' ? 'No limit' : n);
+const FilterRow = ({ filter, setFilter, options, find, setFind, label }) => (
+  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+    <ATabs label="Show" options={options} value={filter} onChange={setFilter} />
+    <input type="search" aria-label={label} placeholder={label} value={find} onChange={e => setFind(e.target.value)} style={{ flex: '1 1 160px', maxWidth: 280, padding: '8px 11px', background: A.surface, border: `1px solid ${A.borderStrong}`, borderRadius: 8, fontSize: 12.5, color: A.text, outline: 'none' }} />
+  </div>
+);
+
+const PppoeScreen = ({ sessionId }) => {
+  const live = useLive(sessionId, '/api/pppoe', 'PPPoE'), [form, setForm] = React.useState(null), [pack, setPack] = React.useState(null), [place, setPlace] = React.useState(''), [filter, setFilter] = React.useState('all'), [find, setFind] = React.useState(''), d = live.data;
+  if (!d) return <Waiting live={live} page="Pppoe" />;
+  const own = d.servers.find(s => s.own), on = d.customers.filter(c => c.online).length, has = d.servers.length > 0, q = find.trim().toLowerCase();
+  const list = d.customers.filter(c => (filter === 'all' || (filter === 'online' ? c.online : filter === 'paused' ? c.disabled : !c.online && !c.disabled)) && (!q || [c.name, c.note, c.package, c.address, c.online && c.online.address].some(x => String(x || '').toLowerCase().includes(q))));
+  const packs = d.packages.filter(p => p.name !== 'default' || p.customers > 0 || !own), first = (packs.find(p => p.down) || packs[0] || {}).name || 'default';
+  return (
+    <Screen head={<AHead page="Pppoe" sub="/interface pppoe-server · /ppp secret" plain="Sell or share internet: every customer has a name, a password and a speed." right={has && <ABtn kind="primary" onClick={() => setForm({ name: '', password: genPassword(), package: first, note: '' })}>New customer</ABtn>} />}>
+      {!d.possible && <AAlert tone="warning">This router has no PPPoE server.</AAlert>}
+      {d.possible && !has && <ACard pad={18}>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>Set up the PPPoE server</div>
+        <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.55, margin: '6px 0 14px', maxWidth: 640 }}>Choose the port where your customers are. They get addresses, internet and nothing else: not your own devices and not the login of this router. Your network goes on as before.</div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div style={{ flex: '0 1 260px' }}><APick label="Port of the customers" value={place} onChange={setPlace}><option value="">Choose…</option>{d.places.map(p => <option key={p.name} value={p.name}>{p.name}{p.type === 'bridge' ? ' (bridge)' : ''}{p.up ? '' : ' (no cable)'}</option>)}</APick></div>
+          <ABtn kind="primary" disabled={!place || live.busy || !d.net} onClick={() => live.act('/api/pppoe/setup', { place })}>{live.busy ? 'Setting up…' : 'Set it up'}</ABtn>
+        </div>
+        {!d.shares && <div style={{ fontSize: 12, color: A.warnText, marginTop: 10 }}>This router does not share its internet yet. Run Quick Setup first.</div>}
+      </ACard>}
+      {has && <>
+        {d.servers.map(s => <ACard key={s.id || s.name} pad={14} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 240px', fontSize: 13 }}><b>PPPoE server</b> <APill tone={s.on ? 'good' : 'warn'}>{s.on ? 'On' : 'Off'}</APill><div style={{ fontSize: 12, color: A.textDim, marginTop: 3 }}>on <span translate="no">{s.interface}</span> · {on} online of {d.customers.length}</div></div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <ABtn kind="secondary" disabled={live.busy} onClick={() => live.act('/api/pppoe/server', { id: s.id, on: !s.on })}>{s.on ? 'Switch off' : 'Switch on'}</ABtn>
+            {s.own && <ABtn kind="danger" disabled={live.busy} onClick={() => live.act('/api/pppoe/remove')}>Remove server</ABtn>}
+          </div>
+        </ACard>)}
+        <FilterRow filter={filter} setFilter={setFilter} find={find} setFind={setFind} label="Find a customer" options={[['all', 'All'], ['online', 'Online now'], ['off', 'Offline'], ['paused', 'Paused']]} />
+        <AGrid rows={list} dim={c => c.disabled} empty={d.customers.length ? 'No customer fits' : 'No customers yet. Add the first one, and give the name and password to the customer. They go into the router at their home.'} cols={[
+          ['Customer', 'minmax(130px, 1.3fr)', c => <><span translate="no">{c.name}</span>{c.note && <span translate="no" style={{ display: 'block', fontWeight: 400, fontSize: 11, color: A.textFaint }}>{c.note}</span>}</>],
+          ['Package', 'minmax(90px, 1fr)', c => <span translate="no">{packName(c.package)}</span>],
+          ['Status', '100px', c => <APill tone={c.disabled ? 'warn' : c.online ? 'good' : 'dim'}>{c.disabled ? 'Paused' : c.online ? 'Online' : 'Offline'}</APill>],
+          ['Address', '120px', c => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{c.online ? c.online.address : c.address || '—'}</span>],
+          ['Connected for', '110px', c => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{c.online ? c.online.uptime : '—'}</span>],
+          ['', '310px', c => <RowButtons>
+            {c.online && <Small disabled={live.busy} onClick={() => live.act('/api/pppoe/customer/disconnect', { name: c.name })}>Disconnect</Small>}
+            <Small onClick={() => setForm({ id: c.id, name: c.name, password: '', package: c.package, note: c.note })} aria-label={`Change ${c.name}`}>Change</Small>
+            <Small disabled={live.busy} onClick={() => live.act('/api/pppoe/customer/pause', { id: c.id, name: c.name, disabled: !c.disabled })}>{c.disabled ? 'Resume' : 'Pause'}</Small>
+            <Small bad disabled={live.busy} onClick={() => live.act('/api/pppoe/customer/remove', { id: c.id, name: c.name })}>Remove</Small>
+          </RowButtons>],
+        ]} />
+        <Packages list={packs} busy={live.busy} count={p => `${p.customers} customers`} canRemove={p => p.own && !p.customers} onAdd={() => setPack({})} onEdit={setPack} onRemove={p => live.act('/api/pppoe/package/remove', { id: p.id, name: p.name })} />
+      </>}
+      {form && <FormModal title={form.id ? form.name : 'New customer'} start={form} busy={live.busy} okLabel={form.id ? 'Save' : 'Add customer'} onClose={() => setForm(null)} save={v => live.send(form.id ? '/api/pppoe/customer/set' : '/api/pppoe/customer/add', { ...v, password: v.password || undefined })}>
+        {(v, set) => <>
+          {!form.id && <ALabeledField label="Name" sub="for the login" value={v.name} onChange={set('name')} required />}
+          <PasswordField value={v.password} onChange={set('password')} sub={form.id ? 'empty: stays as it is' : undefined} />
+          <APick label="Package" value={v.package} onChange={set('package')}>{d.packages.filter(p => packs.includes(p) || p.name === v.package).map(p => <option key={p.name} value={p.name}>{packName(p.name)}{p.down ? ` (${speedText(p.down, p.up)})` : ''}</option>)}</APick>
+          <ALabeledField label="Note" sub="address, phone number" value={v.note} onChange={set('note')} />
+        </>}
+      </FormModal>}
+      {pack && <PackageForm pack={pack.id ? pack : null} busy={live.busy} onClose={() => setPack(null)} save={v => live.send('/api/pppoe/package', { id: v.id, name: v.name, down: v.down, up: v.up })} />}
+    </Screen>
+  );
+};
+
+// Data of a voucher, counted as it was typed: 2 GB stays 2 GB.
+const dataText = (n) => (n >= 1e9 ? `${Math.round(n / 1e8) / 10} GB` : `${Math.round(n / 1e6)} MB`);
+const hoursText = (s) => (s >= 86400 && s % 86400 === 0 ? (s === 86400 ? '1 day' : `${s / 86400} days`) : s >= 3600 ? (s === 3600 ? '1 hour' : `${Math.round(s / 360) / 10} hours`) : `${Math.round(s / 60)} minutes`);
+// Small cards to cut out. Only the printer sees them (.xb-print in the styles).
+const VoucherSheet = ({ users, login }) => ReactDOM.createPortal(
+  <div className="xb-print">{users.map(u => (
+    <div key={u.name} className="xb-voucher"><b>Internet</b><code translate="no">{u.name}</code><span>{[u.time ? hoursText(u.time) : '', u.data ? dataText(u.data) : ''].filter(Boolean).join(' · ')}</span><small>Open any page, or <span translate="no">{login.replace(/^http:\/\//, '')}</span>, and type the code as name and as password.</small></div>
+  ))}</div>, document.body);
+
+const HotspotScreen = ({ sessionId, onNavigate }) => {
+  const live = useLive(sessionId, '/api/hotspot/view', 'hotspot', 8000), [form, setForm] = React.useState(null), [pack, setPack] = React.useState(null), [make, setMake] = React.useState(false), [print, setPrint] = React.useState(null), [filter, setFilter] = React.useState('all'), [find, setFind] = React.useState(''), d = live.data;
+  React.useEffect(() => { if (!print) return undefined; const t = setTimeout(() => { window.print(); setPrint(null); }, 150); return () => clearTimeout(t); }, [print]);
+  if (!d) return <Waiting live={live} page="Hotspot" />;
+  const q = find.trim().toLowerCase(), on = d.spots.some(s => s.on), over = d.users.filter(u => u.voucher && u.over), batches = [...new Set(d.users.filter(u => u.voucher).map(u => u.batch))].sort().reverse(), best = (d.packages.find(p => p.down) || d.packages[0] || {}).name || 'default';
+  const list = d.users.filter(u => (filter === 'all' || (filter === 'online' ? u.online.length : filter === 'vouchers' ? u.voucher : !u.voucher)) && (!q || [u.name, u.note, u.package].some(x => String(x || '').toLowerCase().includes(q))));
+  const left = (u) => [u.time ? `${hoursText(Math.max(0, u.time - u.used))} left` : '', u.data ? `${u.data > u.usedData ? dataText(u.data - u.usedData) : '0 B'} left` : ''].filter(Boolean).join(' · ') || (u.usedData ? `${dataText(u.usedData)} used` : 'no end');
+  return (
+    <Screen head={<AHead page="Hotspot" sub={<>{d.users.length} users · {d.users.filter(u => u.online.length).length} online · /ip hotspot</>} plain="A login page for visitors, with vouchers. For a shop, a hotel or a café." right={d.possible && <>
+      <ABtn kind="secondary" onClick={() => setForm({ username: '', password: '', package: best, note: '' })}>New user</ABtn><ABtn kind="primary" onClick={() => setMake(true)}>Make vouchers</ABtn></>} />}>
+      {!d.possible && <AAlert tone="warning">This router has no hotspot. It can be missing in its software.</AAlert>}
+      {d.possible && d.spots.map(s => <ACard key={s.id || s.name} pad={14} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 240px', fontSize: 13 }}><b>Login page</b> <APill tone={s.on ? 'good' : 'warn'}>{s.on ? 'On' : 'Off'}</APill><div style={{ fontSize: 12, color: A.textDim, marginTop: 3 }}>{s.own ? 'on the guest network' : <>on <span translate="no">{s.interface}</span>, made outside XploBox</>}</div></div>
+        {s.own && <ABtn kind="secondary" disabled={live.busy} onClick={() => live.act('/api/hotspot/off')}>Switch off</ABtn>}
+      </ACard>)}
+      {d.possible && !d.spots.length && <ACard pad={18}>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>Switch on the login page</div>
+        <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.55, margin: '6px 0 14px', maxWidth: 640 }}>{d.guest ? 'Visitors in the guest network see a login page first and need a voucher. Your own devices are not touched.' : 'The login page runs on the guest network, apart from your own devices, so you can never lock yourself out. Switch on the guest network first.'}</div>
+        {d.guest ? <ABtn kind="primary" disabled={live.busy} onClick={() => live.act('/api/hotspot/setup')}>{live.busy ? 'Setting up…' : 'Switch on'}</ABtn> : <ABtn kind="primary" onClick={() => onNavigate('Guest')}>Open Guest network</ABtn>}
+      </ACard>}
+      {d.possible && <>
+        <FilterRow filter={filter} setFilter={setFilter} find={find} setFind={setFind} label="Find a login" options={[['all', 'All'], ['online', 'Online now'], ['vouchers', 'Vouchers'], ['users', 'Users']]} />
+        {batches.length > 0 && filter !== 'users' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Small onClick={() => setPrint(d.users.filter(u => u.voucher && u.batch === batches[0] && !u.over))}>Print the newest vouchers</Small>
+          <Small onClick={() => setPrint(d.users.filter(u => u.voucher && !u.over && !u.used))}>Print all unused</Small>
+          {over.length > 0 && <Small bad disabled={live.busy} onClick={() => live.act('/api/hotspot/vouchers/clean')}>Remove {over.length} used up</Small>}
+        </div>}
+        <AGrid rows={list} dim={u => u.disabled || u.over} empty={d.users.length ? 'No login fits' : on ? 'No logins yet. Make some vouchers.' : 'No logins yet.'} cols={[
+          ['Login', 'minmax(120px, 1.2fr)', u => <><span translate="no" style={u.voucher ? { fontFamily: A.mono } : undefined}>{u.name}</span>{(u.note || u.voucher) && <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: A.textFaint }}>{u.voucher ? 'Voucher' : u.note}</span>}</>],
+          ['Package', 'minmax(90px, 1fr)', u => <span translate="no">{u.package}</span>],
+          ['Left', 'minmax(130px, 1fr)', u => left(u)],
+          ['Status', '100px', u => <APill tone={u.disabled || u.over ? 'warn' : u.online.length ? 'good' : 'dim'}>{u.disabled ? 'Paused' : u.over ? 'Used up' : u.online.length ? 'Online' : u.used ? 'Offline' : 'Unused'}</APill>],
+          ['Address', '120px', u => <span translate="no" style={{ fontFamily: A.mono, fontSize: 11.5 }}>{u.online.map(o => o.address).join(', ') || '—'}</span>],
+          ['', '310px', u => <RowButtons>
+            {u.online.length > 0 && <Small disabled={live.busy} onClick={() => live.act('/api/hotspot/user/disconnect', { name: u.name })}>Disconnect</Small>}
+            {!u.voucher && <Small onClick={() => setForm({ id: u.id, username: u.name, password: '', package: u.package, note: u.note })} aria-label={`Change ${u.name}`}>Change</Small>}
+            <Small disabled={live.busy} onClick={() => live.act('/api/hotspot/user/set', { id: u.id, name: u.name, disabled: !u.disabled })}>{u.disabled ? 'Resume' : 'Pause'}</Small>
+            <Small bad disabled={live.busy} onClick={() => live.act('/api/hotspot/user/remove', { id: u.id, name: u.name, type: 'hotspot' })}>Remove</Small>
+          </RowButtons>],
+        ]} />
+        <Packages list={d.packages} busy={live.busy} count={p => `${p.users} logins`} extra={p => ` · ${p.devices ? (p.devices === 1 ? '1 device' : `${p.devices} devices`) : 'any number of devices'}`} canRemove={p => !p.users && !p.standard} onAdd={() => setPack({})} onEdit={setPack} onRemove={p => live.act('/api/hotspot/package/remove', { id: p.id, name: p.name })} />
+      </>}
+      {form && <FormModal title={form.id ? form.username : 'New user'} start={form} busy={live.busy} okLabel={form.id ? 'Save' : 'Create'} onClose={() => setForm(null)}
+        save={async v => { if (!form.id && !(v.username.trim() && v.password)) throw new Error('Username and password required'); await (form.id ? live.send('/api/hotspot/user/set', { id: form.id, name: form.username, password: v.password || undefined, package: v.package, note: v.note }) : live.send('/api/hotspot/user/add', { username: v.username.trim(), password: v.password, profile: v.package, comment: v.note })); }}>
+        {(v, set) => <>
+          {!form.id && <ALabeledField label="Username" value={v.username} onChange={set('username')} mono />}
+          <PasswordField value={v.password} onChange={set('password')} sub={form.id ? 'empty: stays as it is' : undefined} />
+          <APick label="Package" value={v.package} onChange={set('package')}>{d.packages.map(p => <option key={p.name} value={p.name}>{p.name}{p.down ? ` (${speedText(p.down, p.up)})` : ''}</option>)}</APick>
+          <ALabeledField label="Note" value={v.note} onChange={set('note')} />
+        </>}
+      </FormModal>}
+      {make && <FormModal title="Make vouchers" sub="Each voucher is a code. The time counts only while the visitor is online." start={{ count: 10, package: best, hours: '24', gb: '' }} busy={live.busy} okLabel="Make vouchers" onClose={() => setMake(false)} save={v => live.send('/api/hotspot/vouchers', { count: Number(v.count), package: v.package, hours: Number(v.hours) || undefined, gb: Number(v.gb) || undefined })}>
+        {(v, set) => <>
+          <ALabeledField label="How many?" type="number" min="1" max="100" value={v.count} onChange={set('count')} required />
+          <APick label="Package" value={v.package} onChange={set('package')}>{d.packages.map(p => <option key={p.name} value={p.name}>{p.name}{p.down ? ` (${speedText(p.down, p.up)})` : ''}</option>)}</APick>
+          <ALabeledField label="Time" sub="hours" type="number" min="0" step="0.5" value={v.hours} onChange={set('hours')} />
+          <ALabeledField label="Data" sub="GB, empty: no limit" type="number" min="0" step="0.1" value={v.gb} onChange={set('gb')} />
+        </>}
+      </FormModal>}
+      {pack && <PackageForm hotspot pack={pack.id ? pack : null} busy={live.busy} onClose={() => setPack(null)} save={v => live.send('/api/hotspot/package', { id: v.id, name: v.name, down: v.down, up: v.up, devices: v.devices })} />}
+      {print && <VoucherSheet users={print} login={d.login} />}
+    </Screen>
   );
 };
 
@@ -3846,173 +3973,6 @@ const GuestScreen = ({ sessionId }) => {
 };
 
 const genPassword = () => randomPassword(10);
-
-const HotspotScreen = ({ sessionId }) => {
-  const [hotspot, setHotspot]     = React.useState(null);
-  const [users, setUsers]         = React.useState([]);
-  const [loading, setLoading]     = React.useState(true);
-  const [activeTab, setActiveTab] = React.useState('all');
-  const [showPanel, setShowPanel] = React.useState(false);
-  const [newUser, setNewUser]     = React.useState('');
-  const [newPass, setNewPass]     = React.useState('');
-  const [newPlan, setNewPlan]     = React.useState('default');
-  const [formMsg, setFormMsg]     = React.useState('');
-  const [profiles, setProfiles]   = React.useState(['default']);
-
-  const loadUsers = React.useCallback(async () => {
-    try {
-      const [hs, us] = await Promise.allSettled([
-        API.getHotspot(sessionId),
-        API.getHotspotUsers(sessionId),
-      ]);
-      if (hs.status === 'fulfilled') {
-        setHotspot(hs.value);
-        if (Array.isArray(hs.value?.profiles) && hs.value.profiles.length > 0) {
-          setProfiles(hs.value.profiles);
-        }
-      } else UI.loadError('hotspot', hs.reason);
-      if (us.status === 'fulfilled') setUsers(Array.isArray(us.value) ? us.value : []);
-      else UI.loadError('hotspot users', us.reason);
-    } catch (e) { UI.loadError('hotspot', e); }
-    setLoading(false);
-  }, [sessionId]);
-
-  React.useEffect(() => {
-    if (!sessionId) return;
-    loadUsers();
-    return every(8000, loadUsers);
-  }, [sessionId, loadUsers]);
-
-  const handleRemove = async (user) => {
-    try {
-      await API.call(sessionId, '/api/hotspot/user/remove', {
-        method: 'POST',
-        body: JSON.stringify({ id: user.id, name: user.name, type: user.type || 'hotspot' }),
-      });
-      await loadUsers();
-    } catch (e) { UI.toast(e.message, 'bad'); }
-  };
-
-  const handleCreate = async () => {
-    if (!newUser.trim() || !newPass.trim()) { setFormMsg('Username and password required'); return; }
-    setFormMsg('Creating…');
-    try {
-      await API.addHotspotUser(sessionId, newUser.trim(), newPass, newPlan, '');
-      setNewUser(''); setNewPass(''); setNewPlan('default');
-      setShowPanel(false);
-      await loadUsers();
-    } catch (e) { setFormMsg('✗ ' + e.message); }
-  };
-
-  const isOnline = (u) => !!(u.address || u.uptime); // only a connected user has these
-  const TABS = [
-    { id: 'all',     label: 'All' },
-    { id: 'pppoe',   label: 'PPPoE & VPN' },
-    { id: 'hotspot', label: 'Hotspot' },
-    { id: 'online',  label: 'Online now' },
-    { id: 'disabled',label: 'Disabled' },
-  ];
-
-  const filtered = users.filter(u => {
-    if (activeTab === 'all') return true;
-    if (activeTab === 'pppoe')    return u.type === 'pppoe';
-    if (activeTab === 'hotspot')  return u.type !== 'pppoe';
-    if (activeTab === 'online')   return isOnline(u);
-    if (activeTab === 'disabled') return u.disabled;
-    return true;
-  });
-
-  const COL = { time: { fontSize: 11, fontFamily: A.mono, color: A.textDim }, name: { fontSize: 12, fontWeight: 500, color: A.text, fontFamily: A.mono } };
-
-  if (loading) return <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><ASkeleton /></div>;
-
-  return (
-    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      {/* top bar */}
-      <AHead page="Hotspot" style={{ paddingBottom: 2 }} sub={<>{users.length} users · {users.filter(isOnline).length} online</>} right={<>
-          <APill tone={hotspot?.enabled ? 'good' : 'dim'}>{hotspot?.enabled ? 'Hotspot on' : 'Hotspot off'}</APill>
-          <ABtn kind="primary" onClick={() => { setShowPanel(true); setFormMsg(''); }}>New user</ABtn>
-        </>} />
-
-      {/* tabs */}
-      <div style={{ display: 'flex', gap: 2, padding: '12px 20px 0', flexShrink: 0 }}>
-        {TABS.map(tab => (
-          <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
-            padding: '6px 14px', borderRadius: 7, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 500,
-            background: activeTab === tab.id ? A.accentSoft : 'transparent',
-            color: activeTab === tab.id ? 'var(--accent-text)' : A.textDim,
-            transition: 'all 0.15s',
-          }}>{tab.label}</button>
-        ))}
-      </div>
-
-      {/* table + new-user panel */}
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 0, padding: '12px 20px 20px' }}>
-        {/* table */}
-        <div style={TABLE_BOX}>
-          {/* header */}
-          <div className="xb-head" style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) 80px 100px 120px 90px 90px 80px 74px', padding: '9px 16px', borderBottom: `1px solid ${A.border}`, fontSize: 10.5, color: A.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', flexShrink: 0 }}>
-            <span>Username</span><span>Type</span><span>Plan</span><span>IP Address</span><span>Uptime</span><span>Data used</span><span>Status</span><span></span>
-          </div>
-          {/* rows */}
-          <div style={{ flex: '0 1 auto', overflow: 'auto' }}>
-            {filtered.length === 0 ? (
-              <div style={{ padding: 32, textAlign: 'center', color: A.textFaint, fontSize: 12 }}>No users in this filter</div>
-            ) : filtered.map((u, i) => (
-              <ARow labels={['Username', 'Type', 'Plan', 'IP Address', 'Uptime', 'Data used', 'Status', '']} key={u.id || i} style={{
-                display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) 80px 100px 120px 90px 90px 80px 74px',
-                padding: '10px 16px', borderBottom: i < filtered.length - 1 ? `1px solid ${A.border}` : 'none',
-                background: i % 2 === 1 ? 'rgba(var(--ink),0.015)' : 'transparent', alignItems: 'center',
-              }}>
-                <span style={COL.name}>{u.name || u.username || '—'}</span>
-                <APill tone={u.type === 'pppoe' ? 'accent' : 'dim'}>{u.service || u.type || 'hotspot'}</APill>
-                <span style={{ fontSize: 11, color: A.textDim }}>{u.profile || 'default'}</span>
-                <span style={{ fontSize: 11, fontFamily: A.mono, color: A.textDim }}>{u.address || '—'}</span>
-                <span style={COL.time}>{u.uptime || '—'}</span>
-                <span style={COL.time}>{u.bytesIn ? `${(u.bytesIn/1e6).toFixed(1)} MB` : '—'}</span>
-                <APill tone={isOnline(u) ? 'good' : u.disabled ? 'warn' : 'dim'}>{isOnline(u) ? 'Online' : u.disabled ? 'Disabled' : 'Offline'}</APill>
-                <button onClick={() => handleRemove(u)} style={{ background: 'rgba(239,68,68,0.15)', border: 'none', borderRadius: 5, color: 'var(--bad-text)', fontSize: 10.5, padding: '3px 7px', cursor: 'pointer' }}>Remove</button>
-              </ARow>
-            ))}
-          </div>
-        </div>
-
-        {/* new user panel */}
-        {showPanel && (
-          <div style={{ width: 280, flexShrink: 0, marginLeft: 12, display: 'flex', flexDirection: 'column', gap: 12, overflow: 'auto' }}>
-            <ACard pad={16}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>New User</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <ALabeledField label="Username" value={newUser} onChange={e => setNewUser(e.target.value)} mono />
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: A.text, marginBottom: 6 }}>Password</div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input type="text" aria-label="Password" value={newPass} onChange={e => setNewPass(e.target.value)} style={{ flex: 1, padding: '9px 11px', background: A.surface, border: `1px solid rgba(var(--ink),0.12)`, borderRadius: 9, fontFamily: A.mono, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box' }} />
-                    <button onClick={() => setNewPass(genPassword())} style={{ padding: '0 10px', background: A.surface, border: `1px solid ${A.border}`, borderRadius: 8, color: A.textDim, fontSize: 11, cursor: 'pointer', flexShrink: 0 }}>Auto</button>
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: A.text, marginBottom: 6 }}>Profile</div>
-                  <select aria-label="Profile" value={newPlan} onChange={e => setNewPlan(e.target.value)} style={{ width: '100%', padding: '9px 11px', background: A.surface, border: `1px solid rgba(var(--ink),0.12)`, borderRadius: 9, fontSize: 12, color: A.text, outline: 'none', boxSizing: 'border-box', cursor: 'pointer' }}>
-                    {profiles.map(p => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                </div>
-
-                {formMsg && <div style={{ fontSize: 11, color: formMsg.includes('✗') ? A.badText : A.textDim }}>{formMsg}</div>}
-
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <ABtn kind="secondary" onClick={() => setShowPanel(false)}>Cancel</ABtn>
-                  <ABtn kind="primary" onClick={handleCreate} full>Create</ABtn>
-                </div>
-              </div>
-            </ACard>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
 
 // The Wi-Fi of the router: one card per name, whatever radios and profiles are behind it.
 const wifiBand = (b) => (/^2/.test(b) ? '2.4 GHz' : /^5/.test(b) ? '5 GHz' : /^6/.test(b) ? '6 GHz' : '');
@@ -7631,6 +7591,9 @@ const TASKS = [
   { title: 'Block a website or an app', find: 'youtube tiktok facebook instagram games torrent adult parental control kids', page: 'Firewall' },
   { title: 'Change the Wi-Fi password', find: 'wifi wireless name ssid key passphrase qr code', page: 'Wireless' },
   { title: 'Limit the speed of a device', find: 'slow bandwidth queue mbps download upload', page: 'Bandwidth' },
+  { title: 'Share the internet equally', find: 'fair share slow download all devices pcq bandwidth balance', page: 'Bandwidth' },
+  { title: 'Sell internet: PPPoE customers and packages', find: 'pppoe server isp customer client user package plan provider wisp', page: 'Pppoe' },
+  { title: 'Vouchers and a login page for visitors', find: 'hotspot voucher captive portal coupon ticket hotel cafe shop', page: 'Hotspot' },
   { title: 'See who is connected', find: 'online devices list clients users dhcp ip kaun', page: 'Clients' },
   { title: 'See who uses the most data', find: 'traffic usage gb month consumption', page: 'Usage' },
   { title: 'Set a data limit', find: 'gb month quota cap', page: 'Usage' },
@@ -9820,7 +9783,7 @@ class ScreenGuard extends React.Component {
 
 // ========== WHAT THIS LOGIN MAY CHANGE, LOGGING OUT BY ITSELF ==========
 const SCREEN_AREA = {
-  Clients: 'devices', Bandwidth: 'devices', Usage: 'devices', Guest: 'devices', Hotspot: 'devices', Firewall: 'blocking', WAN: 'internet', Lines: 'internet', OfficeVpn: 'vpn', VPN: 'vpn', PortForward: 'security', NAT: 'security', AccessControl: 'security',
+  Clients: 'devices', Bandwidth: 'devices', Usage: 'devices', Guest: 'devices', Hotspot: 'devices', Pppoe: 'devices', Firewall: 'blocking', WAN: 'internet', Lines: 'internet', OfficeVpn: 'vpn', VPN: 'vpn', PortForward: 'security', NAT: 'security', AccessControl: 'security',
   QuickSetup: 'network', Interfaces: 'network', 'IP Addresses': 'network', Routes: 'network', DNS: 'network', VLANs: 'network', Wireless: 'network', Backup: 'router', Automation: 'router', Scripts: 'router', Users: 'router', Terminal: 'terminal', AI: 'terminal',
 };
 // One line above a screen where buttons would be refused, before somebody tries them.
@@ -10067,10 +10030,11 @@ const App = () => {
       case 'Changes':     return <ChangesScreen key={sessionId} sessionId={sessionId} />;
       case 'Routers':     return <RoutersScreen sessionId={sessionId} onOpen={openRouter} onAdd={() => setPage('Login')} onClose={closeRouter} />;
       case 'Firewall':    return <FirewallScreen sessionId={sessionId} />;
-      case 'Bandwidth':   return <BandwidthScreen sessionId={sessionId} />;
+      case 'Bandwidth':   return <BandwidthScreen key={sessionId} sessionId={sessionId} />;
       case 'Clients':     return <ClientsScreen sessionId={sessionId} />;
       case 'Guest':       return <GuestScreen sessionId={sessionId} />;
-      case 'Hotspot':     return <HotspotScreen sessionId={sessionId} />;
+      case 'Hotspot':     return <HotspotScreen key={sessionId} sessionId={sessionId} onNavigate={navigate} />;
+      case 'Pppoe':       return <PppoeScreen key={sessionId} sessionId={sessionId} />;
       case 'Wireless':    return <WirelessScreen sessionId={sessionId} onNavigate={navigate} />;
       case 'VPN':         return <VpnScreen sessionId={sessionId} />;
       case 'Logs':        return <LogsScreen sessionId={sessionId} />;

@@ -31,6 +31,8 @@ Browser (React page)  ──HTTP/WebSocket──▶  server-enhanced.js  ──S
 | `lib/logins.js` | Who is logged in, ending a login, "only look" |
 | `lib/users.js`, `lib/rights.js` | Logins and groups on the router; what a login may change with XploBox |
 | `lib/wifi.js` | Name and password of the Wi-Fi, for the three ways RouterOS keeps them |
+| `lib/queues.js` | Speed limits, equal share, and the exceptions that keep limited traffic out of FastTrack |
+| `lib/pppoe.js`, `lib/hotspot.js` | Internet customers with packages; login page and vouchers on the guest network |
 | `lib/find.js` | Names on the router for the search |
 | `lib/app-update.js` | "Look for a new version", only when pressed |
 | `lib/problem-report.js` | Text for a helper, without addresses, names and passwords |
