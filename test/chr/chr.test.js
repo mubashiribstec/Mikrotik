@@ -337,9 +337,15 @@ async function recover() {
   // The virtual router has no radio, but on RouterOS 7 it can manage access points: the profiles are real, and so is the syntax.
   await step('the name and password of the Wi-Fi', async () => {
     // A change of the Wi-Fi one uses oneself has to go on without the connection, over the API too.
+    // (Quick Setup switched the API off, because it is not encrypted.)
+    await raw('/ip service set [find name=api] disabled=no'); await until('the API', async () => /^false/m.test(await raw(':put [/ip service get [find name=api] disabled]')), 5000);
     const r = await call('/api/login', { host: '192.168.88.1', apiPort: 8728, username: 'admin', password: '', connectionType: 'api' }); assert.equal(r.status, 200, JSON.stringify(r.body));
     await mod._internals.connections.get(r.body.sessionId).send(['/execute', '=script=:delay 1s; :log info "xb-api \\"one\\" \\$x"; :log info xb-api-two']); mod._internals.endSession(r.body.sessionId);
     await until('the script goes on after the connection is closed', async () => /xb-api "one" \$x[\s\S]*xb-api-two/.test(await raw('/log print where message~"^xb-api"')), 10000);
+    await raw('/ip service set [find name=api] disabled=yes');
+    // "Fix access" does this over the MAC address, also while somebody is connected by SSH: newer versions may list open connections as services.
+    console.log('     services named ssh while SSH is used:', (await raw('/ip service print terse where name=ssh')).trim().split('\n').map(l => l.trim().slice(0, 120)).join(' | '));
+    assert.equal((await raw('/ip service set [find name="ssh"] disabled=no')).trim(), '');
     const pass = 'Lab$word "1"; x\\y', name = 'Lab; "two" $x';
     if (/bad command name|expected end/i.test(await raw('/interface wifi configuration print terse'))) console.log('     no menu for the newer Wi-Fi here');
     else {
