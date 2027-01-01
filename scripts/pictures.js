@@ -4,7 +4,7 @@
 const fs = require('fs'), os = require('os'), path = require('path');
 const ROOT = path.join(__dirname, '..'), OUT = process.argv[2] || path.join(ROOT, 'screenshots');
 const { chromium } = require('playwright');
-const { startMockRouter, officeRouter, vpnRouter } = require('../test/mock-router.js');
+const { startMockRouter, officeRouter, vpnRouter, wifiRouter } = require('../test/mock-router.js');
 Object.assign(process.env, { XPLOBOX_DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'xplobox-pictures-')), XPLOBOX_MONITOR_MS: '500', XPLOBOX_API_RATE_LIMIT: '1000000', XPLOBOX_VPN_TEST_S: '0.6' });
 
 const BUNDLED = '/opt/pw-browsers/chromium';
@@ -45,6 +45,9 @@ const executablePath = process.env.CHROMIUM_PATH || (fs.existsSync(BUNDLED) && f
         await row.getByRole('button', { name: line }).click(); await row.getByText(`On ${line}`).waitFor(); await row.getByRole('combobox').selectOption(backup); await row.locator('select:not([disabled])').waitFor();
       }
       await save('26-internet-per-pc');
+    } }),
+    visit(wifiRouter, 'light', 'simple', { run: async ({ main, save, go }) => {
+      await go('Wireless'); await main.getByRole('button', { name: 'Show password and QR code' }).first().click(); await main.getByRole('img', { name: 'QR code' }).waitFor(); await save('28-wifi');
     } }),
     visit(vpnRouter, 'dark', 'simple', { run: async ({ page, main, save, go }) => {
       await go('OfficeVpn'); await main.getByRole('button', { name: 'Set up the backup' }).click();

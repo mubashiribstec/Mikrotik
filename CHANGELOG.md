@@ -20,7 +20,7 @@
 - More than 300 new Urdu texts.
 
 ### Fixed
-- **Windows, from source**: every run of `install.bat` copied old NetForge settings over newer XploBox settings. Automatic start kept starting the old folder after an update from a new one. The Windows Firewall kept the old port after a change. And `install.bat` said "ready" when XploBox did not start.
+- **Windows, from source**: every run of `install.bat` copied old NetForge settings over newer XploBox settings. Automatic start kept starting the old folder after an update from a new one. The Windows Firewall kept the old port after a change. And `install.bat` said "ready" when XploBox did not start, and reported success to other programs when it had refused to go back to an older version.
 - Taking a right away from an own group of logins did nothing on the router.
 - On RouterOS 6 some lists were asked for in a way it refuses.
 - `start.sh` and `start.bat` said "did not start" when XploBox uses a certificate of its owner.

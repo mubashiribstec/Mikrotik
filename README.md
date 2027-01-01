@@ -314,7 +314,7 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 </tr>
 <tr>
 <td><img src="screenshots/27-office-vpn.jpg" width="420"/><br><sub>Office VPN: a backup tunnel per internet line</sub></td>
-<td></td>
+<td><img src="screenshots/28-wifi.jpg" width="420"/><br><sub>Wi-Fi: name, password and QR code</sub></td>
 </tr>
 <tr>
 <td><img src="screenshots/25-guest-network.jpg" width="420"/><br><sub>Guest network</sub></td>
