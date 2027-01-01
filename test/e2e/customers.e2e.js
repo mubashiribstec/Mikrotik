@@ -51,7 +51,7 @@ for (const options of [{ viewport: { width: 1280, height: 860 } }, devices['iPho
 
   test(`PPPoE customers (${label})`, async () => {
     const r = await newRouter(), c = r.config, { ctx, page, main, go, button, form, shot, until, errors } = await open(options, r);
-    await go('Pppoe'); await main.getByText('Set up the PPPoE server').waitFor(); await shot('pppoe-start'); await main.getByLabel('Port of the customers').selectOption('bridge'); await button('Set it up').click(); await button('New customer').waitFor();
+    await go('Pppoe'); await main.getByText('Set up the PPPoE server').waitFor(); const port = main.getByLabel('Port of the customers'); await port.selectOption('bridge'); await main.getByText(/same cables as your own devices/).waitFor(); await port.selectOption('ether5'); await main.getByText(/leaves your home network/).waitFor(); await shot('pppoe-start'); await button('Set it up').click(); await button('New customer').waitFor();
     await button('New package').click(); await form.getByLabel('Name', { exact: false }).fill('Home-10'); await form.getByRole('button', { name: 'Add package' }).click(); await form.waitFor({ state: 'detached' }); assert.equal(c['/ppp profile'].at(-1)['rate-limit'], '5M/10M');
     for (const [n, note] of [['Ali Khan', 'House 5'], ['Sara', 'Shop']]) { await button('New customer').click(); await form.getByLabel('Name', { exact: false }).fill(n); await form.getByLabel(/^Note/).fill(note); if (n === 'Sara') await shot('customer-form'); await form.getByRole('button', { name: 'Add customer' }).click(); await form.waitFor({ state: 'detached' }); }
     const ali = c['/ppp secret'].find(x => x.name === 'Ali Khan'); assert.equal(ali.profile, 'Home-10'); assert.ok(ali.password.length >= 10);

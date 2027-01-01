@@ -206,7 +206,7 @@ async function recover() {
     try { await until('alert', async () => (await ok('/api/monitor')).events.some(e => e.kind === 'newDevice' && e.text.includes(mac)), 40000); console.log(`     told after ${((Date.now() - t) / 1000).toFixed(1)} s`); }
     catch (e) { const m = await ok('/api/monitor'); console.log('     udhcpc:', said.trim().replace(/\n/g, ' / ')); console.log((await raw('/log print where topics~"dhcp"')).split('\n').slice(-60).join('\n').slice(0, 5000)); console.log('     monitor', JSON.stringify({ ...m, lines: undefined, ago: Date.now() - m.lastOk }).slice(0, 700)); for (const x of ['/ip dhcp-server lease print terse', '/ip arp print terse']) console.log(`     ${x}\n${(await raw(x)).slice(0, 1500)}`); throw e; }
     await raw('/system logging remove [find topics~"dhcp"]');
-    assert.equal((await ok('/api/monitor')).events.filter(e => e.kind === 'newDevice' && !/:5[12]\)/.test(e.text)).length, 0, 'only new ones');
+    assert.equal((await ok('/api/monitor')).events.filter(e => e.kind === 'newDevice' && !/:(51|52|77)\)/.test(e.text)).length, 0, 'only new ones');
   };
   await step('new device alert', () => joins('xbnew1', '02:00:00:00:00:51'));
   await step('a line for this PC, failure and return', async () => {
@@ -340,30 +340,35 @@ async function recover() {
   const reaches = (dev, ip, port) => { const t = out('curl', '-s', '-m', '3', '-v', '--interface', dev, `telnet://${ip}:${port}`); return /Connected to|Established connection/i.test(t); };
   await step('speed limits hold although FastTrack is on', async () => {
     const hits = async () => Number(((await raw('/ip firewall filter print stats terse where comment="xplobox-nofast"')).match(/ bytes=(\d+)/) || [])[1] || 0), name = 'PC limit';
-    assert.match(await raw('/ip firewall filter print terse'), /action=fasttrack-connection/);
+    // MikroTik's standard settings have FastTrack; a blank virtual router and Quick Setup do not.
+    assert.equal((await raw('/ip firewall filter add chain=forward action=fasttrack-connection connection-state=established,related comment=lab-fast place-before=[:pick [find where chain=forward] 0]')).trim(), '');
     await ok('/api/bandwidth/queue/add', { name, target: lan, down: '8M', up: '4M' }); let v = await ok('/api/bandwidth/limits'); let q = v.queues.find(x => x.name === name); assert.deepEqual([v.fasttrack, v.escapes, q.down, q.up], [true, false, '8M', '4M'], JSON.stringify(v));
     for (let i = 0; i < 5; i++) { (await open()).end(); } await until('the limit counts', async () => { q = (await ok('/api/bandwidth/limits')).queues.find(x => x.name === name); return q.upBytes > 0 && q.downBytes > 0; }, 15000);
     console.log('     bytes in the limit', q.upBytes, q.downBytes, '| kept out of FastTrack', await hits()); await until('kept out of FastTrack', async () => await hits() > 0, 10000);
     await ok('/api/bandwidth/queue/set', { id: q.id, name, target: lan, down: '2M', up: '1M' }); await ok('/api/bandwidth/queue/toggle', { id: q.id, name, disabled: true }); assert.equal((await ok('/api/bandwidth/limits')).queues.find(x => x.name === name).disabled, true); assert.doesNotMatch(await raw('/export'), /xplobox-nofast/);
     await ok('/api/undo/last', {}); assert.match(await raw('/export'), /xplobox-nofast/);
     await ok('/api/bandwidth/fair', { down: 100, up: 20 }); v = await ok('/api/bandwidth/limits'); assert.ok(v.queues.findIndex(x => x.fair) > v.queues.findIndex(x => x.name === name)); await until('internet', () => online()); await ok('/api/bandwidth/fair', {});
-    await ok('/api/bandwidth/queue/remove', { id: q.id, name }); assert.doesNotMatch(await raw('/export'), /xplobox-(nofast|limited|fair)/); await until('internet', () => online());
+    await ok('/api/bandwidth/queue/remove', { id: q.id, name }); assert.doesNotMatch(await raw('/export'), /xplobox-(nofast|limited|fair)/); await raw('/ip firewall filter remove [find comment=lab-fast]'); await until('internet', () => online());
   });
   await step('login page: a visitor needs a voucher', async () => {
     try { host('ip', 'netns', 'add', 'visitor'); } catch { /* there */ } host('ip', 'link', 'set', 'xbtap4', 'netns', 'visitor'); visitor('ip', 'link', 'set', 'lo', 'up'); visitor('ip', 'link', 'set', 'xbtap4', 'address', '02:00:00:00:00:77', 'up');
     await ok('/api/guest/apply', { port: 'ether4' }); const s = await ok('/api/hotspot/setup', {}); console.log('     login page', s.login); await sleep(2000); assert.doesNotMatch(await raw('/ip hotspot print terse'), /^\s*\d+\s+\w*I/m);
     const ip = out('udhcpc', '-i', 'xbtap4', '-n', '-q', '-t', '15', '-s', path.join(__dirname, 'visitor.sh')); console.log('     the visitor got', out('ip', '-4', '-br', 'addr', 'show', 'xbtap4').trim(), ip.trim().split('\n').at(-1).slice(0, 80));
-    const first = opens('xbtap4', 'http://104.16.132.229/'); console.log('     first page:', first); assert.match(first, /^30\d .*\/login/); assert.equal(reaches('xbtap4', '104.16.132.229', 443), false, 'no internet before the login');
+    const first = opens('xbtap4', 'http://104.16.132.229/'); console.log('     first page:', first); assert.match(first, /^30\d .*\/login/);
+    // The login page answers on port 443 itself, so a connection says nothing: look who answers. A port it does not know must be closed.
+    const inet = () => { const r = opens('xbtap4', 'http://104.16.132.229/'); return /^[2-5]\d\d /.test(r) && !/\/login/.test(r); };
+    assert.equal(inet(), false, 'no internet before the login'); assert.equal(reaches('xbtap4', '104.16.132.229', 8443), false, 'other ports neither');
     await ok('/api/hotspot/package', { name: 'lab', down: '5M', up: '2M', devices: 1 }); const { codes } = await ok('/api/hotspot/vouchers', { count: 2, package: 'lab', hours: 1, gb: 1 });
-    console.log('     login:', out('curl', '-s', '-m', '8', '-o', '/dev/null', '-w', '%{http_code} %{redirect_url}', '--data-urlencode', `username=${codes[0]}`, '--data-urlencode', `password=${codes[0]}`, `${s.login}`)); await until('the voucher opens the internet', () => reaches('xbtap4', '104.16.132.229', 443), 15000);
+    console.log('     login:', out('curl', '-s', '-m', '8', '-o', '/dev/null', '-w', '%{http_code} %{redirect_url}', '--data-urlencode', `username=${codes[0]}`, '--data-urlencode', `password=${codes[0]}`, `${s.login}`)); await until('the voucher opens the internet', inet, 15000);
     let u = (await ok('/api/hotspot/view')).users.find(x => x.name === codes[0]); assert.equal(u.online.length, 1, JSON.stringify(u)); assert.equal(u.time, 3600); assert.equal(u.data, 1e9);
     assert.equal(reaches('xbtap4', '192.168.88.1', 22), false, 'the login of the router'); assert.equal(reaches('xbtap4', lan, 22), false); assert.match(await raw('/queue simple print terse'), /max-limit=2M\/5M/);
-    await ok('/api/hotspot/user/set', { id: u.id, name: u.name, disabled: true }); await until('paused: no internet', () => !reaches('xbtap4', '104.16.132.229', 443), 10000); await until('the home network goes on', () => online());
-    await ok('/api/hotspot/off', {}); await until('without the login page', () => reaches('xbtap4', '104.16.132.229', 443), 20000); await ok('/api/guest/disable', {}); assert.doesNotMatch(await raw('/export'), /xplobox-(guest|hotspot)/);
+    await ok('/api/hotspot/user/set', { id: u.id, name: u.name, disabled: true }); await until('paused: no internet', () => !inet(), 10000); await until('the home network goes on', () => online());
+    await ok('/api/hotspot/off', {}); await until('without the login page', inet, 20000); await ok('/api/guest/disable', {}); assert.doesNotMatch(await raw('/export'), /xplobox-(guest|hotspot)/);
     for (const c of (await ok('/api/hotspot/view')).users) await ok('/api/hotspot/user/remove', { id: c.id, name: c.name, type: 'hotspot' });
   }, 240);
   await step('PPPoE server: a customer dials in and gets internet, and nothing else', async () => {
-    visitor('ip', 'addr', 'flush', 'dev', 'xbtap4'); const r = await ok('/api/pppoe/setup', { place: 'ether4' }); assert.equal(r.net, '10.20.0.0/22'); await ok('/api/pppoe/package', { name: 'lab10', down: '10M', up: '5M' });
+    visitor('ip', 'addr', 'flush', 'dev', 'xbtap4'); const ports = async () => (await raw('/interface bridge port print terse')).split('\n').find(l => /interface=ether4/.test(l)) || ''; const inHome = await ports(); console.log('     the port before:', inHome.trim().slice(0, 120));
+    const r = await ok('/api/pppoe/setup', { place: 'ether4' }); assert.match(await ports(), /^\s*\d+\s+\w*X/, 'out of the home network'); assert.equal(r.net, '10.20.0.0/22'); await ok('/api/pppoe/package', { name: 'lab10', down: '10M', up: '5M' });
     await ok('/api/pppoe/customer/add', { name: 'Ali Khan', password: 'Lab pass 1', package: 'lab10', note: 'House 5' }); let v = await ok('/api/pppoe'); assert.equal(v.servers[0].on, true); assert.equal(v.packages.find(p => p.name === 'lab10').customers, 1);
     const dial = () => { try { visitor('pppd', 'plugin', process.env.PPPOE_PLUGIN || 'pppoe.so', 'nic-xbtap4', 'user', 'Ali Khan', 'password', 'Lab pass 1', 'noauth', 'nodefaultroute', 'unit', '7', 'noipv6', 'updetach', 'maxfail', '1', 'debug'); return ''; } catch (e) { return `${e.stdout || ''}${e.stderr || ''}${e.message}`.slice(-900); } };
     const bad = dial(); if (bad) { console.log('     dial:', bad); if (/plugin|module|not supported|Couldn't create|\/dev\/ppp|ENOENT/i.test(bad)) console.log('     NOT CHECKED: this machine can not dial in'); else throw new Error('the customer could not log in'); }
@@ -374,7 +379,7 @@ async function recover() {
       await ok('/api/pppoe/customer/pause', { id: c.id, name: c.name, disabled: true }); await until('cut off', async () => !(await ok('/api/pppoe')).customers[0].online, 10000); assert.match(dial(), /./, 'a paused customer can not come back'); await ok('/api/pppoe/customer/pause', { id: c.id, name: c.name, disabled: false });
       await until('back again', () => !dial(), 30000);
     }
-    v = await ok('/api/pppoe'); const c = v.customers[0]; await ok('/api/pppoe/customer/remove', { id: c.id, name: c.name }); const p = (await ok('/api/pppoe')).packages.find(x => x.name === 'lab10'); await ok('/api/pppoe/package/remove', { id: p.id, name: 'lab10' }); await ok('/api/pppoe/remove', {}); assert.doesNotMatch(await raw('/export'), /xplobox-(pppoe|limited|nofast)/); await until('internet', () => online());
+    v = await ok('/api/pppoe'); const c = v.customers[0]; await ok('/api/pppoe/customer/remove', { id: c.id, name: c.name }); const p = (await ok('/api/pppoe')).packages.find(x => x.name === 'lab10'); await ok('/api/pppoe/package/remove', { id: p.id, name: 'lab10' }); await ok('/api/pppoe/remove', {}); assert.doesNotMatch(await raw('/export'), /xplobox-(pppoe|limited|nofast)/); assert.doesNotMatch(await ports(), /^\s*\d+\s+\w*X/, 'the port is at home again'); await until('internet', () => online());
   }, 240);
   // The virtual router has no radio, but on RouterOS 7 it can manage access points: the profiles are real, and so is the syntax.
   await step('the name and password of the Wi-Fi', async () => {

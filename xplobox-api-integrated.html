@@ -3620,7 +3620,7 @@ const FilterRow = ({ filter, setFilter, options, find, setFind, label }) => (
 const PppoeScreen = ({ sessionId }) => {
   const live = useLive(sessionId, '/api/pppoe', 'PPPoE'), [form, setForm] = React.useState(null), [pack, setPack] = React.useState(null), [place, setPlace] = React.useState(''), [filter, setFilter] = React.useState('all'), [find, setFind] = React.useState(''), d = live.data;
   if (!d) return <Waiting live={live} page="Pppoe" />;
-  const own = d.servers.find(s => s.own), on = d.customers.filter(c => c.online).length, has = d.servers.length > 0, q = find.trim().toLowerCase();
+  const at = d.places.find(p => p.name === place), own = d.servers.find(s => s.own), on = d.customers.filter(c => c.online).length, has = d.servers.length > 0, q = find.trim().toLowerCase();
   const list = d.customers.filter(c => (filter === 'all' || (filter === 'online' ? c.online : filter === 'paused' ? c.disabled : !c.online && !c.disabled)) && (!q || [c.name, c.note, c.package, c.address, c.online && c.online.address].some(x => String(x || '').toLowerCase().includes(q))));
   const packs = d.packages.filter(p => p.name !== 'default' || p.customers > 0 || !own), first = (packs.find(p => p.down) || packs[0] || {}).name || 'default';
   return (
@@ -3628,11 +3628,13 @@ const PppoeScreen = ({ sessionId }) => {
       {!d.possible && <AAlert tone="warning">This router has no PPPoE server.</AAlert>}
       {d.possible && !has && <ACard pad={18}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>Set up the PPPoE server</div>
-        <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.55, margin: '6px 0 14px', maxWidth: 640 }}>Choose the port where your customers are. They get addresses, internet and nothing else: not your own devices and not the login of this router. Your network goes on as before.</div>
+        <div style={{ fontSize: 12.5, color: A.textDim, lineHeight: 1.55, margin: '6px 0 14px', maxWidth: 640 }}>Choose the port where your customers are. They get addresses, internet and nothing else: not your own devices and not the login of this router.</div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ flex: '0 1 260px' }}><APick label="Port of the customers" value={place} onChange={setPlace}><option value="">Choose…</option>{d.places.map(p => <option key={p.name} value={p.name}>{p.name}{p.type === 'bridge' ? ' (bridge)' : ''}{p.up ? '' : ' (no cable)'}</option>)}</APick></div>
+          <div style={{ flex: '0 1 260px' }}><APick label="Port of the customers" value={place} onChange={setPlace}><option value="">Choose…</option>{d.places.map(p => <option key={p.name} value={p.name}>{p.name}{p.type === 'bridge' ? ' (whole network)' : ''}{p.up ? '' : ' (no cable)'}</option>)}</APick></div>
           <ABtn kind="primary" disabled={!place || live.busy || !d.net} onClick={() => live.act('/api/pppoe/setup', { place })}>{live.busy ? 'Setting up…' : 'Set it up'}</ABtn>
         </div>
+        {at && at.from && <div style={{ fontSize: 12, color: A.textDim, marginTop: 10, maxWidth: 640 }}>This port leaves your home network, so that customers can't reach your devices. Something of yours that is plugged in there has to move to another port. “Remove server” gives the port back.</div>}
+        {at && at.type === 'bridge' && <div style={{ fontSize: 12, color: A.warnText, marginTop: 10, maxWidth: 640 }}>Here customers use the same cables as your own devices, so they can reach them without the login. Better choose a port only for customers.</div>}
         {!d.shares && <div style={{ fontSize: 12, color: A.warnText, marginTop: 10 }}>This router does not share its internet yet. Run Quick Setup first.</div>}
       </ACard>}
       {has && <>

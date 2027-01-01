@@ -23,7 +23,7 @@ after(() => { srv.close(); srv.closeAllConnections(); for (const r of routers) r
 
 test('PPPoE server: customers get internet only; removing it leaves the router as it was', async () => {
   const { post, ok, menu, view, fast } = await open(), before = structuredClone(menu('/ip firewall filter')), pools = menu('/ip pool').length;
-  let v = await view(); assert.ok(v.places.some(p => p.name === 'bridge')); assert.ok(!v.places.some(p => p.name === 'ether1'), 'never the internet port'); assert.ok(!v.places.some(p => p.name === 'ether2'), 'not a port inside the bridge');
+  let v = await view(); assert.ok(v.places.some(p => p.name === 'bridge')); assert.ok(!v.places.some(p => p.name === 'ether1'), 'never the internet port'); assert.equal(v.places.find(p => p.name === 'ether2').from, 'bridge'); assert.equal(v.places.at(-1).name, 'bridge', 'the whole network comes last');
   assert.equal((await post('/api/pppoe/setup', { place: 'ether1' })).status, 400); assert.equal((await post('/api/pppoe/setup', { place: 'bridge"; /system reset' })).status, 400);
   menu('/interface pppoe-client').push({ name: 'pppoe-out1', interface: 'sfp-sfpplus1' }); assert.ok(!(await view()).places.some(p => p.name === 'sfp-sfpplus1'), 'nor the port below a PPPoE internet line'); menu('/interface pppoe-client').pop();
   const r = await ok('/api/pppoe/setup', { place: 'bridge' }); assert.equal(r.body.net, '10.20.0.0/22');
@@ -35,6 +35,16 @@ test('PPPoE server: customers get internet only; removing it leaves the router a
   v = await view(); const pack = v.packages.find(x => x.name === '10M'); assert.deepEqual([pack.down, pack.up, pack.customers], ['10M', '5M', 0]);
   await ok('/api/pppoe/package/remove', { id: pack.id, name: '10M' }); await ok('/api/pppoe/remove', {});
   assert.deepEqual(menu('/ip firewall filter').map(x => x.comment), before.map(x => x.comment)); assert.equal(menu('/interface pppoe-server server').length, 0); assert.equal(menu('/ip pool').length, pools); assert.equal(menu('/ip firewall address-list').filter(x => x.list === 'xplobox-limited').length, 0); assert.ok(!menu('/ppp profile').some(x => x.name === 'xplobox-pppoe'));
+});
+
+test('a port of the home network leaves it for the customers, and comes back as it was', async () => {
+  const { router, post, ok, undo, menu, view } = await open(), port = () => menu('/interface bridge port').find(p => p.interface === 'ether5'), was = structuredClone(port()); port().comment = was.comment = 'my "best" port';
+  const same = () => { assert.equal(port().comment, was.comment); assert.equal(port().bridge, was.bridge); assert.doesNotMatch(port()._flags || '', /X/); assert.equal(menu('/interface pppoe-server server').length, 0); };
+  await ok('/api/pppoe/setup', { place: 'ether5' }); assert.match(port()._flags, /X/); assert.equal(menu('/interface pppoe-server server')[0].interface, 'ether5'); await ok('/api/pppoe/remove', {}); same();
+  await undo(await ok('/api/pppoe/setup', { place: 'ether5' })); same();
+  router.failOn.push(/^\/interface pppoe-server server add/); assert.equal((await post('/api/pppoe/setup', { place: 'ether5' })).status, 500); same(); router.failOn.pop();
+  // A port the owner switched off by hand stays off.
+  const other = menu('/interface bridge port').find(p => p.interface === 'ether6'); other._flags = 'X'; await ok('/api/pppoe/setup', { place: 'ether5' }); await ok('/api/pppoe/remove', {}); assert.match(other._flags, /X/); assert.ok((await view()).places.some(p => p.name === 'ether6'));
 });
 
 test('a set-up the router refuses halfway leaves nothing behind', async () => {

@@ -3,7 +3,7 @@
 ## 2.9.0 (1 Jan 2027)
 
 ### New
-- **Internet customers (PPPoE server).** Choose a port and press one button: XploBox makes the server, the addresses and the rules. Make speed packages and add customers with a name, a password and a note. Pause a customer who did not pay: the internet stops at once, and **Resume** brings it back. Change the package, disconnect, search, and see who is online and for how long. Customers get internet only, not your own devices and not the login of the router.
+- **Internet customers (PPPoE server).** Choose a port and press one button: XploBox makes the server, the addresses and the rules. Make speed packages and add customers with a name, a password and a note. Pause a customer who did not pay: the internet stops at once, and **Resume** brings it back. Change the package, disconnect, search, and see who is online and for how long. The port you choose leaves your home network, so customers get internet only, not your own devices and not the login of the router. **Remove server** gives the port back.
 - **Login page with vouchers (hotspot).** One button puts a login page on the guest network. Make up to 100 vouchers at once with a time, an amount of data and a speed, and print them on cards to cut out. It runs only on the guest network, so it can not lock you out.
 - **Speed limits**, new screen: change and pause a limit, see the speed right now and how much has passed, and limits that come from a package.
 - **Equal share for everybody**: one button, and one big download no longer slows down all others.

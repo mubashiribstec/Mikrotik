@@ -189,6 +189,7 @@ Not tested: real Wi-Fi, a phone from outside, and the fixed name of MikroTik's c
 | The first version of that, on a router whose own internet line is PPPoE | It would have slowed the whole internet line. Exceptions are made for the addresses of the customers now |
 | Who can read a voucher code | It stood readable in the list of commands, because a voucher's name and password are the same text. Hidden in both places now, also in Undo |
 | An AI plan with a speed limit | The plan showed one command and would have sent two; the guard stopped it. The plan shows all commands now |
+| The PPPoE server on a normal router, where all ports are in one bridge (virtual router) | Only the whole home network was offered. Customers would have shared the cables with the owner's devices, although the page said they can't reach them. The chosen port leaves the home network now and comes back later; the whole network can still be chosen, with a warning |
 | Which ports are offered for customers | The port below a PPPoE internet line was among them. It is left out now |
 
 ## What this audit can't show
