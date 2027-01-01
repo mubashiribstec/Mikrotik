@@ -60,6 +60,8 @@ Status codes on every row: 428 with the risks when the request has `X-Check: 1` 
 | `POST /api/scripts/remove` | name → name | existence check |
 | `POST /api/scripts/execute` | scriptName → name | must exist; router error → status `error` |
 | `POST /api/users/add` | name → name, password → secret (8+), group → name, comment → text | |
+| `POST /api/users/set` | name, group → name, disabled → bool, address → list of cidr (20), comment → text, areas → known words | not your own way in; not the last full user; no limits for who manages users |
+| `POST /api/users/groups/save`, `/remove` | name → name, rights → only rights this router knows | not the groups of RouterOS; not one in use; read back afterwards |
 | `POST /api/users/remove` | name → name | not your own account; not the last enabled full user |
 | `POST /api/users/set-password` | name → name, password → secret (8+) | own account: every login of XploBox with it keeps working |
 | `POST /api/bandwidth/queue/add` | name → name, target → cidr/name list, down/up → rate, priority → oneOf, burst/pcq → bool | max-limit in RouterOS order (upload/download) |
@@ -84,6 +86,10 @@ Status codes on every row: 428 with the risks when the request has `X-Check: 1` 
 | `POST /api/firewall/service/toggle` | serviceId → known service, blockMethod → oneOf, applyTo must be `all` | rollback (items 3, 6, 7) |
 | `POST /api/firewall/block-domain` | domain → hostname | full-domain L7 (item 3) |
 | `POST /api/vpn/peer/add` | name, publicKey → WireGuard key, allowedIps → /32 | item 4 |
+| `POST /api/vpn/cloud-name` | none | `name: null` when MikroTik has not answered after 12 seconds |
+| `POST /api/wifi/password` | network → a name this router has | only reads; the answer is not kept or logged |
+| `POST /api/wifi/change` | network → a name this router has, name → 1–32 bytes, password → 8–63 signs of a keyboard | 409 when two networks would get one name and two passwords; a change that stops halfway is taken back |
+| `POST /api/logins/end`, `/look`, `/api/network-access` | id of an open login or `others`, yes/no | nothing goes to the router; `/api/network-access` only on the computer XploBox runs on |
 | `POST /api/vpn/peer/toggle`, `/remove` | publicKey → WireGuard key of a device the router has now, enabled → bool | 409 when the device is gone |
 | `POST /api/internet-lines/assign` | target.type → oneOf, target.id → must be one the router has now, primary/backup → one of the router's own lines or null | undo when a step fails |
 | `POST /api/access-repair/preview`, `/apply` | addAddress/ssh/allow → bool, address → cidr (prefix required, private), interface → one of the listed inside ports | only over a MAC connection; 409 when the network is already used |

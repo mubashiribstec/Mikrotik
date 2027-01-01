@@ -99,6 +99,11 @@ const oneLine = async () => {
   const running = pid(); r = await line(`file://${tmp}/no-such-file`); assert.equal(r.code, 1); assert.match(r.out, /could not be downloaded/); assert.equal(pid(), running);
   const mine = path.join(tmp, 'my folder'); fs.mkdirSync(mine); fs.writeFileSync(path.join(mine, 'a'), 'mine');
   r = await sh(['-s'], { input: script, env: { XPLOBOX_FROM: pack(copy('v291', '2.9.1')), XPLOBOX_DIR: mine } }); assert.equal(r.code, 1); assert.match(r.out, /was not made by this installer/); assert.deepEqual(fs.readdirSync(mine), ['a']); assert.equal(pid(), running);
+  // Also not one that only has the name of the new or the old version.
+  for (const end of ['new', 'old']) {
+    const beside = path.join(tmp, `box-${end}`), theirs = `${beside}.${end}`; fs.mkdirSync(theirs); fs.writeFileSync(path.join(theirs, 'a'), 'mine');
+    r = await sh(['-s'], { input: script, env: { XPLOBOX_FROM: pack(copy(`v292${end}`, '2.9.2')), XPLOBOX_DIR: beside } }); assert.equal(r.code, 1, r.out); assert.match(r.out, /was not made by this installer/); assert.deepEqual(fs.readdirSync(theirs), ['a']); assert.equal(pid(), running);
+  }
 
   r = await sh([path.join(dir, 'uninstall.sh')]); assert.equal(r.code, 0, r.out); assert.ok(!fs.existsSync(dir)); assert.ok(!(await up(port)));
 };

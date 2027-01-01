@@ -3,14 +3,14 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xb-wifi-')); process.env.XPLOBOX_API_RATE_LIMIT = '100000'; process.env.XPLOBOX_UNDO_TEST_S = '0.4';
-const { startMockRouter, wifiRouter } = require('../mock-router.js');
+const { startMockRouter, startMockApi, wifiRouter } = require('../mock-router.js');
 const app = require('../../server-enhanced.js');
 const { newNetworks } = require('../../lib/wifi.js');
 let srv, base; const routers = [];
-async function open(kind, { version } = {}) {
+async function open(kind, { version, api } = {}) {
   const router = await startMockRouter({ port: 0, anyUser: true }); routers.push(router); if (kind) wifiRouter(router.config, kind); if (version) router.config._version = version;
   const go = async (method, url, body, headers = {}) => { const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...(go.id ? { 'x-session-id': go.id } : {}), ...headers }, body: body && JSON.stringify(body) }); return { status: r.status, headers: r.headers, body: await r.json() }; };
-  const who = { host: '127.0.0.1', port: router.port, username: 'admin', password: 'test' }; let r = await go('POST', '/api/login', who);
+  const who = { host: '127.0.0.1', port: router.port, username: 'admin', password: 'test', ...(api ? { connectionType: 'api', apiPort: (await startMockApi({ router }).then(a => (routers.push(a), a))).port } : {}) }; let r = await go('POST', '/api/login', who);
   if (r.status === 409) r = await go('POST', '/api/login', { ...who, acceptFingerprint: r.body.hostKey.fingerprint }); assert.equal(r.status, 200, JSON.stringify(r.body)); go.id = r.body.sessionId;
   const sets = () => router.log.filter(c => / set /.test(c) && /wifi|wireless/.test(c));
   return { router, go, sets, menu: (m) => router.config[m], change: (b, h) => go('POST', '/api/wifi/change', b, h) };
@@ -58,14 +58,15 @@ test('old driver (RouterOS 6): one password profile for both radios', async () =
   assert.equal((await change({ network: 'Visitors', password: 'come in please' })).status, 200); assert.equal(menu('/interface wireless security-profiles')[1].mode, 'dynamic-keys');
 });
 
-test('you use this Wi-Fi yourself: asked once, then the router does it by itself and a timer can take it back', async () => {
-  const { router, menu, change } = await open('wifi'); menu('/interface wifi registration-table').push({ interface: 'wifi1', 'mac-address': 'AA:BB:CC:00:00:77' });
+for (const api of [false, true]) test(`you use this Wi-Fi yourself: asked once, then the router does it by itself and a timer can take it back (${api ? 'API' : 'SSH'})`, async () => {
+  const { router, menu, change } = await open('wifi', { api }); menu('/interface wifi registration-table').push({ interface: 'wifi1', 'mac-address': 'AA:BB:CC:00:00:77' });
   menu('/ip arp').push({ address: '127.0.0.1', 'mac-address': 'AA:BB:CC:00:00:77', interface: 'bridge' });
   const body = { network: 'Home', name: 'House', password: 'new house 12' };
   let r = await change(body, { 'x-check': '1' }); assert.equal(r.status, 428, JSON.stringify(r.body)); assert.deepEqual(r.body.check.risks.map(x => x.id), ['cut-wifi']); assert.equal(r.body.check.wayBack, 'router'); assert.equal(menu('/interface wifi')[0]['configuration.ssid'], 'Home');
   r = await change(body, { 'x-check': '1', 'x-accept-risk': 'cut-wifi' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.again, true); assert.ok(router.log.some(c => c.startsWith(':execute script="')));
   await new Promise(x => setTimeout(x, 200)); assert.equal(menu('/interface wifi')[0]['configuration.ssid'], 'House'); assert.ok(!router.log.some(c => c.startsWith('(job failed)')), router.log.filter(c => c.startsWith('(job')).join());
-  assert.ok(router.log.some(c => c.startsWith('/system scheduler add') && c.includes('xplobox-undo')), 'the timer came first');
+  assert.ok([...router.log, ...(api ? routers.at(-1).log : [])].some(c => /^\/system[ /]scheduler[ /]add/.test(c) && c.includes('xplobox-undo')), 'the timer came first');
+  assert.ok(!/new house|old house/.test(fs.readFileSync(path.join(process.env.XPLOBOX_DATA_DIR, 'changes.log'), 'utf8')), 'no password in the record');
 });
 
 test('no Wi-Fi, and a halfway failure', async () => {

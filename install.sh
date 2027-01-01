@@ -257,7 +257,11 @@ main() {
     # The folder of an earlier one-line installation, or a new one. Never a folder that you made yourself.
     target="${XPLOBOX_DIR:-$HOME/.local/share/xplobox}"
     if [ -z "${XPLOBOX_DIR:-}" ] && [ -n "$OLD_DIR" ] && [ -f "$OLD_DIR/$MARK" ]; then target="$OLD_DIR"; fi
-    if [ -e "$target" ] && [ ! -f "$target/$MARK" ]; then die "The folder $target exists already and was not made by this installer. Rename it, or choose another one: XPLOBOX_DIR=/another/folder"; fi
+    # Also the two beside it, for the new and the old version: nothing of yours is ever replaced.
+    local there
+    for there in "$target" "$target.new" "$target.old"; do
+      if [ -e "$there" ] && [ ! -f "$there/$MARK" ]; then die "The folder $there exists already and was not made by this installer. Rename it, or choose another one: XPLOBOX_DIR=/another/folder"; fi
+    done
     APP_DIR="$target"; new="$target.new"
     rm -rf "$new"; mkdir -p "$new"; echo "made by install.sh" >"$new/$MARK"
     curl -fsSL "$SOURCE_URL" | tar -xz --strip-components=1 -C "$new" || { rm -rf "$new"; die "XploBox could not be downloaded. Is the internet working? Nothing was changed; try again."; }

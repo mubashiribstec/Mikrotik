@@ -122,7 +122,26 @@ test('remote access with one button: the tunnel is made when missing, and every 
   assert.equal((await ok('/api/vpn/peer/next')).address, '192.168.77.4/32');
   for (const n of [4, 5, 6]) cfg()['/interface wireguard peers'].push({ interface: 'wireguard1', 'public-key': String(n).repeat(42) + 'A=', 'allowed-address': `192.168.77.${n}/32` });
   const full = await j('/api/vpn/peer/add', { name: 'y', publicKey: await key() }); assert.equal(full.status, 409); assert.match(full.body.error, /No free address/);
+  // A tunnel that leads somewhere else is not for phones: a VPN provider, another office, MikroTik's Back To Home.
+  const keep = [cfg()['/interface wireguard'], cfg()['/interface wireguard peers'], cfg()['/ip address']];
+  cfg()['/interface wireguard'] = [{ name: 'back-to-home-vpn', 'listen-port': '9999' }, { name: 'wireguard1', 'listen-port': '51820', 'public-key': 'D'.repeat(42) + 'A=' }, { name: 'office', 'listen-port': '51821' }];
+  cfg()['/interface wireguard peers'] = [{ interface: 'wireguard1', 'public-key': 'E'.repeat(42) + 'A=', 'endpoint-address': 'vpn.example.com', 'allowed-address': '0.0.0.0/0' }, { interface: 'office', 'public-key': 'F'.repeat(42) + 'A=', 'allowed-address': '192.168.77.0/24' }]; cfg()['/ip address'] = [...keep[2]].filter(x => x.interface !== 'wireguard1');
+  const own = await add('Sara'); assert.deepEqual([own.router.interface, own.router.listenPort], ['wireguard2', 51822]); assert.ok(own.network.every(n => n.ok)); assert.equal((await add('Ali')).router.interface, 'wireguard2', 'and the next one uses the same');
+  [cfg()['/interface wireguard'], cfg()['/interface wireguard peers'], cfg()['/ip address']] = keep;
   // MikroTik's own name of the router goes before its address, when it is switched on.
   cfg()['/interface wireguard peers'].length = 1; ssh.answers['/ip cloud print'] = '          ddns-enabled: yes\n              dns-name: 0123456789ab.sn.mynetname.net\n                status: updated\n';
   assert.equal((await add('Tablet')).endpointHint.name, '0123456789ab.sn.mynetname.net'); delete ssh.answers['/ip cloud print']; assert.equal((await add('TV')).endpointHint.name, undefined);
+});
+
+test('a fixed name for the router: switched on, waited for, and back again with Undo', async () => {
+  const show = (on, name) => `          ddns-enabled: ${on}\n${name ? `              dns-name: ${name}\n` : ''}        public-address: 203.0.113.5\n`, set = '/ip cloud set ddns-enabled=yes';
+  cfg()['/ip cloud'] = { 'ddns-enabled': 'auto' }; ssh.answers['/ip cloud print'] = show('yes'); ssh.answers[set] = ''; const from = ssh.log.length;
+  setTimeout(() => { ssh.answers['/ip cloud print'] = show('yes', '0123456789ab.sn.mynetname.net'); }, 500); // MikroTik needs a moment
+  try {
+    const r = await (await fetch(`${base}/api/vpn/cloud-name`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-session-id': sid, 'x-check': '1' }, body: '{}' })).json(); assert.equal(r.name, '0123456789ab.sn.mynetname.net'); assert.ok(ssh.log.slice(from).includes(set));
+    const last = (await ok('/api/undo')).recent[0]; assert.equal(last.label, 'Fixed name of the router switched on'); await ok('/api/undo/last', { id: last.id }); assert.equal(cfg()['/ip cloud']['ddns-enabled'], 'auto'); assert.ok(ssh.log.includes('/ip cloud set ddns-enabled=auto'));
+    // The name is only taken when it is one of MikroTik's: the router's answer goes into a config file.
+    ssh.answers['/ip cloud print'] = show('no', '0123456789ab.sn.mynetname.net'); assert.equal((await ok('/api/vpn/peer/next')).address.length > 0, true);
+    ssh.answers[set] = 'failure: not allowed\n'; const bad = await j('/api/vpn/cloud-name', {}); assert.equal(bad.status, 500); assert.match(bad.body.error, /not allowed/);
+  } finally { delete ssh.answers['/ip cloud print']; delete ssh.answers[set]; }
 });

@@ -101,7 +101,9 @@ Write-Ok "Installed in $AppDir"
 # ------------------------------------------------------------ settings
 New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 $old = Join-Path $env:USERPROFILE '.netforge'   # renamed from NetForge: carry settings over
-if (Test-Path $old) { Copy-Item -Path (Join-Path $old '*') -Destination $ConfigDir -Recurse -ErrorAction SilentlyContinue }
+if (Test-Path $old) {   # only what is not there yet: never over newer settings
+  Get-ChildItem $old | Where-Object { -not (Test-Path (Join-Path $ConfigDir $_.Name)) } | Copy-Item -Destination $ConfigDir -Recurse -ErrorAction SilentlyContinue
+}
 foreach ($f in @((Join-Path $ConfigDir 'config.bat'), (Join-Path $old 'config.bat'))) {
   if ((Test-Path $f) -and (Select-String -Path $f -Pattern 'ROUTER_PASS' -Quiet)) {
     Remove-Item $f -Force
@@ -137,7 +139,13 @@ Write-Ok "Settings in $EnvFile"
 if ($s.HOST -ne '127.0.0.1') {
   $rule = 'XploBox'
   try {
-    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
+    $have = Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
+    if ($have) {
+      if (@($have | Get-NetFirewallPortFilter | Where-Object { $_.LocalPort -ne $s.PORT }).Count) {   # the port was changed
+        Set-NetFirewallRule -DisplayName $rule -LocalPort ([int]$s.PORT)
+        Write-Ok "Windows Firewall allows port $($s.PORT) now, not the old one"
+      }
+    } else {
       New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort ([int]$s.PORT) -Action Allow -Profile Private,Domain | Out-Null
       Write-Ok "Windows Firewall allows port $($s.PORT) on private networks"
     }
@@ -164,16 +172,20 @@ $desktop  = [Environment]::GetFolderPath('Desktop')
 New-Shortcut (Join-Path $programs 'XploBox.lnk') $startBat '' 7
 New-Shortcut (Join-Path $desktop 'XploBox.lnk') $startBat '' 7
 Write-Ok 'Start menu and desktop shortcuts: XploBox'
-if ($Autostart) {
-  $startup = [Environment]::GetFolderPath('Startup')
-  New-Shortcut (Join-Path $startup 'XploBox.lnk') $startBat '-NoBrowser' 7
+$startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'XploBox.lnk'
+if ($Autostart -or (Test-Path $startup)) {   # it was on already: it has to start this one, not the old folder
+  New-Shortcut $startup $startBat '-NoBrowser' 7
   Write-Ok 'XploBox starts when you sign in to Windows'
 }
 
 # ------------------------------------------------------------ start
 if (-not $NoStart) {
   Write-Step 'Starting XploBox'
+  $global:LASTEXITCODE = 0
   & (Join-Path $PSScriptRoot 'start.ps1')
+  if ($LASTEXITCODE -ne 0) {
+    throw "XploBox $version did not start. The lines above say why.$(if ($oldDir -and $oldDir -ne $AppDir -and (Test-Path $oldDir)) { " The earlier one is still in $oldDir : run its install.bat with -Yes to go back." })"
+  }
 }
 Set-Content -Path $Record -Value "version=$version", "dir=$AppDir" -Encoding UTF8
 

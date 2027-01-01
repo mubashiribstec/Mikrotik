@@ -27,7 +27,7 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B4 | **Rename the GitHub repo to `XploBox`**. The README clone URL already assumes it, and GitHub redirects the old name | Forbidden this round; the proxy also refuses settings writes | Medium / trivial |
 | B5 | **LICENSE: confirm MIT.** `LICENSE` added as MIT because `package.json` already said MIT. If XploBox will be sold as closed source, change it before any public release: MIT lets anyone resell it | Licensing/money | High / trivial |
 | B6 | **Code signing** for `XploBox.exe` (about $100–400/year for an OV cert; Azure Trusted Signing about $10/month) to remove SmartScreen warnings | Money | High for selling / low |
-| B7 | **Built-in self-signed certificate generation** (would need `node-forge`, about 1.6 MB, or `selfsigned`) | New dependency | Medium / low |
+| B7 | **Done in 2.8.0, without a new package** (`lib/self-cert.js`). **Built-in self-signed certificate generation** (would need `node-forge`, about 1.6 MB, or `selfsigned`) | New dependency | Medium / low |
 | B8 | **Move the frontend off the single 7,000-line JSX file** (Vite + modules) | Architecture change | Medium / high |
 | B9 | **AI tool-calling (function calling)** instead of plan-from-JSON once providers are stable | Architecture | Medium / medium |
 | B10 | **Electron/Tauri tray app**. Not needed for a window of its own any more (B19). It would add a tray icon and about 100 MB (Electron), and a browser inside XploBox that must be updated for every security hole; Edge updates itself | Runtime change, forbidden | — |
@@ -50,8 +50,13 @@ Ranked by impact against effort. **In scope** items are being done in this round
 | B28 | **Restore a copy from the settings history** with one click. Today it only compares: an `/export` can't simply be loaded over a running configuration, a backup can | Risk of a half-loaded configuration | Medium / high |
 | B29 | **Delete 17 old pictures in `screenshots/`** (4 MB, from version 0.4; no page shows them). The 11 the README shows are new and made by `npm run pictures` | "Never delete" without your word | Low / trivial |
 | B30 | **Say it when the other office refuses every tunnel**: today the VPN screen only says that it does not answer. The router's log knows the difference, and the page could name the remedy | None | Low / low |
-| B31 | **Change the Wi-Fi name and password in XploBox.** Today the search leads to a help text with the steps. Many MikroTiks have Wi-Fi in one of three different systems (`wireless`, `wifi`, CAPsMAN) | The virtual router has no Wi-Fi, so it can't be tested without real hardware | High / medium |
+| B31 | **Done in 2.8.0, not yet seen on real Wi-Fi (see D).** **Change the Wi-Fi name and password in XploBox.** Today the search leads to a help text with the steps. Many MikroTiks have Wi-Fi in one of three different systems (`wireless`, `wifi`, CAPsMAN) | The virtual router has no Wi-Fi, so it can't be tested without real hardware | High / medium |
 | B32 | **The rest of the help in Urdu**: titles, short answers and the most important steps are translated, the other steps, error texts and commands are English | Needs a person to read it, see B26 | High for Urdu users / medium |
+| B33 | **Guest Wi-Fi with one button**: a second network name for visitors, kept apart from your devices. Today the guest network uses a port of the router | Needs a MikroTik with real Wi-Fi to test | High for homes and shops / medium |
+| B34 | **The one-line install takes the newest published release** instead of the newest `main`, and compares its checksum. Needs releases that are published every time | Whoever can change `main` changes what people install | Medium / low |
+| B35 | **A weekly summary by Telegram**: how often each line failed, who used most, what changed on the router | More messages; off by default | Medium / low |
+| B36 | **Report the hanging MAC service to MikroTik** (RouterOS 7.16.2 and 7.25.3: after some hundred logins by MAC address in a few minutes, its `telnet` process takes the whole processor and answers nobody until a restart; SSH and WinBox by IP go on). `test/chr/maclogin.js` shows it | Needs your MikroTik account | Low / trivial |
+| B37 | **Your own certificate authority**: put one certificate on each phone once, and the warning is gone for good, also after a new certificate | One more secret key on the computer | Low / medium |
 
 ## C. Items stopped with evidence (rule 5)
 
@@ -104,4 +109,6 @@ A virtual router has no Wi-Fi, no LTE and no MikroTik hardware. Not proven yet:
 | MAC | Broadcasts from Windows with several network cards, Wi-Fi access points that isolate clients, and the Windows Firewall question |
 | MAC | A router without an address showing up in "Find my MikroTik" (it is expected to announce itself from 0.0.0.0) |
 | Read | Exact text of `print terse` for Wi-Fi (`configuration.ssid`, `.ssid`), WireGuard counters and `/log print` on each RouterOS version (several forms are accepted) |
+| Wi-Fi | Changing name and password on a real radio: how long it is off, whether phones come back, and access points managed by the router (CAPsMAN). The virtual router has these menus (new driver on 7, old one on 6.49) but no radio; there the commands, the special characters and the change by the router itself are proven |
+| Remote access | A phone that connects from outside, and the fixed name of MikroTik's cloud: the virtual routers have no internet address of their own |
 | 20 | How SmartScreen and antivirus programs react to the unsigned files on a normal Windows 10/11 PC; the uninstaller's question about deleting settings (CI can only test the silent path) |

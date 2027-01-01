@@ -53,7 +53,7 @@ test('every request that changes something belongs to an area', () => {
   const src = fs.readFileSync(path.join(root, 'server-enhanced.js'), 'utf8') + fs.readdirSync(path.join(root, 'lib')).filter(f => f.endsWith('.js')).map(f => fs.readFileSync(path.join(root, 'lib', f), 'utf8')).join('\n');
   const list = [...src.matchAll(/^\s*app\.(?:post|put|delete|patch)\('(\/api\/[^']+)'/gm)].map(m => m[1].replace(/:\w+/g, 'x')); assert.ok(list.length > 100, `${list.length} found`);
   assert.deepEqual(list.filter(p => areaOf(p) === 'unknown'), []);
-  assert.deepEqual([...new Set(list.map(areaOf))].filter(Boolean).sort(), [...AREAS].sort(), 'no area without a use');
+  assert.deepEqual([...new Set(list.map(areaOf))].filter(a => a && a !== 'undo').sort(), [...AREAS].sort(), 'no area without a use');
 });
 
 // A translation whose English text changed in the page would silently stop working.

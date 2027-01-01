@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.8.0 (1 Jan 2027)
+
+### New
+- **Install or update with one click or one line.** The installer looks for an earlier XploBox first, keeps its settings, port and automatic start, and says what it will do: install, update or install again. On Linux and macOS the old version runs until the new one is ready and comes back if the new one does not start.
+- **Wi-Fi screen**: change the name and the password with one button, show the QR code for phones, and see who is connected and how good the signal is. It knows the old and the new Wi-Fi menus of RouterOS and access points managed by the router. If you use this Wi-Fi yourself, the router makes the change on its own and takes it back when nobody returns.
+- **Remote access with one button**: give the device a name, scan the code with the phone, ready. XploBox makes the tunnel, the keys and a free address. Does your provider change your address? **Use a fixed name** switches on MikroTik's free name for your router.
+- **What a login may do**: make a login that may only look, or only change some areas, such as devices and blocked sites. Also: groups in plain words, own groups, switch a login off, and allow it only from some addresses. XploBox never lets you lock yourself out.
+- **Phones and other computers, encrypted**: one switch in Settings, a QR code, and nobody on the network can read the password. You can let other devices *only look*.
+- **Who is logged in**: see the open logins and end one of them, or all others. XploBox can log out by itself when nobody uses it.
+- **More settings, all at once without "Save"**: colours, text size, how often screens refresh, how long the router waits before it takes a change back, your own favourites on top of the menu, what the home screen shows. Save all settings to a file, load them on another computer, or reset them.
+- **The search forgives typing errors**, finds devices, rules, open ports, logins and settings by name, and can pause a device or block an app directly.
+- **Look for a new version** in Settings → About. Only when you press it.
+
+### Better
+- All screens have the same heading, tables are as high as their rows, and Simple mode uses everyday words.
+- The page is a quarter smaller on its way to the browser, and the browser keeps it until XploBox changes.
+- Newest packages and Node. No package with a known security hole. XploBox from source now needs Node.js 22.18 or newer.
+- More than 300 new Urdu texts.
+
+### Fixed
+- **Windows, from source**: every run of `install.bat` copied old NetForge settings over newer XploBox settings. Automatic start kept starting the old folder after an update from a new one. The Windows Firewall kept the old port after a change. And `install.bat` said "ready" when XploBox did not start.
+- Taking a right away from an own group of logins did nothing on the router.
+- On RouterOS 6 some lists were asked for in a way it refuses.
+- `start.sh` and `start.bat` said "did not start" when XploBox uses a certificate of its owner.
+- A request that was still running while somebody logged out ended with a server error.
+- A new WireGuard device could be added to a tunnel that leads to a VPN provider or to another office. XploBox now uses a tunnel for devices, and makes one if there is none.
+
+### Good to know
+- What a login may do in XploBox is a rule of XploBox. WinBox does not know it: there, the group of the login counts.
+- Changing the Wi-Fi is tested on MikroTik's virtual router, which has the settings but no radio. It is not yet tested on a MikroTik with real Wi-Fi.
+- Each phone warns once about the certificate, because XploBox made it itself. Its fingerprint is in Settings.
+
 ## 2.7.0 (29 Dec 2026)
 
 ### New

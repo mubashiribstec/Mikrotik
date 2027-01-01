@@ -1546,7 +1546,6 @@
  "Hide devices": "آلات چھپائیں",
  "How fast one device or the whole network may be.": "ایک آلہ یا پورا نیٹ ورک کتنا تیز ہو سکتا ہے۔",
  "In {Wireless} you type a new name or password and press Save. All devices must connect again afterwards.": "{Wireless} میں نیا نام یا پاس ورڈ لکھیں اور محفوظ کریں دبائیں۔ اس کے بعد تمام آلات کو دوبارہ جڑنا ہوگا۔",
- "Install the app “WireGuard” on the device, press +, and scan the QR code.": "آلے پر “WireGuard” ایپ لگائیں، + دبائیں اور QR کوڈ سکین کریں۔",
  "It has a radio, but no name yet. Set it up once in WinBox (Quick Set); after that you can change it here.": "اس میں ریڈیو ہے مگر ابھی نام نہیں۔ ایک بار WinBox (Quick Set) میں سیٹ کریں؛ اس کے بعد یہاں بدل سکتے ہیں۔",
  "Let a game, a camera or a server at home be reached from the internet.": "گھر کے گیم، کیمرے یا سرور تک انٹرنیٹ سے پہنچنے دیں۔",
  "Logins and rights": "لاگ ان اور اختیارات",
@@ -1662,5 +1661,18 @@
  "Sent": "بھیجا",
  "Off": "آف",
  "Text": "متن",
- "Block": "بند کریں"
+ "Block": "بند کریں",
+ "Your internet provider gives this router no address of its own, so it can't be reached from outside. Ask the provider for a public IP address.": "آپ کا انٹرنیٹ فراہم کنندہ اس راؤٹر کو اپنا پتہ نہیں دیتا، اس لیے باہر سے اس تک نہیں پہنچا جا سکتا۔ فراہم کنندہ سے پبلک IP پتہ مانگیں۔",
+ "Install the app “WireGuard” on the phone.": "فون پر “WireGuard” ایپ لگائیں۔",
+ "Press + and scan this code.": "+ دبائیں اور یہ کوڈ سکین کریں۔",
+ "Switch it on when you are away from home.": "جب گھر سے باہر ہوں تو اسے آن کریں۔",
+ "Save as a file": "فائل کے طور پر محفوظ کریں",
+ "For a computer: open it in the WireGuard program": "کمپیوٹر کے لیے: اسے WireGuard پروگرام میں کھولیں",
+ "XploBox does not keep this code. Did you close it too early? Remove the device and add it again.": "XploBox یہ کوڈ محفوظ نہیں رکھتا۔ جلدی بند کر دیا؟ آلہ ہٹا کر دوبارہ شامل کریں۔",
+ "Does your provider change your address now and then? MikroTik gives your router a free name that stays the same.": "کیا فراہم کنندہ کبھی کبھی آپ کا پتہ بدل دیتا ہے؟ MikroTik آپ کے راؤٹر کو ایک مفت نام دیتا ہے جو نہیں بدلتا۔",
+ "Use a fixed name": "مستقل نام استعمال کریں",
+ "Asking MikroTik…": "MikroTik سے پوچھ رہے ہیں…",
+ "This name stays the same when your address changes": "پتہ بدلنے پر بھی یہ نام وہی رہتا ہے",
+ "The router has no name from MikroTik yet. Try again in a minute.": "راؤٹر کو ابھی MikroTik سے نام نہیں ملا۔ ایک منٹ بعد دوبارہ کوشش کریں۔",
+ "Fixed name of the router switched on": "راؤٹر کا مستقل نام آن کیا گیا"
 }

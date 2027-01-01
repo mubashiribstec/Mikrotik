@@ -233,6 +233,8 @@ function normMac(val) {
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', false);
+// An address is written in one way only. Otherwise /API/users or /api/users/ reaches a route past the checks that look at the address.
+app.set('case sensitive routing', true); app.set('strict routing', true);
 
 // Security headers. XploBox is same-origin only: no CORS headers are sent,
 // so other websites open in the user's browser cannot call this API.
@@ -1211,9 +1213,10 @@ async function rosPrint(conn, menu, { where = null, match = null, staticOnly = f
 
 // One property of one item, exactly as stored. `print` can't be trusted for scripts: they are
 // printed without quotes, so their end can't be seen. Returns '' when there is no such item.
+// where = null: a menu with one set of values, such as /ip cloud.
 async function rosGet(conn, menu, where, prop, { lineEnds = false } = {}) {
   if (conn instanceof RouterAPIConnection) return String(((await rosPrint(conn, menu, { where }))[0] || {})[_normKey(prop)] ?? '');
-  const out = await conn.execute(`:put [${menu} get [find ${rosWhere({ where })}] ${prop}]`);
+  const out = await conn.execute(`:put [${menu} get ${where ? `[find ${rosWhere({ where })}] ` : ''}${prop}]`);
   if (rosError(out) || /^no such item/i.test(String(out).trim())) return '';
   const text = String(out).replace(/\r/g, '').replace(/\n$/, ''), breaks = text.split('\n').length - 1;
   if (!breaks || !lineEnds) return text;
@@ -2046,7 +2049,7 @@ let safeUndo = null, impact = null; // set further down
 app.use('/api/', apiLimiter);
 // May this login change this? (lib/rights.js)
 const liveSession = (req) => { const s = sessions.get(req.headers['x-session-id']); return s && !sessionExpired(s) ? s : null; };
-const rights = createRights({ rosPrint: (...a) => rosPrint(...a), sessionOf: liveSession, connectionOf: (req) => getConnection(req.headers['x-session-id']), isHere: isLoopbackReq, network: () => network || {} });
+const rights = createRights({ rosPrint: (...a) => rosPrint(...a), sessionOf: liveSession, connectionOf: (req) => getConnection(req.headers['x-session-id']), isHere: isLoopbackReq, network: () => network || {}, undoes: (conn, id) => safeUndo.pathsOf(conn, id) });
 app.use(rights.middleware);
 // What can go wrong with this change? Asked first, answered with 428 when there is a risk (lib/impact.js).
 app.use((req, res, next) => impact(req, res, next));
@@ -3457,6 +3460,16 @@ async function wireguardNetworkCheck(conn, iface, peerCidr) {
   return checks;
 }
 
+// The tunnel for phones and laptops. Never one that leads somewhere else: to a VPN provider, another office or MikroTik's "Back To Home".
+async function tunnelForDevices(conn, ifaces) {
+  const [peers, addrs] = await Promise.all([rosPrintSafe(conn, '/interface wireguard peers'), rosPrintSafe(conn, '/ip address')]);
+  const leads = (p) => !/^(none|0\.0\.0\.0|::|)$/.test(p.endpoint_address || '') || String(p.allowed_address || '').split(',').some(a => a && !/\/(32|128)$/.test(a.trim()));
+  return ifaces.find(i => {
+    const own = addrs.find(a => a.interface === i.name && !truthy(a.disabled)), c = own && parseCidr(own.address);
+    return !truthy(i.disabled) && !/^back-to-home/.test(i.name || '') && (!c || c.prefix <= 30) && !peers.some(p => p.interface === i.name && leads(p));
+  });
+}
+
 // A free address for the next device: in the network the tunnel has already, else in a private one this router does not use.
 async function nextPeerAddress(conn, iface) {
   const [addrs, peers] = await Promise.all([rosPrintSafe(conn, '/ip address'), rosPrintSafe(conn, '/interface wireguard peers')]);
@@ -3471,10 +3484,14 @@ async function nextPeerAddress(conn, iface) {
 }
 
 // Public address to put in the client's Endpoint line (first WAN with an address). MikroTik's own name for the router keeps working when the address changes.
+// MikroTik's free name for this router. It follows the address when the provider changes it.
+async function cloudName(conn) {
+  const c = parseRouterOSKeyValue(await conn.execute('/ip cloud print'))[0] || {};
+  return { on: truthy(c.ddns_enabled), name: truthy(c.ddns_enabled) && /^[a-z0-9.-]+\.sn\.mynetname\.net$/i.test(c.dns_name || '') ? c.dns_name : undefined };
+}
 async function wireguardEndpointHint(conn) {
   try {
-    const wans = await fetchWanStatus(conn), cloud = parseRouterOSKeyValue(await conn.execute('/ip cloud print').catch(() => ''))[0] || {};
-    const name = truthy(cloud.ddns_enabled) && /^[a-z0-9.-]+\.sn\.mynetname\.net$/i.test(cloud.dns_name || '') ? cloud.dns_name : undefined;
+    const [wans, { name }] = await Promise.all([fetchWanStatus(conn), cloudName(conn).catch(() => ({}))]);
     const w = wans.find(x => x.ip && x.ip !== '—');
     if (!w) return null;
     const ip = w.ip.split('/')[0];
@@ -3498,9 +3515,13 @@ app.post('/api/vpn/peer/add', async (req, res) => {
 
     const conn = getConnection(sessionId);
     let ifaces = await rosPrint(conn, '/interface wireguard');
-    if (!ifaces.length && createInterface === true) { await addWireguard(conn, 'wireguard1', 51820, 1420); ifaces = await rosPrint(conn, '/interface wireguard'); }
+    let ifRow = interfaceName ? ifaces.find(i => i.name === interfaceName) : await tunnelForDevices(conn, ifaces);
+    if (!ifRow && !interfaceName && createInterface === true) {
+      let n = 1, port = 51820; while (ifaces.some(i => i.name === `wireguard${n}`)) n++; while (ifaces.some(i => parseInt(i.listen_port, 10) === port)) port++;
+      await addWireguard(conn, `wireguard${n}`, port, 1420); ifaces = await rosPrint(conn, '/interface wireguard'); ifRow = ifaces.find(i => i.name === `wireguard${n}`);
+    }
     if (!ifaces.length) return res.status(404).json({ error: 'No WireGuard interface yet. Create one first.' });
-    const ifRow = interfaceName ? ifaces.find(i => i.name === interfaceName) : ifaces[0];
+    if (!ifRow && !interfaceName) ifRow = ifaces[0];
     if (!ifRow) return res.status(400).json({ error: `No WireGuard interface named "${interfaceName}"` });
     if (!rosToken(ifRow.name)) return res.status(400).json({ error: 'Unsupported interface name' });
     const iface = { name: ifRow.name, listenPort: parseInt(ifRow.listen_port, 10) || 51820, publicKey: ifRow.public_key || '' };
@@ -3546,9 +3567,19 @@ app.post('/api/vpn/peer/add', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
+app.post('/api/vpn/cloud-name', setupGuard(async (req, res, conn) => {
+  await rosRun(conn, '/ip cloud set ddns-enabled=yes', 'Switch on the name');
+  // The router asks MikroTik for its name. That takes a few seconds.
+  for (let left = 12; ; left--) {
+    const { name } = await cloudName(conn);
+    if (name || !left) return res.json({ success: true, name: name || null, message: name ? 'This name stays the same when your address changes' : 'The router has no name from MikroTik yet. Try again in a minute.' });
+    await new Promise(done => setTimeout(done, 1000));
+  }
+}));
+
 app.get('/api/vpn/peer/next', async (req, res) => {
   try {
-    const conn = getConnection(req.headers['x-session-id']), first = (await rosPrintSafe(conn, '/interface wireguard'))[0];
+    const conn = getConnection(req.headers['x-session-id']), ifaces = await rosPrintSafe(conn, '/interface wireguard'), first = (await tunnelForDevices(conn, ifaces)) || ifaces[0];
     res.json({ address: await nextPeerAddress(conn, first && first.name) });
   } catch (err) { sendError(res, err); }
 });
@@ -4135,7 +4166,8 @@ async function linesBack(conn) {
   } : null;
 }
 // The exact opposite of a change (lib/opposites.js), used by the way back for risky changes and the Undo button.
-const wifi = createWifi({ rosPrint, rosPrintSafe, rosRun, rosGet, rosEscape, rosError, badInput, conflict, isApi: (conn) => conn instanceof RouterAPIConnection });
+const wifi = createWifi({ rosPrint, rosPrintSafe, rosRun, rosGet, rosEscape, rosError, badInput, conflict,
+  apiRun: (conn, cmd, words) => (conn instanceof RouterAPIConnection ? changeLog.watch(cmd, async () => { await conn.send(words); return ''; }) : conn.execute(cmd)) });
 const opposites = createOpposites({ rosPrint, rosPrintWithIds, rosRun, rosGet, rosEscape, conflict, dnsSettings, linesBack, wifiBack: wifi.back });
 safeUndo = createSafeUndo({
   rosPrint, rosPrintSafe, rosRun, rosEscape, conflict, badInput, opposites, canConnect, internetWorks, cutsOff, stopsInternet,

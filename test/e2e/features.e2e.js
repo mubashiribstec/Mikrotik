@@ -4,7 +4,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { chromium, devices } = require('playwright');
-const { startMockRouter } = require('../mock-router.js');
+const { startMockRouter, wifiRouter } = require('../mock-router.js');
 process.env.XPLOBOX_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xplobox-e2e-feat-')); process.env.XPLOBOX_MONITOR_MS = '300'; process.env.XPLOBOX_UNDO_TEST_S = '4';
 
 const BUNDLED = '/opt/pw-browsers/chromium';
@@ -163,6 +163,27 @@ test('every form does its job with the values it starts with', async () => {
   await box.getByLabel('New password again').fill('Str0ng-pass-2'); await box.getByText(/You use this account now/).waitFor(); await box.getByRole('button', { name: 'Change password' }).click(); await page.getByText('The password of admin is changed.').waitFor(); assert.equal(c['/user'].find(u => u.name === 'admin').password, 'Str0ng-pass-2');
   assert.deepEqual(errors.filter(e => !/status of 400 .*scheduler\/add/.test(e)), []); // refused on purpose, above
   await ctx.close();
+});
+
+// The two things a family asks for most, in Simple mode on a phone: another Wi-Fi password, and the way home from outside.
+test('the Wi-Fi gets a new password, and a phone gets remote access, with one button each', async () => {
+  const kept = structuredClone(two.config); wifiRouter(two.config); const c = two.config; c['/interface wireguard'] = []; c['/interface wireguard peers'] = [];
+  const { ctx, page, errors, main, go, login } = await open(devices['iPhone 13']); await login(two);
+  try {
+    await go('Wireless'); const save = main.getByRole('button', { name: 'Save', exact: true }).first(), pass = main.getByLabel('New password').first(); await pass.waitFor(); assert.equal(await save.isDisabled(), true);
+    await main.getByRole('button', { name: 'Show password and QR code' }).first().click(); await main.getByText('old house 12').waitFor(); await main.getByRole('img', { name: 'QR code' }).waitFor(); await noSideways(page);
+    await pass.fill('short'); assert.equal(await save.isDisabled(), true); await pass.fill('new house 34'); await save.click(); await page.getByText('The Wi-Fi has a new password').waitFor();
+    assert.equal(c['/interface wifi'][0]['security.passphrase'], 'new house 34'); assert.equal(await main.getByText('old house 12').count(), 0, 'the old password is gone from the page');
+    await main.getByRole('button', { name: 'Devices and signal' }).first().click(); await main.getByText(/signal$/).first().waitFor(); await noSideways(page);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wifi.png`, fullPage: true });
+    await go('VPN'); await main.getByRole('button', { name: 'Add a device' }).click(); await main.getByLabel(/^Name/).fill('Phone of Sara'); await noSideways(page); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/vpn-add.png` }); await main.getByRole('button', { name: 'Add', exact: true }).click();
+    const qr = page.getByRole('img', { name: 'QR code' }); await main.getByText('Ready. Now connect the device:').waitFor(); await noSideways(page);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/vpn.png`, fullPage: true });
+    const peer = c['/interface wireguard peers'][0]; assert.equal(peer.comment, 'Phone of Sara'); const at = peer['allowed-address']; assert.match(at, /^10\.\d+\.0\.2\/32$/); assert.equal(c['/interface wireguard'].length, 1); assert.ok(c['/ip address'].some(a => a.interface === c['/interface wireguard'][0].name && a.address === at.replace('.2/32', '.1/24')));
+    await qr.waitFor(); await main.getByText('Phone of Sara', { exact: true }).first().waitFor(); 
+    const [file] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: 'Save as a file' }).click()]); assert.equal(file.suggestedFilename(), 'Phone-of-Sara.conf'); // at most 15 signs, or WireGuard for Windows refuses it
+    assert.match(fs.readFileSync(await file.path(), 'utf8'), /^\[Interface\]\nPrivateKey = \S{44}\nAddress = 10\.\d+\.0\.2\/32/); assert.deepEqual(errors, []);
+  } finally { await ctx.close(); for (const k of Object.keys(c)) delete c[k]; Object.assign(c, kept); }
 });
 
 test('scripts, settings history and the problem report', async () => {

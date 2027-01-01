@@ -163,6 +163,24 @@ This time the question was not "does the feature work" but "what happens on a ba
 
 Not tested: a real Ollama and a real AI service.
 
+## Round 10: logins with limits, one-click install, Wi-Fi, 2.8.0 (1 Jan 2027)
+
+| Tried | Found |
+|---|---|
+| A limited login that writes the address in another way (`/API/users/add`, `/api/config/export/`) | **A way around the limits**, and around the check for other websites: Express takes both for the same route, the checks compared the exact text. An address is now written in one way only, everything else is 404. The limits are new in this version. Other websites had a second lock in every version: each request needs the session number in a header that they can't send |
+| A phone that may only look, and the Undo button | It could take back the change of somebody else. Undo and Keep now need the right for the change they belong to |
+| A login that may only use the terminal | After that fix it could not keep its own command, and the router would have taken it back. Found while reading the fix, before it was built |
+| A login that loses a right through its own group (virtual router) | Nothing happened: RouterOS keeps a right that is only left out. Every right is named now, and read back |
+| The Wi-Fi change over the plain API | With SSH the router makes the change by itself; over the API it was sent command by command, and the connection was gone after the first one. The API uses the router's own script now too |
+| A new phone for remote access on a router that has a WireGuard tunnel to a VPN provider | It was put into that tunnel. Tunnels that lead somewhere else are left alone now, and "Back To Home" of MikroTik too |
+| Names for the search on RouterOS 6 (virtual router) | Nothing was found: its command line has no `proplist` |
+| `install.bat` from a new folder (GitHub's Windows machine, and reading) | `Get-FileHash` is missing when PowerShell 7 started it; old NetForge settings replaced newer ones; automatic start kept the old folder; the firewall kept the old port; "ready" although XploBox did not start |
+| `install.sh` with a folder of your own | A folder with the same name and `.old` or `.new` behind it would have been deleted without looking. It is refused now |
+| Login by MAC address, hundreds of times on RouterOS 7.25.3 | The router's MAC service hangs here too, after 421 and 445 good logins (known from 7.16.2). XploBox can't repair that. The test asks the router for proof and then says so |
+| The switch back of the office VPN on RouterOS 7.16.2 | Sometimes takes longer than the 25 seconds XploBox waits. It says "not yet" honestly, and the switch comes later. The test waits for it now |
+
+Not tested: real Wi-Fi, a phone from outside, and the fixed name of MikroTik's cloud.
+
 ## What this audit can't show
 
 No MikroTik hardware (only MikroTik's virtual router), no real AI service and no ordinary Windows PC was used. See the UNVERIFIED list in [SUGGESTIONS.md](SUGGESTIONS.md).

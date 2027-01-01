@@ -4297,6 +4297,7 @@ const VPN_PROTOCOLS_META = [
 ];
 
 const VpnScreen = ({ sessionId }) => {
+  const mobile = useIsMobile(), [naming, setNaming] = React.useState(false);
   const [vpn, setVpn]             = React.useState({ wireguard: { enabled: false, interfaces: [], peers: [] }, l2tp: { enabled: false, peers: 0 }, pptp: { enabled: false, peers: 0 }, ovpn: { enabled: false, peers: 0 } });
   const [loading, setLoading]     = React.useState(true);
   const [activeProto, setActiveProto] = React.useState('wireguard');
@@ -4437,6 +4438,11 @@ const VpnScreen = ({ sessionId }) => {
   };
 
   const changePeer = async (act) => { try { const r = await act(); UI.toast(r.message, 'good'); await load(); } catch (e) { UI.toast(e.message, 'bad'); } };
+  const fixedName = async () => {
+    setNaming(true);
+    try { const r = await API.call(sessionId, '/api/vpn/cloud-name', { method: 'POST', body: '{}' }); if (r.name) setEndpoint(r.name); UI.toast(r.message, r.name ? 'good' : 'warn'); } catch (e) { if (!e.cancelled) UI.toast(e.message, 'bad'); }
+    setNaming(false);
+  };
   const handleRemovePppSecret = async (name) => {
     try { await API.removePppSecret(sessionId, name); await load(); } catch (e) { UI.toast(e.message, 'bad'); }
   };
@@ -4465,7 +4471,7 @@ const VpnScreen = ({ sessionId }) => {
 
       <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {/* protocol summary cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, order: simpleNames && (created || showPanel) ? 1 : 0 }}>
           {VPN_PROTOCOLS_META.filter(p => !simpleNames || p.id === 'wireguard' || p.id === 'l2tp' || protoStats[p.id].enabled).map(proto => {
             const st = protoStats[proto.id] || {};
             return (
@@ -4482,7 +4488,7 @@ const VpnScreen = ({ sessionId }) => {
           })}
         </div>
 
-        {addMsg && <div style={{ fontSize: 11, padding: '8px 12px', borderRadius: 8, background: addMsg.includes('✓') ? 'rgba(34,197,94,0.1)' : addMsg.includes('✗') ? 'rgba(239,68,68,0.1)' : 'rgba(var(--ink),0.05)', color: msgTone(addMsg) }}>{addMsg}</div>}
+        {addMsg && !(simpleNames && created) && <div style={{ fontSize: 11, padding: '8px 12px', borderRadius: 8, background: addMsg.includes('✓') ? 'rgba(34,197,94,0.1)' : addMsg.includes('✗') ? 'rgba(239,68,68,0.1)' : 'rgba(var(--ink),0.05)', color: msgTone(addMsg) }}>{addMsg}</div>}
 
         {activeProto === 'wireguard' && created && (
           <ACard pad={16}>
@@ -4499,14 +4505,30 @@ const VpnScreen = ({ sessionId }) => {
             {created.privateKey ? (
               <>
                 <ALabeledField label="Router's public address" sub="what the device connects to" value={endpoint} onChange={e => setEndpoint(e.target.value)} mono />
-                {created.endpointHint?.private && <div style={{ fontSize: 11, color: 'var(--warn-text)', marginTop: 6 }}>The internet port has a private/carrier address ({created.endpointHint.ip}): the router is probably not reachable from the internet. Use your public IP or a DDNS name.</div>}
+                {created.endpointHint?.private && simpleNames && <div style={{ fontSize: 12, color: 'var(--warn-text)', marginTop: 6, lineHeight: 1.5 }}>Your internet provider gives this router no address of its own, so it can't be reached from outside. Ask the provider for a public IP address.</div>}
+                {created.endpointHint?.private && !simpleNames && <div style={{ fontSize: 11, color: 'var(--warn-text)', marginTop: 6 }}>The internet port has a private/carrier address ({created.endpointHint.ip}): the router is probably not reachable from the internet. Use your public IP or a DDNS name.</div>}
+                {created.endpointHint && !created.endpointHint.private && !created.endpointHint.name && endpoint === created.endpointHint.ip && (
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+                    <span style={{ flex: '1 1 220px', fontSize: 12, color: A.textDim, lineHeight: 1.5 }}>Does your provider change your address now and then? MikroTik gives your router a free name that stays the same.</span>
+                    <ABtn kind="secondary" disabled={naming} onClick={fixedName}>{naming ? 'Asking MikroTik…' : 'Use a fixed name'}</ABtn>
+                  </div>
+                )}
+                {simpleNames && buildClientConfig(created) && (
+                  <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 14 }}>
+                    <div style={{ background: '#fff', padding: 8, borderRadius: 10 }}><QrImage text={buildClientConfig(created)} size={220} /></div>
+                    <ol style={{ flex: '1 1 200px', margin: 0, paddingInlineStart: 20, fontSize: 13, color: A.text, lineHeight: 1.8 }}>
+                      <li>Install the app “WireGuard” on the phone.</li><li>Press + and scan this code.</li><li>Switch it on when you are away from home.</li>
+                    </ol>
+                  </div>
+                )}
                 {buildClientConfig(created) ? (
-                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                     <ABtn kind="secondary" onClick={() => { navigator.clipboard?.writeText(buildClientConfig(created)).then(() => UI.toast('Config copied', 'good'), () => {}); }}>Copy config</ABtn>
-                    <ABtn kind="primary" onClick={() => setQrTarget(buildClientConfig(created))}>Show QR code</ABtn>
+                    <ABtn kind="secondary" title="For a computer: open it in the WireGuard program" onClick={() => saveTextFile(`${created.name.replace(/[^\w=+.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 15) || 'xplobox'}.conf`, buildClientConfig(created))}>Save as a file</ABtn>
+                    {!simpleNames && <ABtn kind="primary" onClick={() => setQrTarget(buildClientConfig(created))}>Show QR code</ABtn>}
                   </div>
                 ) : <div style={{ fontSize: 11, color: A.textFaint, marginTop: 8 }}>{created.router?.publicKey ? 'Enter the router\'s public address to get the config.' : "The router didn't report its public key, so no config can be made."}</div>}
-                <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 8, lineHeight: 1.5 }}>{simpleNames && <>Install the app “WireGuard” on the device, press +, and scan the QR code. </>}This is the only time the config can be shown: the private key is not saved.</div>
+                <div style={{ fontSize: 11.5, color: A.textFaint, marginTop: 8, lineHeight: 1.5 }}>{simpleNames ? 'XploBox does not keep this code. Did you close it too early? Remove the device and add it again.' : 'This is the only time the config can be shown: the private key is not saved.'}</div>
               </>
             ) : <div style={{ fontSize: 11, color: A.textFaint }}>The device made its own keys: set the router's public key <code style={{ fontFamily: A.mono }}>{created.router?.publicKey}</code> and port {created.router?.listenPort} in its WireGuard app.</div>}
           </ACard>
@@ -4573,11 +4595,11 @@ const VpnScreen = ({ sessionId }) => {
               </div>
 
               {showPanel && (
-                <div style={{ width: 272, flexShrink: 0 }}>
+                <div style={{ width: 272, flexShrink: 0, order: mobile ? -1 : 0 }}>
                   <ACard pad={16}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: A.text, marginBottom: 14 }}>{simpleNames ? 'Add a device' : 'Add WireGuard peer'}</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <ALabeledField label={simpleNames ? 'Name' : 'Peer name'} sub="e.g. Ali's phone" value={peerName} onChange={e => setPeerName(e.target.value)} />
+                      <ALabeledField label={simpleNames ? 'Name' : 'Peer name'} autoFocus sub="e.g. Ali's phone" value={peerName} onChange={e => setPeerName(e.target.value)} />
                       {!simpleNames && <><ALabeledField label="Tunnel address" sub="blank = the next free one" value={peerIp} onChange={e => setPeerIp(e.target.value)} mono />
                       <ALabeledField label="Peer public key" sub="generated, or paste from the app" value={peerPub} onChange={e => { setPeerPub(e.target.value); }} mono />
                       <ABtn kind="secondary" onClick={handleGenKeys}>Generate new keys</ABtn>

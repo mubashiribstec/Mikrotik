@@ -74,7 +74,7 @@ jobs:
           test/chr/boot.sh "$v" "$RUNNER_TEMP/chr"
       - run: node test/chr/probe.js prepare
       - name: Many logins by MAC address
-        run: sudo ip netns exec pc env "PATH=$PATH" timeout 400 node test/chr/maclogin.js
+        run: sudo ip netns exec pc env "PATH=$PATH" timeout 480 node test/chr/maclogin.js
 
   vpn:
     name: Office VPN ${{ matrix.part }} ${{ matrix.version }}

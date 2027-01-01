@@ -41,6 +41,26 @@ test('a limited login: only its areas, no full copies, no terminal; full logins 
   const me = (await go(ali, 'GET', '/api/logins')).body; assert.deepEqual(me.me.areas, ['devices', 'blocking']); assert.equal(me.me.group, 'write');
 });
 
+// Express would take /API/users for /api/users, and /api/users/ too. The checks look at the address, so there is one way to write it.
+test('no way around the limits: capital letters, a slash at the end, and Undo of a change one may not make', async () => {
+  const ali = await login('ali'), zara = await login('zara'), boss = await login('boss'), n = router.config['/ip route'].length, route = { destination: '10.9.1.0/24', gateway: '192.168.88.2' };
+  for (const p of ['/API/routes/add', '/Api/Routes/Add', '/api/routes/add/', '/api//routes/add', '/api/ROUTES/add', '/api/%72outes/add']) { const r = await go(ali, 'POST', p, route); assert.ok([403, 404].includes(r.status), `${p} ${r.status}`); }
+  for (const p of ['/API/config/export', '/api/config/export/', '/api/Config/Export', '/api/config/Export']) { const r = await go(ali, 'GET', p); assert.ok(r.status !== 200 || !/\/ip address/.test(JSON.stringify(r.body)), `${p} ${r.status}`); }
+  assert.equal(router.config['/ip route'].length, n);
+  let r = await go(boss, 'POST', '/api/routes/add', route, { 'x-check': '1' }); assert.equal(r.status, 200, JSON.stringify(r.body)); const id = (await go(boss, 'GET', '/api/undo')).body.recent[0].id;
+  for (const who of [ali, zara]) { r = await go(who, 'POST', '/api/undo/last', { id }); assert.equal(r.status, 403, JSON.stringify(r.body)); } assert.equal(router.config['/ip route'].length, n + 1);
+  assert.equal((await go(boss, 'POST', '/api/undo/last', { id })).status, 200); assert.equal(router.config['/ip route'].length, n); assert.equal((await go(ali, 'POST', '/api/undo/last', { id })).status, 409, 'gone: the honest answer');
+  // A typed command with a timer on the router: who may type may also keep it, somebody else may not.
+  users().push({ name: 'tina', group: 'write', comment: '[xplobox terminal]' }); const tina = await login('tina');
+  await go(tina, 'POST', '/api/terminal/mode', { readOnly: false });
+  router.config['/ip address'].push({ address: '127.0.0.1/8', interface: 'bridge' }); const typed = { command: '/ip address remove [find address="127.0.0.1/8"]' }; r = await go(tina, 'POST', '/api/terminal/exec', typed); assert.equal(r.status, 409);
+  r = await go(tina, 'POST', '/api/terminal/exec', { ...typed, confirm: r.body.confirmToken }, { 'x-safe-undo': '1' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok((await go(tina, 'GET', '/api/undo')).body.pending); assert.equal((await go(ali, 'POST', '/api/undo/now')).status, 403); assert.equal((await go(ali, 'POST', '/api/undo/keep')).status, 403); r = await go(tina, 'POST', '/api/undo/keep'); assert.equal(r.status, 200, JSON.stringify(r.body));
+  // Its own change it may take back.
+  r = await go(ali, 'POST', '/api/devices/pause', { mac: 'AA:BB:CC:00:00:01', ip: '192.168.88.20', paused: true }, { 'x-check': '1' }); assert.equal(r.status, 200); const own = (await go(ali, 'GET', '/api/undo')).body.recent[0];
+  if (own) assert.equal((await go(ali, 'POST', '/api/undo/last', { id: own.id })).status, 200); else await go(ali, 'POST', '/api/devices/pause', { mac: 'AA:BB:CC:00:00:01', ip: '192.168.88.20', paused: false });
+});
+
 test('changing a login: group, off and on, addresses, limits; at once, with Undo, and never a lock-out', async () => {
   const boss = await login('boss'), ali = await login('ali'), set = (b, h) => go(boss, 'POST', '/api/users/set', b, h), row = (n) => users().find(u => u.name === n);
   let list = (await go(boss, 'GET', '/api/users')).body, a = list.find(u => u.name === 'ali'); assert.equal(a.comment, 'Front desk'); assert.deepEqual(a.areas, ['devices', 'blocking']); assert.equal(list.find(u => u.name === 'boss').areas, null);

@@ -301,7 +301,11 @@ async function recover() {
       let p = await phone(); assert.deepEqual([p.name, p.enabled, p.connected], ['Lost phone', true, false], 'never used, so not connected');
       await ok('/api/vpn/peer/toggle', { publicKey, enabled: false }); p = await phone(); assert.equal(p.enabled, false); await ok('/api/vpn/peer/toggle', { publicKey, enabled: true }); p = await phone(); assert.equal(p.enabled, true);
       await ok('/api/vpn/peer/remove', { publicKey }); assert.equal(await phone(), undefined);
+      // One button: no address given, the router's own network is found or made.
+      const next = (await ok('/api/vpn/peer/next')).address, k2 = (await ok('/api/vpn/wireguard/generate-keys', {})).publicKey, one = await ok('/api/vpn/peer/add', { name: 'One button', publicKey: k2, setupNetwork: true, createInterface: true }); assert.match(next, /^10\.0\.0\.2\/32$|^1[07]/);
+      assert.equal(one.peer.allowedAddress, next); assert.ok(one.network.every(n => n.ok), JSON.stringify(one.network)); assert.match((await ok('/api/vpn/peer/next')).address, /\.3\/32$/); await ok('/api/vpn/peer/remove', { publicKey: k2 });
     }
+    const ddns = (await raw(':put [/ip cloud get ddns-enabled]')).trim(); assert.match(ddns, /^(yes|no|true|false|auto)$/); assert.equal((await raw(`/ip cloud set ddns-enabled=${ddns === 'auto' ? 'auto' : 'no'}`)).trim(), ''); console.log('     fixed name:', ddns);
     await ok('/api/vpn/l2tp/toggle', { enabled: true, ipsecSecret: 'Shared-key-123' }); await ok('/api/vpn/l2tp/user/add', { name: 'ali', password: 'Str0ng-pass-2' });
     await ok('/api/vpn/l2tp/user/add', { name: 'left', password: 'Str0ng-pass-2' }); await ok('/api/vpn/ppp-secret/remove', { name: 'left' }); assert.ok(!JSON.stringify(await ok('/api/vpn/ppp-secrets')).includes('"left"'));
     await ok('/api/firewall/geo-block', { country: 'KP', block: true }); await ok('/api/firewall/geo-block', { country: 'KP', block: false });
@@ -332,6 +336,10 @@ async function recover() {
   });
   // The virtual router has no radio, but on RouterOS 7 it can manage access points: the profiles are real, and so is the syntax.
   await step('the name and password of the Wi-Fi', async () => {
+    // A change of the Wi-Fi one uses oneself has to go on without the connection, over the API too.
+    const r = await call('/api/login', { host: '192.168.88.1', apiPort: 8728, username: 'admin', password: '', connectionType: 'api' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    await mod._internals.connections.get(r.body.sessionId).send(['/execute', '=script=:delay 1s; :log info "xb-api \\"one\\" \\$x"; :log info xb-api-two']); mod._internals.endSession(r.body.sessionId);
+    await until('the script goes on after the connection is closed', async () => /xb-api "one" \$x[\s\S]*xb-api-two/.test(await raw('/log print where message~"^xb-api"')), 10000);
     const pass = 'Lab$word "1"; x\\y', name = 'Lab; "two" $x';
     if (/bad command name|expected end/i.test(await raw('/interface wifi configuration print terse'))) console.log('     no menu for the newer Wi-Fi here');
     else {
@@ -340,7 +348,8 @@ async function recover() {
       await ok('/api/wifi/change', { network: 'Lab one', name, password: pass }); assert.equal((await ok('/api/wifi')).networks[0].name, name); assert.equal((await ok('/api/wifi/password', { network: name })).password, pass);
       // What runs when the person is on this Wi-Fi: the router does it a second later, by itself.
       await raw(require('../../lib/wifi.js').inBackground(['/interface wifi configuration set [find name="xbc"] ssid="Lab; \\"3\\" \\$x"', '/interface wifi security set [find name="xbs"] passphrase="third pass"'], mod._internals.rosEscape));
-      await until('the script of the router', async () => (await ok('/api/wifi')).networks[0].name === 'Lab; "3" $x', 10000); assert.equal((await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password, 'third pass');
+      await until('the script of the router', async () => (await ok('/api/wifi')).networks[0].name === 'Lab; "3" $x', 10000);
+      await until('and the command after it', async () => (await ok('/api/wifi/password', { network: 'Lab; "3" $x' })).password === 'third pass', 5000);
       await raw('/interface wifi configuration remove [find name=xbc]'); await raw('/interface wifi security remove [find name=xbs]');
     }
     if (/bad command name|expected end/i.test(await raw('/interface wireless security-profiles print terse'))) return console.log('     no menu for the older Wi-Fi here');

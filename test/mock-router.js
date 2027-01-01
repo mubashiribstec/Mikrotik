@@ -399,6 +399,9 @@ function startMockRouter({ port = 2222, host = '127.0.0.1', logFile = null, quie
       if (!row) return 'no such item\n';
       return (row[putGet[3]] ?? '') + '\n';
     }
+    // :put [/ip cloud get ddns-enabled]: a menu with one set of values
+    const putOne = c.match(/^:put \[(\/[a-z0-9 /-]+?) get ([a-z0-9.-]+)\]$/);
+    if (putOne && config[putOne[1]] && !Array.isArray(config[putOne[1]])) return `${config[putOne[1]][putOne[2]] ?? ''}\n`;
     const putGetLen = c.match(/^:put \[:len \[(\/[a-z0-9 /-]+?) get (\[find .*?\]) ([a-z0-9.-]+)\]\]$/);
     if (putGetLen) {
       const row = selectRows(config['/' + putGetLen[1].slice(1).split(/[/ ]+/).join(' ')] || [], [putGetLen[2]])[0];
@@ -629,6 +632,8 @@ function startMockApi({ port = 0, host = '127.0.0.1', tls = null, router = null 
           const ok = words.includes(`=name=${USER}`) && words.includes(`=password=${PASS}`);
           sock.write(ok ? apiSentence(['!done', ...t]) : apiSentence(['!trap', '=message=invalid user name or password (6)', ...t]));
           if (!ok) sock.write(apiSentence(['!done', ...t]));
+        } else if (words[0] === '/execute') {
+          const job = `:execute script="${(words.find(w => w.startsWith('=script=')) || '').slice(8).replace(/([\\"$?])/g, '\\$1')}"`; router.log.push(job); router.run(job); sock.write(apiSentence(['!done', '=ret=*1', ...t]));
         } else if (words[0] === '/system/identity/print') {
           sock.write(Buffer.concat([apiSentence(['!re', '=name=MikroTik', ...t]), apiSentence(['!done', ...t])]));
         } else if (router) {

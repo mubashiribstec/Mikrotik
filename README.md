@@ -27,6 +27,9 @@ XploBox is management software for MikroTik devices running RouterOS, like WinBo
 - **English and Urdu** (Urdu for the everyday screens; not yet checked by a professional translator). Choose it on the login page or in Settings.
 - **Connect by MAC address**: reach a MikroTik that has no IP address or that blocks you, like WinBox can, and get the normal login back with **Fix access**. [How it works](#connect-by-mac-address).
 - **Guest network**: turn one port into a separate network for visitors (plug a Wi-Fi access point into it). Guests get internet but can't see your devices or the router settings. Turning it off puts everything back.
+- **Wi-Fi**: change the name or the password with one button, show a QR code for phones, and see who is connected and how good the signal is.
+- **Remote access**: give your phone a name, scan the code, and reach your network from outside through an encrypted tunnel (WireGuard, RouterOS 7).
+- **Logins with limits**: give a helper a login that may only look, or only pause devices and block sites.
 - **Block sites and apps**: 9 ready-made services (YouTube, Facebook, TikTok, Netflix, Snapchat, adult sites, torrents, gambling, crypto mining) or any domain, and test whether a site is really blocked. Blocks apply to every device on the network.
 - **Updates**: see whether a newer RouterOS is available and install it, with a backup first.
 
@@ -238,12 +241,13 @@ For an install from source: the installers write these to `~/.xplobox/xplobox.en
 - XploBox never stores your router password. You type it on the login page; it is kept in memory for that session only and never written to disk. What it does store is listed [below](#what-xplobox-stores).
 - By default XploBox only listens on this computer (`127.0.0.1`). Opening it to phones and other computers is your choice, and is encrypted (see *Phones and other computers*).
 - The first time you connect to a router, XploBox shows its SSH host-key (or API-SSL certificate) fingerprint and asks you to trust it. It remembers it in `known-routers.json` in the data folder. If the key ever changes, login stops with a warning until you confirm you know why (router reset or reinstalled). This protects the password against someone pretending to be your router.
-- Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page only if connecting fails, and update RouterOS when you can.
+- Old, weak SSH encryption (used only by very old RouterOS 6 builds) is off. Turn on **Old RouterOS (6.x) compatibility** on the login page (press **Change** next to *Connection*) only if connecting fails, and update RouterOS when you can.
 - A login by MAC address proves the password without sending it, but the session after it is not encrypted. XploBox says so on every screen, never sends your router password over it, and refuses the old login of RouterOS before 6.43 unless you turn on compatibility.
 - Sessions use random 192-bit tokens and end after 2 hours without use or when you log out.
 - Only the XploBox page itself can call the XploBox API (no cross-site access). XploBox also refuses requests addressed to host names it doesn't know, which stops "DNS rebinding" (a website pointing its own domain at your computer to reach XploBox). Logins are rate-limited per computer and per router.
-- Changes that remove things ask first. Quick Setup, health fixes, guest network and updates save a backup first, encrypted with the router password you logged in with (unencrypted when the router has no password or you are connected by MAC address).
-- Backups you make ask for a password (RouterOS encrypts them). You can download them, and restoring asks you to type RESTORE.
+- What a login may change in XploBox is set on the Users screen and kept on the router, in the note of that login. XploBox checks it for every request. It is a rule of XploBox only: in WinBox or over SSH the group of the login counts, so choose a fitting group too.
+- Changes that can cut you off, stop the internet or break the VPN ask first. Quick Setup, health fixes, guest network and updates save a backup first, encrypted with the router password you logged in with (unencrypted when the router has no password or you are connected by MAC address).
+- Backups you make ask for a password (RouterOS encrypts them). You can download them, and restoring one asks first.
 - Don't open XploBox's port to the internet. To manage from outside, use a VPN to your network.
 
 ### What XploBox stores
@@ -273,6 +277,7 @@ Router passwords, Wi-Fi passwords and VPN keys are not stored.
 - **To the AI service you choose**, only if you set one up and only when you ask it something: your message and the router data it needs, with passwords and keys removed. **Explain with AI** in a warning sends only the text of the warning. [Details](docs/AI.md#what-is-sent-and-what-is-not).
 - **To GitHub**, only when you press **Look for a new version**: the question for the newest version, without anything about you or your router.
 - **Your MikroTik to Cloudflare** (`speed.cloudflare.com`), only when you press **Test speed**.
+- **Your MikroTik to MikroTik's cloud**, only when you press **Use a fixed name** under Remote access: the router reports its public address and gets a name for it (`/ip cloud`). Undo switches it off again.
 - Nothing else: the page loads nothing from the internet, and there are no analytics, no telemetry. RouterOS update checks are done by your MikroTik itself.
 
 ## Troubleshooting

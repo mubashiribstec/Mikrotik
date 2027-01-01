@@ -77,6 +77,7 @@ jobs:
   install-windows:
     name: Installer (Windows)
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -97,22 +98,44 @@ jobs:
         shell: pwsh
         run: |
           function Need($cond, $m) { if (-not $cond) { throw "FAILED: $m" }; Write-Host "ok  $m" }
+          # As a program of its own that writes into a file. Through a pipe the reading would never end,
+          # because the XploBox that it starts keeps the pipe open.
+          function Install($in, $options) {
+            $id = [guid]::NewGuid(); $said = "$env:RUNNER_TEMP\said-$id.txt"; $go = "$env:RUNNER_TEMP\go-$id.cmd"
+            Set-Content $go "@call `"$in\install.bat`" $options > `"$said`" 2>&1", '@exit %errorlevel%'
+            $p = Start-Process $go -PassThru -WindowStyle Hidden; $null = $p.Handle
+            if (-not $p.WaitForExit(240000)) { Write-Host (Get-Content $said -Raw); throw 'install.bat does not end' }
+            $script:code = $p.ExitCode; $t = Get-Content $said -Raw; Write-Host $t; $t
+          }
           $conf = "$env:USERPROFILE\.xplobox"
           Add-Content "$conf\xplobox.env" 'XPLOBOX_SESSION_IDLE_MIN=30'
           ./start.bat -NoBrowser
           $first = (Get-Content "$conf\xplobox.pid")[0]
-          $again = ./install.bat -Yes -NoStart | Out-String; Write-Host $again
-          Need ($LASTEXITCODE -eq 0) 'installed again'; Need ($again -match 'Found version') 'finds itself'; Need ($again -match 'did not change') 'fetches nothing'
+          $again = Install $pwd '-Yes -NoStart'
+          Need ($code -eq 0) 'installed again'; Need ($again -match 'Found version') 'finds itself'; Need ($again -match 'did not change') 'fetches nothing'
           Need (-not (Get-Process -Id $first -ErrorAction SilentlyContinue)) 'stopped the running copy'
+          # It starts with Windows, was called NetForge once, and the network may open it.
+          $null = Install $pwd '-Yes -NoStart -Autostart -Lan'
+          New-Item -ItemType Directory "$env:USERPROFILE\.netforge" | Out-Null; Set-Content "$env:USERPROFILE\.netforge\xplobox.env" 'PORT=1'; Set-Content "$env:USERPROFILE\.netforge\old-only.json" '{}'
           git archive --format=zip -o "$env:RUNNER_TEMP\x.zip" HEAD
           $dir = "$env:RUNNER_TEMP\second one"; Expand-Archive "$env:RUNNER_TEMP\x.zip" $dir
           $json = Get-Content "$dir\package.json" -Raw
           $json -replace '"version": "[^"]+"', '"version": "9.9.9"' | Set-Content "$dir\package.json"
-          $new = & "$dir\install.bat" -Yes | Out-String; Write-Host $new
-          Need ($LASTEXITCODE -eq 0) 'the second one is installed'; Need ($new -match 'Updating XploBox .* to 9\.9\.9') 'as an update'; Need ($new -match 'is not used any more') 'names the old folder'
+          $new = Install $dir '-Yes'
+          Need ($code -eq 0) 'the second one is installed'; Need ($new -match 'Updating XploBox .* to 9\.9\.9') 'as an update'; Need ($new -match 'is not used any more') 'names the old folder'
           Need ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4455/api/health).StatusCode -eq 200) 'runs on the same port'
           Need (@(Select-String -Path "$conf\xplobox.env" -Pattern '^XPLOBOX_SESSION_IDLE_MIN=30').Count -eq 1) 'kept what was added to the settings'
           Need (Test-Path "$conf\before-update\xplobox.env") 'and a copy of the settings from before'
+          Need (Test-Path "$conf\old-only.json") 'what only NetForge had came along'; Need (@(Select-String -Path "$conf\xplobox.env" -Pattern '^PORT=4455').Count -eq 1) 'and did not replace newer settings'
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'XploBox.lnk')).TargetPath
+          Need ($link -eq "$dir\start.bat") "starts the new one with Windows ($link)"
+          # Another port: the firewall follows. A version that does not start is no success.
+          $null = Install $dir '-Yes -Port 4466'
+          $ports = @(Get-NetFirewallRule -DisplayName XploBox | Get-NetFirewallPortFilter | ForEach-Object LocalPort); Need ($ports.Count -eq 1 -and $ports[0] -eq '4466') "one rule in the firewall, for the new port ($ports)"
+          Copy-Item "$dir\server-enhanced.js" "$env:RUNNER_TEMP\good.js"; Set-Content "$dir\server-enhanced.js" 'throw new Error("broken on purpose")'
+          $bad = Install $dir '-Yes'
+          Need ($code -ne 0) 'one that does not start is not called ready'; Need ($bad -notmatch 'is ready|is updated') 'and says so'
+          Copy-Item "$env:RUNNER_TEMP\good.js" "$dir\server-enhanced.js"; $null = Install $dir '-Yes -Port 4455'; Need ($code -eq 0) 'repaired, it starts again'
           # The older one again, without a yes: refused, and the newer one goes on.
           $old = 'n' | ./install.bat -NoStart 2>&1 | Out-String; Write-Host $old
           Need ($LASTEXITCODE -ne 0) 'an older version is refused'
